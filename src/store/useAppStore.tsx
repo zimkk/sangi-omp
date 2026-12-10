@@ -302,7 +302,14 @@ function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
 }
 
 export type InspectorTab = "changes" | "plan" | "files" | "session";
-export type ManagementTab = "mcp" | "skills" | "worktrees" | "models" | "memory" | "workflows";
+export type ManagementTab =
+  | "accounts"
+  | "mcp"
+  | "skills"
+  | "worktrees"
+  | "models"
+  | "memory"
+  | "workflows";
 
 export interface AppContextValue {
   theme: "dark" | "light";
@@ -425,7 +432,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [managementOpen, setManagementOpen] = useState(false);
-  const [managementTab, setManagementTab] = useState<ManagementTab>("mcp");
+  const [managementTab, setManagementTab] = useState<ManagementTab>("accounts");
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -513,7 +520,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   }, []);
 
-  const openManagement = useCallback((tab: ManagementTab = "mcp") => {
+  const openManagement = useCallback((tab: ManagementTab = "accounts") => {
     setManagementTab(tab);
     setManagementOpen(true);
   }, []);

@@ -251,6 +251,45 @@ export interface ArtifactDoc {
   content: string;
 }
 
+export interface AuthenticatedProviderSummary {
+  provider: string;
+  modelCount: number;
+  sampleModels: string[];
+  defaultSelector: string | null;
+}
+
+export interface LocalCliInfo {
+  name: string;
+  found: boolean;
+  path: string | null;
+}
+
+export interface ProvidersStatusResult {
+  ompFound: boolean;
+  totalModels: number;
+  providers: AuthenticatedProviderSummary[];
+  localClis: LocalCliInfo[];
+  modelsYmlPath: string | null;
+  modelsYmlExists: boolean;
+}
+
+export interface LocalLlmServerInfo {
+  id: string;
+  name: string;
+  baseUrl: string;
+  reachable: boolean;
+  models: string[];
+}
+
+export interface LocalProviderRegistration {
+  providerId: string;
+  baseUrl: string;
+  apiKey: string;
+  models: string[];
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
 export interface ToolCallItem {
   id: string;
   toolName: string;

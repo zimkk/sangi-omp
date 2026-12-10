@@ -101,8 +101,8 @@ export function Sidebar() {
 
         <button
           type="button"
-          onClick={() => openManagement("mcp")}
-          title="Control Center (MCP, Skills, Worktrees, Roles, Memory) ⌘M"
+          onClick={() => openManagement("accounts")}
+          title="Control Center (Accounts, Local LLMs, MCP, Skills, Worktrees, Memory) ⌘M"
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <Sliders className="h-3.5 w-3.5" />

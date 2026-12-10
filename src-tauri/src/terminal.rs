@@ -38,6 +38,25 @@ impl TerminalManager {
         cols: u16,
         rows: u16,
     ) -> Result<(), String> {
+        let shell = default_shell();
+        let args: Vec<String> = if cfg!(windows) {
+            Vec::new()
+        } else {
+            vec!["-l".to_string()]
+        };
+        self.spawn_command(app, pty_id, cwd, shell, args, cols, rows)
+    }
+
+    pub fn spawn_command(
+        &self,
+        app: AppHandle,
+        pty_id: String,
+        cwd: String,
+        program: String,
+        args: Vec<String>,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), String> {
         // Kill any existing PTY under this ID
         let _ = self.kill(&pty_id);
 
@@ -51,11 +70,9 @@ impl TerminalManager {
             })
             .map_err(|e| format!("Failed to open PTY: {}", e))?;
 
-        let shell = default_shell();
-        let mut cmd = CommandBuilder::new(&shell);
-        #[cfg(not(windows))]
-        {
-            cmd.arg("-l");
+        let mut cmd = CommandBuilder::new(&program);
+        for arg in &args {
+            cmd.arg(arg);
         }
         if std::path::Path::new(&cwd).exists() {
             cmd.cwd(&cwd);
@@ -67,7 +84,7 @@ impl TerminalManager {
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .map_err(|e| format!("Failed to spawn shell `{}`: {}", shell, e))?;
+            .map_err(|e| format!("Failed to spawn `{}`: {}", program, e))?;
 
         let mut reader = pair
             .master

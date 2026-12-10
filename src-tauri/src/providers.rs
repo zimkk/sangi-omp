@@ -1,0 +1,464 @@
+use crate::omp::{augmented_path, resolve_omp_binary};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthenticatedProviderSummary {
+    pub provider: String,
+    pub model_count: usize,
+    pub sample_models: Vec<String>,
+    pub default_selector: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalCliInfo {
+    pub name: String,
+    pub found: bool,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvidersStatusResult {
+    pub omp_found: bool,
+    pub total_models: usize,
+    pub providers: Vec<AuthenticatedProviderSummary>,
+    pub local_clis: Vec<LocalCliInfo>,
+    pub models_yml_path: Option<String>,
+    pub models_yml_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLlmServerInfo {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub reachable: bool,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalProviderRegistration {
+    pub provider_id: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub models: Vec<String>,
+    pub context_window: Option<u32>,
+    pub max_tokens: Option<u32>,
+}
+
+fn omp_agent_dir() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("PI_CODING_AGENT_DIR") {
+        return Some(PathBuf::from(custom));
+    }
+    Some(dirs::home_dir()?.join(".omp").join("agent"))
+}
+
+fn models_yml_path() -> Option<PathBuf> {
+    Some(omp_agent_dir()?.join("models.yml"))
+}
+
+fn find_cli_on_path(bin_base: &str) -> Option<String> {
+    let bin_name = if cfg!(windows) {
+        format!("{}.exe", bin_base)
+    } else {
+        bin_base.to_string()
+    };
+    let search_path = augmented_path();
+    for dir in std::env::split_paths(&search_path) {
+        let candidate = dir.join(&bin_name);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+pub async fn get_providers_status(omp_custom_path: Option<String>) -> ProvidersStatusResult {
+    let clis = ["omp", "claude", "codex", "gemini", "ollama", "lms"]
+        .into_iter()
+        .map(|name| {
+            let found_path = if name == "omp" {
+                resolve_omp_binary(omp_custom_path.as_deref())
+                    .map(|p| p.to_string_lossy().to_string())
+            } else {
+                find_cli_on_path(name)
+            };
+            LocalCliInfo {
+                name: name.to_string(),
+                found: found_path.is_some(),
+                path: found_path,
+            }
+        })
+        .collect();
+
+    let yml_path = models_yml_path();
+    let models_yml_exists = yml_path.as_ref().map(|p| p.is_file()).unwrap_or(false);
+    let models_yml_path_str = yml_path.map(|p| p.to_string_lossy().to_string());
+
+    let Some(omp_bin) = resolve_omp_binary(omp_custom_path.as_deref()) else {
+        return ProvidersStatusResult {
+            omp_found: false,
+            total_models: 0,
+            providers: Vec::new(),
+            local_clis: clis,
+            models_yml_path: models_yml_path_str,
+            models_yml_exists,
+        };
+    };
+
+    let mut cmd = Command::new(&omp_bin);
+    cmd.args(["models", "--json"])
+        .env("PATH", augmented_path());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut grouped: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let mut total_models = 0usize;
+
+    if let Ok(output) = cmd.output().await {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Ok(val) = serde_json::from_str::<Value>(stdout.trim()) {
+                if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        let provider = item
+                            .get("provider")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("unknown")
+                            .to_string();
+                        let id = item
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let name = item
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(&id)
+                            .to_string();
+                        let selector = item
+                            .get("selector")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| format!("{}/{}", provider, id));
+                        if !id.is_empty() {
+                            total_models += 1;
+                            grouped.entry(provider).or_default().push((name, selector));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let providers = grouped
+        .into_iter()
+        .map(|(provider, items)| {
+            let default_selector = items.first().map(|(_, s)| s.clone());
+            let sample_models = items.iter().take(4).map(|(n, _)| n.clone()).collect();
+            AuthenticatedProviderSummary {
+                provider,
+                model_count: items.len(),
+                sample_models,
+                default_selector,
+            }
+        })
+        .collect();
+
+    ProvidersStatusResult {
+        omp_found: true,
+        total_models,
+        providers,
+        local_clis: clis,
+        models_yml_path: models_yml_path_str,
+        models_yml_exists,
+    }
+}
+
+pub async fn refresh_omp_models(omp_custom_path: Option<String>) -> Result<String, String> {
+    let omp_bin = resolve_omp_binary(omp_custom_path.as_deref())
+        .ok_or_else(|| "omp binary not found".to_string())?;
+    let mut cmd = Command::new(&omp_bin);
+    cmd.args(["models", "refresh"])
+        .env("PATH", augmented_path());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd
+        .output()
+        .await
+        .map_err(|e| format!("Failed running omp models refresh: {}", e))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+async fn http_get_json(host: &str, port: u16, path: &str) -> Option<Value> {
+    let addr = format!("{}:{}", host, port);
+    let mut stream = tokio::time::timeout(Duration::from_millis(650), TcpStream::connect(&addr))
+        .await
+        .ok()?
+        .ok()?;
+
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nAccept: application/json\r\n\r\n",
+        path, host, port
+    );
+    tokio::time::timeout(Duration::from_millis(650), stream.write_all(req.as_bytes()))
+        .await
+        .ok()?
+        .ok()?;
+
+    let mut raw = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_millis(1200), stream.read_to_end(&mut raw)).await;
+    let text = String::from_utf8_lossy(&raw);
+    let (_, body) = text.split_once("\r\n\r\n")?;
+
+    // Handle chunked transfer encoding if present
+    let clean_body = body.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(clean_body) {
+        return Some(v);
+    }
+    if let (Some(start), Some(end)) = (clean_body.find('{'), clean_body.rfind('}')) {
+        if end > start {
+            return serde_json::from_str::<Value>(&clean_body[start..=end]).ok();
+        }
+    }
+    None
+}
+
+fn parse_models_from_json(val: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    // OpenAI /v1/models format: { data: [{ id: "..." }] }
+    if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+        for m in arr {
+            if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    // Ollama /api/tags format: { models: [{ name: "..." }] }
+    if out.is_empty() {
+        if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+            for m in arr {
+                if let Some(name) = m
+                    .get("name")
+                    .or_else(|| m.get("model"))
+                    .or_else(|| m.get("id"))
+                    .and_then(|v| v.as_str())
+                {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+pub async fn probe_local_llms(custom_url: Option<String>) -> Vec<LocalLlmServerInfo> {
+    let mut results = Vec::new();
+
+    let (ollama_res, lmstudio_res, llamacpp_res, vllm_res) = tokio::join!(
+        http_get_json("127.0.0.1", 11434, "/api/tags"),
+        http_get_json("127.0.0.1", 1234, "/v1/models"),
+        http_get_json("127.0.0.1", 8080, "/v1/models"),
+        http_get_json("127.0.0.1", 8000, "/v1/models"),
+    );
+
+    results.push(LocalLlmServerInfo {
+        id: "ollama-local".to_string(),
+        name: "Ollama".to_string(),
+        base_url: "http://127.0.0.1:11434/v1".to_string(),
+        reachable: ollama_res.is_some(),
+        models: ollama_res
+            .as_ref()
+            .map(parse_models_from_json)
+            .unwrap_or_default(),
+    });
+
+    results.push(LocalLlmServerInfo {
+        id: "lmstudio-local".to_string(),
+        name: "LM Studio".to_string(),
+        base_url: "http://127.0.0.1:1234/v1".to_string(),
+        reachable: lmstudio_res.is_some(),
+        models: lmstudio_res
+            .as_ref()
+            .map(parse_models_from_json)
+            .unwrap_or_default(),
+    });
+
+    results.push(LocalLlmServerInfo {
+        id: "llamacpp-local".to_string(),
+        name: "llama.cpp server".to_string(),
+        base_url: "http://127.0.0.1:8080/v1".to_string(),
+        reachable: llamacpp_res.is_some(),
+        models: llamacpp_res
+            .as_ref()
+            .map(parse_models_from_json)
+            .unwrap_or_default(),
+    });
+
+    results.push(LocalLlmServerInfo {
+        id: "vllm-local".to_string(),
+        name: "vLLM / LocalAI".to_string(),
+        base_url: "http://127.0.0.1:8000/v1".to_string(),
+        reachable: vllm_res.is_some(),
+        models: vllm_res
+            .as_ref()
+            .map(parse_models_from_json)
+            .unwrap_or_default(),
+    });
+
+    if let Some(raw_url) = custom_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((host, port, clean_base)) = parse_http_host_port(raw_url) {
+            let probe = http_get_json(&host, port, "/v1/models")
+                .await
+                .or(http_get_json(&host, port, "/api/tags").await);
+            results.push(LocalLlmServerInfo {
+                id: "custom-local".to_string(),
+                name: format!("Custom ({}:{})", host, port),
+                base_url: clean_base,
+                reachable: probe.is_some(),
+                models: probe.as_ref().map(parse_models_from_json).unwrap_or_default(),
+            });
+        }
+    }
+
+    results
+}
+
+fn parse_http_host_port(raw: &str) -> Option<(String, u16, String)> {
+    let without_scheme = raw
+        .strip_prefix("http://")
+        .or_else(|| raw.strip_prefix("https://"))
+        .unwrap_or(raw);
+    let host_port = without_scheme.split('/').next()?;
+    let (host, port) = if let Some((h, p)) = host_port.rsplit_once(':') {
+        (h.to_string(), p.parse::<u16>().ok()?)
+    } else {
+        (host_port.to_string(), 80)
+    };
+    let clean_base = if raw.ends_with("/v1") {
+        raw.to_string()
+    } else {
+        format!("{}/v1", raw.trim_end_matches('/'))
+    };
+    Some((host, port, clean_base))
+}
+
+pub fn read_models_yml() -> Result<(String, String), String> {
+    let path = models_yml_path().ok_or_else(|| "Cannot determine ~/.omp/agent/models.yml".to_string())?;
+    let content = if path.is_file() {
+        fs::read_to_string(&path).map_err(|e| format!("Failed reading models.yml: {}", e))?
+    } else {
+        "providers:\n".to_string()
+    };
+    Ok((path.to_string_lossy().to_string(), content))
+}
+
+pub fn write_models_yml(content: &str) -> Result<String, String> {
+    let path = models_yml_path().ok_or_else(|| "Cannot determine ~/.omp/agent/models.yml".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating ~/.omp/agent: {}", e))?;
+    }
+    fs::write(&path, content).map_err(|e| format!("Failed writing models.yml: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+pub fn register_local_provider_in_models_yml(
+    reg: LocalProviderRegistration,
+) -> Result<String, String> {
+    let provider_id: String = reg
+        .provider_id
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if provider_id.is_empty() {
+        return Err("Provider ID cannot be empty".to_string());
+    }
+    if reg.models.is_empty() {
+        return Err("Select or enter at least one model ID".to_string());
+    }
+
+    let ctx = reg.context_window.unwrap_or(65536);
+    let max_tok = reg.max_tokens.unwrap_or(8192);
+    let api_key = if reg.api_key.trim().is_empty() {
+        "local".to_string()
+    } else {
+        reg.api_key.trim().to_string()
+    };
+
+    let (_, existing) = read_models_yml()?;
+    let marker_start = format!("  # BEGIN SANGI-OMJ {}", provider_id);
+    let marker_end = format!("  # END SANGI-OMJ {}", provider_id);
+
+    let mut block = String::new();
+    block.push_str(&marker_start);
+    block.push('\n');
+    block.push_str(&format!("  {}:\n", provider_id));
+    block.push_str(&format!("    baseUrl: {}\n", reg.base_url.trim()));
+    block.push_str("    api: openai-completions\n");
+    block.push_str(&format!("    apiKey: {}\n", api_key));
+    block.push_str("    models:\n");
+    for model_id in &reg.models {
+        let m = model_id.trim();
+        if m.is_empty() {
+            continue;
+        }
+        block.push_str(&format!("      - id: \"{}\"\n", m.replace('"', "\\\"")));
+        block.push_str(&format!("        name: \"{} (Local)\"\n", m.replace('"', "\\\"")));
+        block.push_str(&format!("        contextWindow: {}\n", ctx));
+        block.push_str(&format!("        maxTokens: {}\n", max_tok));
+    }
+    block.push_str(&marker_end);
+    block.push('\n');
+
+    let mut base = if existing.contains("providers:") {
+        existing
+    } else {
+        format!("providers:\n{}", existing)
+    };
+
+    // Replace existing Sangi-omj managed block for this provider if present
+    if let (Some(s_idx), Some(e_idx)) = (base.find(&marker_start), base.find(&marker_end)) {
+        let after_end = e_idx + marker_end.len();
+        let after_nl = if base[after_end..].starts_with('\n') {
+            after_end + 1
+        } else {
+            after_end
+        };
+        base.replace_range(s_idx..after_nl, &block);
+    } else {
+        if !base.ends_with('\n') {
+            base.push('\n');
+        }
+        base.push_str(&block);
+    }
+
+    write_models_yml(&base)
+}

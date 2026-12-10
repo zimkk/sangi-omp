@@ -150,8 +150,8 @@ export function TitleBar() {
 
         <button
           type="button"
-          onClick={() => openManagement("mcp")}
-          title="Control Center: MCP, Skills, Worktrees, Roles, Memory (⌘M)"
+          onClick={() => openManagement("accounts")}
+          title="Accounts, Local LLMs, MCP, Skills, Worktrees & Memory (⌘M)"
           className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 text-[11.5px] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
         >
           <Sliders className="h-3 w-3" />

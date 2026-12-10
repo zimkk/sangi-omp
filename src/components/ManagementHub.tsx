@@ -5,6 +5,7 @@ import {
   Check,
   Download,
   GitBranch,
+  KeyRound,
   Layers,
   Play,
   Plus,
@@ -17,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useApp, type ManagementTab } from "../store/useAppStore";
+import { AccountsPanel } from "./AccountsPanel";
 import {
   createSkill,
   deleteMcpServer,
@@ -32,6 +34,7 @@ import { parseExtraEnv } from "../lib/format";
 import type { GitWorktreeInfo, InstructionDoc, McpServerEntry, SkillInfo } from "../types/omp";
 
 const TABS: Array<{ id: ManagementTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: "accounts", label: "Accounts & Local LLMs", icon: KeyRound },
   { id: "mcp", label: "MCP Servers", icon: Server },
   { id: "skills", label: "Skills & Rules", icon: BookOpen },
   { id: "worktrees", label: "Worktrees", icon: GitBranch },
@@ -294,6 +297,9 @@ export function ManagementHub() {
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 text-[12.5px]">
+            {/* 0. ACCOUNTS, SUBSCRIPTIONS & LOCAL LLMS */}
+            {managementTab === "accounts" && <AccountsPanel />}
+
             {/* 1. MCP SERVERS */}
             {managementTab === "mcp" && (
               <div className="space-y-5">

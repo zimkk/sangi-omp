@@ -165,6 +165,13 @@ export function MessageStream() {
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => openManagement("accounts")}
+                className="rounded bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+              >
+                Connect Claude / Codex / Local LLM
+              </button>
+              <button
+                type="button"
                 onClick={() => setSettingsOpen(true)}
                 className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
               >
@@ -173,7 +180,7 @@ export function MessageStream() {
               <button
                 type="button"
                 onClick={() => void reconnectOmp()}
-                className="rounded bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                className="rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
               >
                 Retry
               </button>
@@ -214,10 +221,10 @@ export function MessageStream() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openManagement("mcp")}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+                  onClick={() => openManagement("accounts")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                 >
-                  Control Center ⌘M
+                  Connect Claude / Codex / Local LLM ⌘M
                 </button>
               </div>
 

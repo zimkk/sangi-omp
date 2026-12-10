@@ -9,10 +9,13 @@ import type {
   GitStatusResult,
   GitWorktreeInfo,
   InstructionDoc,
+  LocalLlmServerInfo,
+  LocalProviderRegistration,
   McpServerEntry,
   McpServerUpsert,
   OmpDetectResult,
   OmpStartOptions,
+  ProvidersStatusResult,
   SavedSessionSummary,
   SkillInfo,
   WorkspaceFileEntry,
@@ -300,6 +303,70 @@ export async function ptySpawn(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("pty_spawn", { ptyId, cwd, cols, rows });
+}
+
+export async function ptySpawnOmpLogin(
+  ptyId: string,
+  cwd: string,
+  provider?: string,
+  ompPath?: string,
+  cols = 96,
+  rows = 18
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("pty_spawn_omp_login", {
+    ptyId,
+    cwd,
+    provider: provider ?? null,
+    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
+    cols,
+    rows,
+  });
+}
+
+export async function getProvidersStatus(ompPath?: string): Promise<ProvidersStatusResult> {
+  if (!isTauriRuntime()) {
+    return {
+      ompFound: false,
+      totalModels: 0,
+      providers: [],
+      localClis: [],
+      modelsYmlPath: null,
+      modelsYmlExists: false,
+    };
+  }
+  return invoke<ProvidersStatusResult>("providers_status", {
+    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
+  });
+}
+
+export async function refreshOmpModelsCatalog(ompPath?: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("providers_refresh_models", {
+    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
+  });
+}
+
+export async function probeLocalLlms(customUrl?: string): Promise<LocalLlmServerInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<LocalLlmServerInfo[]>("providers_probe_local", {
+    customUrl: customUrl && customUrl.trim() ? customUrl.trim() : null,
+  });
+}
+
+export async function registerLocalProvider(reg: LocalProviderRegistration): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("providers_register_local", { reg });
+}
+
+export async function readModelsYml(): Promise<[string, string]> {
+  if (!isTauriRuntime()) return ["~/.omp/agent/models.yml", "providers:\n"];
+  return invoke<[string, string]>("providers_read_models_yml");
+}
+
+export async function writeModelsYml(content: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("providers_write_models_yml", { content });
 }
 
 export async function ptyWrite(ptyId: string, data: string): Promise<void> {

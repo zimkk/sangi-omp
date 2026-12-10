@@ -1,5 +1,6 @@
 mod manage;
 mod omp;
+mod providers;
 mod sessions;
 mod terminal;
 mod workspace;
@@ -9,7 +10,12 @@ use manage::{
     list_workspace_artifacts, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
     McpServerUpsert, SkillInfo,
 };
-use omp::{detect_omp, OmpDetectResult, OmpManager, OmpStartOptions};
+use omp::{detect_omp, resolve_omp_binary, OmpDetectResult, OmpManager, OmpStartOptions};
+use providers::{
+    get_providers_status, probe_local_llms, read_models_yml, refresh_omp_models,
+    register_local_provider_in_models_yml, write_models_yml, LocalLlmServerInfo,
+    LocalProviderRegistration, ProvidersStatusResult,
+};
 use serde_json::Value;
 use sessions::{delete_saved_session, export_text_file, list_saved_sessions, SavedSessionSummary};
 use std::sync::Arc;
@@ -273,6 +279,64 @@ fn pty_spawn(
 }
 
 #[tauri::command]
+fn pty_spawn_omp_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pty_id: String,
+    cwd: String,
+    provider: Option<String>,
+    omp_path: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let binary = resolve_omp_binary(omp_path.as_deref())
+        .ok_or_else(|| "omp binary not found".to_string())?;
+    let mut args = vec!["login".to_string()];
+    if let Some(p) = provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        args.push(p.to_string());
+    }
+    state.terminal.spawn_command(
+        app,
+        pty_id,
+        cwd,
+        binary.to_string_lossy().to_string(),
+        args,
+        cols,
+        rows,
+    )
+}
+
+#[tauri::command]
+async fn providers_status(omp_path: Option<String>) -> ProvidersStatusResult {
+    get_providers_status(omp_path).await
+}
+
+#[tauri::command]
+async fn providers_refresh_models(omp_path: Option<String>) -> Result<String, String> {
+    refresh_omp_models(omp_path).await
+}
+
+#[tauri::command]
+async fn providers_probe_local(custom_url: Option<String>) -> Vec<LocalLlmServerInfo> {
+    probe_local_llms(custom_url).await
+}
+
+#[tauri::command]
+fn providers_register_local(reg: LocalProviderRegistration) -> Result<String, String> {
+    register_local_provider_in_models_yml(reg)
+}
+
+#[tauri::command]
+fn providers_read_models_yml() -> Result<(String, String), String> {
+    read_models_yml()
+}
+
+#[tauri::command]
+fn providers_write_models_yml(content: String) -> Result<String, String> {
+    write_models_yml(&content)
+}
+
+#[tauri::command]
 fn pty_write(state: State<'_, AppState>, pty_id: String, data: String) -> Result<(), String> {
     state.terminal.write(&pty_id, &data)
 }
@@ -345,9 +409,16 @@ pub fn run() {
             manage_list_instructions,
             manage_list_artifacts,
             pty_spawn,
+            pty_spawn_omp_login,
             pty_write,
             pty_resize,
             pty_kill,
+            providers_status,
+            providers_refresh_models,
+            providers_probe_local,
+            providers_register_local,
+            providers_read_models_yml,
+            providers_write_models_yml,
         ])
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {

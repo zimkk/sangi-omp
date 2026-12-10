@@ -106,6 +106,14 @@ export function CommandPalette() {
         run: () => addWorkspaceViaDialog(),
       },
       {
+        id: "act-manage-accounts",
+        group: "Accounts & Local LLMs",
+        label: "Connect Claude Pro/Max, Codex/ChatGPT, or Local LLMs (Ollama / LM Studio)",
+        hint: "⌘M",
+        icon: Sliders,
+        run: () => openManagement("accounts"),
+      },
+      {
         id: "act-manage-mcp",
         group: "Management",
         label: "Manage MCP Servers",
