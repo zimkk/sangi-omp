@@ -1,30 +1,34 @@
 # Sangi-omj *(sangi oh meri jaan)*
 
-Cross-platform **Rust** desktop UI (Tauri v2) for **Oh My Pi (`omp`)** combining **Claude Code's workflow** with **Vercel Design Language (Geist / Geist Mono)**.
+Cross-platform **Rust** desktop UI (Tauri v2 + Bun) for **Oh My Pi (`omp`)** combining **Claude Code**, **VS Code Source Control**, and **Antigravity** workflows in **Vercel Design Language (Geist / Geist Mono)**.
 
-## Architecture
+## Features
 
-- **Rust Core (`src-tauri/`)**
-  - `src/omp.rs` — Cross-platform async `omp --mode rpc-ui` process manager (NDJSON over stdio, frame reassembly, binary auto-discovery on macOS/Windows/Linux, clean shutdown)
-  - `src/sessions.rs` — Native reader for persisted `omp` JSONL session trees (`~/.omp/agent/sessions`)
-  - `src/workspace.rs` — `.gitignore`-aware fast file search (`@file` mentions), file preview reader, and live `git status` / unified diff engine
-  - `src/terminal.rs` — Cross-platform `portable-pty` shell backend powering the integrated terminal drawer (`⌘J`)
-- **Frontend (`src/`)**
-  - React 19 + TypeScript + Tailwind CSS v4 + Geist / Geist Mono
-  - Full Dark & Light Vercel monochrome themes
-  - Streaming Markdown, collapsible Thinking blocks, structured Tool-Call cards with inline diffs, live interactive `extension_ui_request` cards (`confirm`, `select`, `input`, `ask` forms), dynamic `/` slash command palette from `omp`, `@file` autocomplete, searchable model & thinking-effort switchers, and right-side Changes / Files / Session telemetry inspector.
+### Claude Code + Oh My Pi (`omp --mode rpc-ui`)
+- **Multi-Tab Parallel Sessions (`⌘T` / `⌘W`)** — Run multiple independent `omp --mode rpc-ui` agents concurrently with live streaming & approval indicators.
+- **Git Worktree Sessions (`+ Worktree`)** — Spin up isolated branch worktrees and launch dedicated parallel agent tabs without working-tree conflicts.
+- **Permission Modes (`⇧Tab`)** — Cycle `Ask`, `Plan` (read-only planning), `Auto-edits`, and `YOLO` directly in the composer.
+- **Checkpoints & Rewind** — Automatic per-turn checkpoints with one-click rewind back into the composer.
+- **Image Paste (`⌘V`) & Drag-and-Drop** — Attach screenshots and images inline in prompts.
+- **Session Management** — Pin, inline-rename (`/rename`), search, delete, export to Markdown, and import external sessions (`--from-claude`, `--from-codex`, `--from-agy`).
+- **Control Center (`⌘M`)** — Full management for **MCP Servers** (project/user + import from `~/.claude.json`), **Skills & Rules** (browse/create `SKILL.md`, inline `AGENTS.md`/`CLAUDE.md` editor), **Git Worktrees**, **OMP Model Roles & Presets** (`smol`, `slow`, `plan`, `preset`, `/usage`), **Long-Term Memory & Jobs**, and **Reusable Workflows**.
 
-## Development
+### VS Code–Grade Source Control (`Git` Inspector)
+- **Staged vs. Unstaged Changes** with per-file and batch Stage (`+`), Unstage (`-`), and Discard (`↩`).
+- **Branch Switcher & Creator**, **Pull / Push**, **Stash / Pop**, **Commit Box (`⌘Enter`)** + **AI Commit (`/commit`)**.
+- **Recent Commits Log** — Click any commit to inspect its full patch diff.
+- **Unified & Side-by-Side Split Diff Viewer** with line numbers and addition/deletion counts.
+
+### Antigravity-Inspired Power Features
+- **Global Command Palette (`⌘K`)** — Fuzzy search actions, workspaces, sessions, `omp` slash commands, models, workflows, and `@file` mentions.
+- **Plan & Artifacts Inspector** — Live interactive Todo checklist + Markdown Artifacts viewer/editor (`PLAN.md`, `TODO.md`, `AGENTS.md`, `.omp/artifacts/*.md`) with **Approve & Run**.
+- **Prompt Follow-up Queue (`⌥Enter`)** — Queue follow-up instructions while the agent streams, or steer immediately (`Enter`).
+- **Multi-Terminal PTY Drawer (`⌘J`)** — Multiple native shell tabs (`portable-pty` + `xterm.js`) with **Send to Agent** for instant error diagnosis.
+
+## Development & Packaging
 
 ```bash
 bun install
-bun run tauri:dev
+bun run tauri:dev    # launch desktop app in dev mode
+bun run tauri:build  # build native installers (.dmg, .msi/.exe, .AppImage/.deb)
 ```
-
-## Production Cross-Platform Builds
-
-```bash
-bun run tauri:build
-```
-
-Produces native installers for your target OS (`.dmg` / `.app` on macOS, `.msi` / `.exe` on Windows, `.AppImage` / `.deb` on Linux).

@@ -26,6 +26,7 @@ export function SettingsModal() {
 
   const handleSave = async () => {
     updateSettings({
+      ...settings,
       ompPath: ompPath.trim(),
       noLsp,
       profile: profile.trim(),
@@ -36,8 +37,14 @@ export function SettingsModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-[540px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-2xl">
+    <div
+      onClick={() => setSettingsOpen(false)}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[540px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div>
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
@@ -59,7 +66,8 @@ export function SettingsModal() {
         <div className="space-y-4 p-5 text-[12.5px]">
           <div>
             <label className="mb-1.5 block font-medium text-[var(--text-primary)]">
-              omp binary path <span className="font-normal text-[var(--text-muted)]">(leave blank for auto-detect)</span>
+              omp binary path{" "}
+              <span className="font-normal text-[var(--text-muted)]">(leave blank for auto-detect)</span>
             </label>
             <div className="flex gap-2">
               <input
@@ -143,11 +151,15 @@ export function SettingsModal() {
               Keyboard shortcuts
             </div>
             <div className="grid grid-cols-2 gap-y-1 font-mono text-[11px] text-[var(--text-secondary)]">
-              <span>⌘N · New session</span>
+              <span>⌘K · Command palette</span>
+              <span>⌘M · Control center</span>
+              <span>⌘T · New parallel tab</span>
+              <span>⌘W · Close tab</span>
+              <span>⌘N · Clear session</span>
+              <span>⇧Tab · Cycle modes</span>
               <span>⌘B · Toggle sidebar</span>
               <span>⌘I · Toggle inspector</span>
               <span>⌘J · Toggle terminal</span>
-              <span>⌘, · Open settings</span>
               <span>Esc · Abort active turn</span>
             </div>
           </div>

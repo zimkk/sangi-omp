@@ -11,10 +11,47 @@ export interface OmpStartOptions {
   ompPath?: string;
   resume?: string;
   model?: string;
+  smol?: string;
+  slow?: string;
+  plan?: string;
+  preset?: string;
   thinking?: string;
   noLsp?: boolean;
   profile?: string;
+  importFrom?: "claude" | "codex" | "agy";
   extraEnv?: Record<string, string>;
+}
+
+export type PermissionMode = "ask" | "plan" | "auto_edits" | "yolo";
+
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  base64: string;
+}
+
+export interface QueuedPrompt {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface SessionCheckpoint {
+  id: string;
+  turnIndex: number;
+  label: string;
+  entryCount: number;
+  timestamp: number;
+}
+
+export interface PromptWorkflow {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  builtin?: boolean;
 }
 
 export interface ModelCost {
@@ -135,8 +172,21 @@ export interface GitFileChange {
   path: string;
   status: "modified" | "added" | "deleted" | "renamed" | "untracked" | string;
   staged: boolean;
+  unstaged?: boolean;
   additions: number;
   deletions: number;
+}
+
+export interface GitCommitSummary {
+  sha: string;
+  subject: string;
+  author: string;
+  relativeTime: string;
+}
+
+export interface GitBranchInfo {
+  name: string;
+  current: boolean;
 }
 
 export interface GitStatusResult {
@@ -145,6 +195,60 @@ export interface GitStatusResult {
   ahead: number;
   behind: number;
   files: GitFileChange[];
+}
+
+export interface GitWorktreeInfo {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  isMain: boolean;
+  isBare: boolean;
+}
+
+export interface McpServerEntry {
+  name: string;
+  scope: "project" | "user" | "claude" | string;
+  transport: "stdio" | "http" | string;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  envKeys: string[];
+  enabled: boolean;
+  sourceFile: string;
+}
+
+export interface McpServerUpsert {
+  name: string;
+  scope: "project" | "user";
+  transport: "stdio" | "http";
+  command: string | null;
+  args: string[];
+  url: string | null;
+  env: Record<string, string>;
+  enabled: boolean;
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  scope: string;
+  path: string;
+  content: string;
+}
+
+export interface InstructionDoc {
+  name: string;
+  relativePath: string;
+  exists: boolean;
+  content: string;
+}
+
+export interface ArtifactDoc {
+  title: string;
+  relativePath: string;
+  kind: "plan" | "todo" | "rules" | "artifact" | string;
+  updatedAt: number;
+  content: string;
 }
 
 export interface ToolCallItem {
@@ -177,6 +281,8 @@ export type ChatEntry =
       id: string;
       kind: "user";
       text: string;
+      images?: Array<{ name: string; dataUrl: string }>;
+      checkpointId?: string;
       timestamp: number;
     }
   | {
@@ -214,9 +320,34 @@ export interface RpcLogEntry {
   raw: string;
 }
 
+export interface SessionTab {
+  id: string; // also used as omp instanceId
+  title: string;
+  cwd: string;
+  isWorktree?: boolean;
+  connectionStatus: "disconnected" | "connecting" | "ready" | "error";
+  connectionError: string | null;
+  ompState: OmpSessionState;
+  sessionStats: SessionStats | null;
+  availableModels: ModelInfo[];
+  availableCommands: SlashCommand[];
+  todoPhases: TodoPhase[];
+  gitStatus: GitStatusResult;
+  entries: ChatEntry[];
+  pendingUiRequests: ExtensionUiRequest[];
+  checkpoints: SessionCheckpoint[];
+  queuedPrompts: QueuedPrompt[];
+  permissionMode: PermissionMode;
+  rpcLog: RpcLogEntry[];
+}
+
 export interface AppSettings {
   ompPath: string;
   noLsp: boolean;
   profile: string;
+  smolModel: string;
+  slowModel: string;
+  planModel: string;
+  preset: string;
   extraEnvText: string;
 }

@@ -208,3 +208,33 @@ pub fn list_saved_sessions(cwd_filter: Option<String>, limit: usize) -> Vec<Save
     out.truncate(limit);
     out
 }
+
+pub fn delete_saved_session(path_str: &str) -> Result<(), String> {
+    let root = omp_sessions_root()
+        .ok_or_else(|| "Could not determine omp sessions directory".to_string())?
+        .canonicalize()
+        .map_err(|e| format!("Sessions directory not accessible: {}", e))?;
+
+    let target = PathBuf::from(path_str)
+        .canonicalize()
+        .map_err(|e| format!("Session file not found: {}", e))?;
+
+    if !target.starts_with(&root) {
+        return Err("Refusing to delete file outside omp sessions directory".to_string());
+    }
+    if target.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+        return Err("Refusing to delete non-JSONL session file".to_string());
+    }
+
+    fs::remove_file(&target).map_err(|e| format!("Failed deleting session: {}", e))?;
+    Ok(())
+}
+
+pub fn export_text_file(target_path: &str, content: &str) -> Result<(), String> {
+    let path = PathBuf::from(target_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating parent dirs: {}", e))?;
+    }
+    fs::write(&path, content).map_err(|e| format!("Failed writing export file: {}", e))?;
+    Ok(())
+}

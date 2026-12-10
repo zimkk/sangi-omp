@@ -1,12 +1,15 @@
 import React, { useEffect } from "react";
 import { AppProvider, useApp } from "./store/useAppStore";
 import { TitleBar } from "./components/TitleBar";
+import { TabBar } from "./components/TabBar";
 import { Sidebar } from "./components/Sidebar";
 import { MessageStream } from "./components/MessageStream";
 import { Composer } from "./components/Composer";
 import { InspectorDrawer } from "./components/InspectorDrawer";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 import { SettingsModal } from "./components/SettingsModal";
+import { CommandPalette } from "./components/CommandPalette";
+import { ManagementHub } from "./components/ManagementHub";
 
 function WorkspaceShell() {
   const {
@@ -14,6 +17,8 @@ function WorkspaceShell() {
     inspectorOpen,
     terminalOpen,
     settingsOpen,
+    commandPaletteOpen,
+    managementOpen,
     startFreshSession,
   } = useApp();
 
@@ -31,6 +36,7 @@ function WorkspaceShell() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TitleBar />
+      <TabBar />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && <Sidebar />}
@@ -50,6 +56,8 @@ function WorkspaceShell() {
       </div>
 
       {settingsOpen && <SettingsModal />}
+      {commandPaletteOpen && <CommandPalette />}
+      {managementOpen && <ManagementHub />}
     </div>
   );
 }

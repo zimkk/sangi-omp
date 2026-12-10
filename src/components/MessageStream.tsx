@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BookmarkPlus,
   Brain,
+  Check,
   CheckCircle2,
   ChevronRight,
   Circle,
+  Copy,
   Loader2,
+  RotateCcw,
   Sparkles,
   Terminal,
   Wrench,
@@ -79,25 +83,6 @@ function ThinkingBlock({
   );
 }
 
-const STARTER_PROMPTS = [
-  {
-    title: "Understand this codebase",
-    prompt: "Give me a concise architectural overview of this repository and its key entry points.",
-  },
-  {
-    title: "Review uncommitted changes",
-    prompt: "Inspect my current git diff and flag any bugs, edge cases, or cleanup opportunities.",
-  },
-  {
-    title: "Plan a feature",
-    prompt: "Help me design a clean step-by-step plan before editing code.",
-  },
-  {
-    title: "Check omp status & tools",
-    prompt: "/tools",
-  },
-];
-
 export function MessageStream() {
   const {
     entries,
@@ -112,9 +97,15 @@ export function MessageStream() {
     sendPrompt,
     setSettingsOpen,
     reconnectOmp,
+    rewindToCheckpoint,
+    saveTextAsArtifact,
+    workflows,
+    setCommandPaletteOpen,
+    openManagement,
   } = useApp();
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -127,6 +118,12 @@ export function MessageStream() {
       status: t.status || "pending",
     }))
   );
+
+  const handleCopy = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -188,8 +185,7 @@ export function MessageStream() {
       <div className="flex-1 overflow-y-auto px-5 py-6">
         <div className="mx-auto max-w-[820px]">
           {entries.length === 0 && pendingUiRequests.length === 0 ? (
-            /* Vercel-clean empty state */
-            <div className="flex flex-col items-center justify-center pt-14 pb-8 text-center">
+            <div className="flex flex-col items-center justify-center pt-10 pb-8 text-center">
               <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] text-[var(--text-primary)]">
                 <SangiMark className="h-5 w-5" />
               </div>
@@ -197,32 +193,48 @@ export function MessageStream() {
                 Sangi-omj
               </h1>
               <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-                sangi oh meri jaan · Rust desktop harness for{" "}
+                sangi oh meri jaan · Cross-platform Rust harness for{" "}
                 <span className="font-mono text-[var(--text-primary)]">
                   {ompDetectInfo?.version || "omp"}
                 </span>
               </p>
 
-              <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-muted)]">
-                <span>{activeWorkspace ? baseName(activeWorkspace) : "Select workspace"}</span>
-                <span>·</span>
-                <span>{ompState.model?.name || ompState.model?.id || "rpc-ui"}</span>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-muted)]">
+                  {activeWorkspace ? baseName(activeWorkspace) : "Select workspace"}
+                  <span>·</span>
+                  {ompState.model?.name || ompState.model?.id || "rpc-ui"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCommandPaletteOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+                >
+                  Command Palette ⌘K
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openManagement("mcp")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+                >
+                  Control Center ⌘M
+                </button>
               </div>
 
-              <div className="mt-8 grid w-full max-w-[640px] grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {STARTER_PROMPTS.map((item) => (
+              <div className="mt-8 grid w-full max-w-[660px] grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {workflows.slice(0, 4).map((wf) => (
                   <button
-                    key={item.title}
+                    key={wf.id}
                     type="button"
-                    onClick={() => void sendPrompt(item.prompt)}
+                    onClick={() => void sendPrompt(wf.prompt)}
                     className="group flex flex-col items-start rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3.5 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)]"
                   >
                     <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
                       <Sparkles className="h-3.5 w-3.5 text-[var(--text-muted)] transition group-hover:text-[var(--text-primary)]" />
-                      {item.title}
+                      {wf.name}
                     </div>
                     <div className="mt-1 line-clamp-2 text-[11.5px] text-[var(--text-muted)]">
-                      {item.prompt}
+                      {wf.description}
                     </div>
                   </button>
                 ))}
@@ -230,16 +242,20 @@ export function MessageStream() {
 
               <div className="mt-8 flex flex-wrap items-center justify-center gap-4 font-mono text-[11px] text-[var(--text-muted)]">
                 <span>
+                  <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">⇧Tab</kbd>{" "}
+                  modes
+                </span>
+                <span>
+                  <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">⌘T</kbd>{" "}
+                  new tab
+                </span>
+                <span>
                   <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">/</kbd>{" "}
-                  slash commands
+                  commands
                 </span>
                 <span>
                   <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">@</kbd>{" "}
-                  mention files
-                </span>
-                <span>
-                  <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">!</kbd>{" "}
-                  run shell
+                  files
                 </span>
                 <span>
                   <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5">⌘J</kbd>{" "}
@@ -252,9 +268,47 @@ export function MessageStream() {
               {entries.map((entry) => {
                 if (entry.kind === "user") {
                   return (
-                    <div key={entry.id} className="flex justify-end">
+                    <div key={entry.id} className="group flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap text-[var(--text-primary)]">
+                        {entry.images && entry.images.length > 0 && (
+                          <div className="mb-2 flex flex-wrap gap-2">
+                            {entry.images.map((img, i) => (
+                              <img
+                                key={i}
+                                src={img.dataUrl}
+                                alt={img.name}
+                                className="max-h-36 rounded-lg border border-[var(--border-subtle)] object-contain"
+                              />
+                            ))}
+                          </div>
+                        )}
                         {renderUserTextWithMentions(entry.text)}
+                      </div>
+
+                      <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                        {entry.checkpointId && (
+                          <button
+                            type="button"
+                            onClick={() => void rewindToCheckpoint(entry.checkpointId!)}
+                            title="Rewind conversation to this checkpoint"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Rewind
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(entry.id, entry.text)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          {copiedId === entry.id ? (
+                            <Check className="h-3 w-3 text-[var(--status-green)]" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {copiedId === entry.id ? "Copied" : "Copy"}
+                        </button>
                       </div>
                     </div>
                   );
@@ -299,25 +353,58 @@ export function MessageStream() {
 
                 // Assistant turn
                 return (
-                  <div key={entry.id} className="flex items-start gap-3">
+                  <div key={entry.id} className="group flex items-start gap-3">
                     <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] text-[var(--text-primary)]">
                       <SangiMark className="h-3 w-3" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="mb-1 flex items-center gap-2">
-                        <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                          Sangi-omj
-                        </span>
-                        {entry.modelName && (
-                          <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                            {entry.modelName}
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                            Sangi-omj
                           </span>
-                        )}
-                        {entry.isStreaming && (
-                          <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
-                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                            streaming
-                          </span>
+                          {entry.modelName && (
+                            <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                              {entry.modelName}
+                            </span>
+                          )}
+                          {entry.isStreaming && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              streaming
+                            </span>
+                          )}
+                        </div>
+
+                        {!entry.isStreaming && entry.text && (
+                          <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void saveTextAsArtifact(
+                                  `artifact-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.md`,
+                                  entry.text
+                                )
+                              }
+                              title="Pin response as workspace Artifact (Plan tab)"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                            >
+                              <BookmarkPlus className="h-3 w-3" />
+                              Artifact
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(entry.id, entry.text)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                            >
+                              {copiedId === entry.id ? (
+                                <Check className="h-3 w-3 text-[var(--status-green)]" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              {copiedId === entry.id ? "Copied" : "Copy"}
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -354,7 +441,7 @@ export function MessageStream() {
                 );
               })}
 
-              {/* Interactive rpc-ui cards (approvals, ask forms, selects) */}
+              {/* Interactive rpc-ui cards */}
               {pendingUiRequests.map((req) => (
                 <ExtensionUiCard
                   key={req.id}

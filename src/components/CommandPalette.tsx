@@ -1,0 +1,369 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Download,
+  FileCode,
+  FolderOpen,
+  GitBranch,
+  Layers,
+  MessageSquare,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Shield,
+  Sliders,
+  Sparkles,
+  Sun,
+  Terminal,
+  Zap,
+} from "lucide-react";
+import { useApp } from "../store/useAppStore";
+import { searchWorkspaceFiles } from "../lib/tauri";
+import { baseName } from "../lib/format";
+import type { WorkspaceFileEntry } from "../types/omp";
+
+interface PaletteItem {
+  id: string;
+  group: string;
+  label: string;
+  hint?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  run: () => void | Promise<void>;
+}
+
+export function CommandPalette() {
+  const {
+    setCommandPaletteOpen,
+    theme,
+    toggleTheme,
+    openNewTab,
+    startFreshSession,
+    addWorkspaceViaDialog,
+    setTerminalOpen,
+    setInspectorOpen,
+    setInspectorTab,
+    setSettingsOpen,
+    openManagement,
+    cyclePermissionMode,
+    permissionMode,
+    exportActiveSessionMarkdown,
+    savedSessions,
+    resumeSavedSession,
+    availableCommands,
+    availableModels,
+    selectModel,
+    workflows,
+    sendPrompt,
+    activeWorkspace,
+    insertIntoComposer,
+  } = useApp();
+
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(0);
+  const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
+
+  useEffect(() => {
+    if (!activeWorkspace || query.trim().length < 2) {
+      setFiles([]);
+      return;
+    }
+    let active = true;
+    searchWorkspaceFiles(activeWorkspace, query.trim(), 8)
+      .then((res) => {
+        if (active) setFiles(res);
+      })
+      .catch(() => {
+        if (active) setFiles([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeWorkspace, query]);
+
+  const items = useMemo<PaletteItem[]>(() => {
+    const base: PaletteItem[] = [
+      {
+        id: "act-new-tab",
+        group: "Actions",
+        label: "New parallel session tab",
+        hint: "⌘T",
+        icon: Plus,
+        run: () => openNewTab(),
+      },
+      {
+        id: "act-fresh",
+        group: "Actions",
+        label: "Clear & start fresh session in current tab",
+        hint: "⌘N",
+        icon: Sparkles,
+        run: () => startFreshSession(),
+      },
+      {
+        id: "act-folder",
+        group: "Actions",
+        label: "Open workspace folder…",
+        icon: FolderOpen,
+        run: () => addWorkspaceViaDialog(),
+      },
+      {
+        id: "act-manage-mcp",
+        group: "Management",
+        label: "Manage MCP Servers",
+        hint: "⌘M",
+        icon: Sliders,
+        run: () => openManagement("mcp"),
+      },
+      {
+        id: "act-manage-skills",
+        group: "Management",
+        label: "Manage Skills, AGENTS.md & CLAUDE.md",
+        icon: Sparkles,
+        run: () => openManagement("skills"),
+      },
+      {
+        id: "act-manage-wt",
+        group: "Management",
+        label: "Manage Git Worktrees",
+        icon: GitBranch,
+        run: () => openManagement("worktrees"),
+      },
+      {
+        id: "act-manage-models",
+        group: "Management",
+        label: "Manage OMP Model Roles, Presets & Usage",
+        icon: Layers,
+        run: () => openManagement("models"),
+      },
+      {
+        id: "act-manage-memory",
+        group: "Management",
+        label: "Manage OMP Memory & Background Jobs",
+        icon: Zap,
+        run: () => openManagement("memory"),
+      },
+      {
+        id: "act-mode",
+        group: "Actions",
+        label: `Cycle permission mode (current: ${permissionMode})`,
+        hint: "⇧Tab",
+        icon: Shield,
+        run: () => cyclePermissionMode(),
+      },
+      {
+        id: "act-artifacts",
+        group: "Panels",
+        label: "Open Plan & Artifacts Inspector",
+        icon: FileCode,
+        run: () => {
+          setInspectorTab("plan");
+          setInspectorOpen(true);
+        },
+      },
+      {
+        id: "act-terminal",
+        group: "Panels",
+        label: "Toggle Integrated PTY Terminal",
+        hint: "⌘J",
+        icon: Terminal,
+        run: () => setTerminalOpen((v) => !v),
+      },
+      {
+        id: "act-export",
+        group: "Actions",
+        label: "Export current session to Markdown…",
+        icon: Download,
+        run: async () => {
+          await exportActiveSessionMarkdown();
+        },
+      },
+      {
+        id: "act-theme",
+        group: "Preferences",
+        label: `Switch to ${theme === "dark" ? "Light" : "Dark"} Vercel theme`,
+        icon: theme === "dark" ? Sun : Moon,
+        run: () => toggleTheme(),
+      },
+      {
+        id: "act-settings",
+        group: "Preferences",
+        label: "Open Sangi-omj Settings",
+        hint: "⌘,",
+        icon: Settings,
+        run: () => setSettingsOpen(true),
+      },
+    ];
+
+    const wfItems: PaletteItem[] = workflows.map((wf) => ({
+      id: `wf-${wf.id}`,
+      group: "Workflows",
+      label: wf.name,
+      hint: wf.description,
+      icon: Zap,
+      run: () => sendPrompt(wf.prompt),
+    }));
+
+    const cmdItems: PaletteItem[] = availableCommands.slice(0, 35).map((cmd) => ({
+      id: `cmd-${cmd.name}`,
+      group: "OMP Commands",
+      label: `/${cmd.name}`,
+      hint: cmd.description,
+      icon: Terminal,
+      run: () => sendPrompt(`/${cmd.name}`),
+    }));
+
+    const modelItems: PaletteItem[] = availableModels.slice(0, 25).map((m) => ({
+      id: `m-${m.provider}-${m.id}`,
+      group: "Switch Model",
+      label: m.name || m.id,
+      hint: m.provider,
+      icon: Layers,
+      run: () => selectModel(m.provider, m.id),
+    }));
+
+    const sessItems: PaletteItem[] = savedSessions.slice(0, 15).map((s) => ({
+      id: `s-${s.path}`,
+      group: "Resume Session (New Tab)",
+      label: s.title,
+      hint: s.cwd ? baseName(s.cwd) : undefined,
+      icon: MessageSquare,
+      run: () => resumeSavedSession(s, true),
+    }));
+
+    const fileItems: PaletteItem[] = files.map((f) => ({
+      id: `f-${f.relativePath}`,
+      group: "Mention File",
+      label: `@${f.relativePath}`,
+      hint: "Insert into composer",
+      icon: FileCode,
+      run: () => insertIntoComposer(`@${f.relativePath}`),
+    }));
+
+    const all = [...base, ...wfItems, ...fileItems, ...cmdItems, ...modelItems, ...sessItems];
+    const q = query.trim().toLowerCase();
+    if (!q) return all.slice(0, 22);
+    return all
+      .filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          item.group.toLowerCase().includes(q) ||
+          (item.hint && item.hint.toLowerCase().includes(q))
+      )
+      .slice(0, 24);
+  }, [
+    addWorkspaceViaDialog,
+    availableCommands,
+    availableModels,
+    cyclePermissionMode,
+    exportActiveSessionMarkdown,
+    files,
+    insertIntoComposer,
+    openManagement,
+    openNewTab,
+    permissionMode,
+    query,
+    resumeSavedSession,
+    savedSessions,
+    selectModel,
+    sendPrompt,
+    setInspectorOpen,
+    setInspectorTab,
+    setSettingsOpen,
+    setTerminalOpen,
+    startFreshSession,
+    theme,
+    toggleTheme,
+    workflows,
+  ]);
+
+  useEffect(() => {
+    setSelected(0);
+  }, [query]);
+
+  const execute = (item: PaletteItem | undefined) => {
+    if (!item) return;
+    setCommandPaletteOpen(false);
+    void item.run();
+  };
+
+  return (
+    <div
+      onClick={() => setCommandPaletteOpen(false)}
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[12vh] backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[600px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl"
+      >
+        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
+          <Search className="h-4 w-4 text-[var(--text-muted)]" />
+          <input
+            type="text"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelected((i) => (i + 1) % Math.max(1, items.length));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelected((i) => (i - 1 + Math.max(1, items.length)) % Math.max(1, items.length));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                execute(items[selected]);
+              }
+            }}
+            placeholder="Type a command, workflow, model, session, or file…"
+            className="flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+          />
+          <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+            ESC
+          </kbd>
+        </div>
+
+        <div className="max-h-[380px] overflow-y-auto p-1.5">
+          {items.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+              No matching commands found.
+            </div>
+          ) : (
+            items.map((item, idx) => {
+              const Icon = item.icon;
+              const prevGroup = idx > 0 ? items[idx - 1].group : null;
+              const showGroup = item.group !== prevGroup;
+              return (
+                <React.Fragment key={item.id}>
+                  {showGroup && (
+                    <div className="mt-1.5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] first:mt-0">
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onMouseEnter={() => setSelected(idx)}
+                    onClick={() => execute(item)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
+                      idx === selected
+                        ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      <span className="truncate font-medium">{item.label}</span>
+                    </div>
+                    {item.hint && (
+                      <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                        {item.hint}
+                      </span>
+                    )}
+                  </button>
+                </React.Fragment>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,12 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
+  ArtifactDoc,
   FileContentResult,
+  GitBranchInfo,
+  GitCommitSummary,
   GitStatusResult,
+  GitWorktreeInfo,
+  InstructionDoc,
+  McpServerEntry,
+  McpServerUpsert,
   OmpDetectResult,
   OmpStartOptions,
   SavedSessionSummary,
+  SkillInfo,
   WorkspaceFileEntry,
 } from "../types/omp";
 
@@ -50,7 +58,7 @@ export async function ompSendRpc(
 
 export async function listSavedSessions(
   cwdFilter?: string,
-  limit = 60
+  limit = 80
 ): Promise<SavedSessionSummary[]> {
   if (!isTauriRuntime()) return [];
   return invoke<SavedSessionSummary[]>("sessions_list", {
@@ -59,10 +67,26 @@ export async function listSavedSessions(
   });
 }
 
+export async function deleteSavedSession(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("sessions_delete", { path });
+}
+
+export async function exportSessionToDisk(defaultFileName: string, content: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const target = await saveDialog({
+    defaultPath: defaultFileName,
+    filters: [{ name: "Markdown", extensions: ["md"] }],
+  });
+  if (!target) return null;
+  await invoke("sessions_export_file", { path: target, content });
+  return target;
+}
+
 export async function searchWorkspaceFiles(
   cwd: string,
   query: string,
-  limit = 50
+  limit = 60
 ): Promise<WorkspaceFileEntry[]> {
   if (!isTauriRuntime()) return [];
   return invoke<WorkspaceFileEntry[]>("workspace_search_files", {
@@ -82,6 +106,15 @@ export async function readWorkspaceFile(
   return invoke<FileContentResult>("workspace_read_file", { cwd, relativePath });
 }
 
+export async function writeWorkspaceFile(
+  cwd: string,
+  relativePath: string,
+  content: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_write_file", { cwd, relativePath, content });
+}
+
 export async function getGitStatus(cwd: string): Promise<GitStatusResult> {
   if (!isTauriRuntime()) {
     return { isGitRepo: false, branch: null, ahead: 0, behind: 0, files: [] };
@@ -95,6 +128,150 @@ export async function getGitDiff(cwd: string, filePath?: string): Promise<string
     cwd,
     filePath: filePath ?? null,
   });
+}
+
+export async function gitStageFile(cwd: string, filePath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_git_stage", { cwd, filePath });
+}
+
+export async function gitUnstageFile(cwd: string, filePath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_git_unstage", { cwd, filePath });
+}
+
+export async function gitStageAll(cwd: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_git_stage_all", { cwd });
+}
+
+export async function gitDiscardFile(
+  cwd: string,
+  filePath: string,
+  untracked: boolean
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_git_discard", { cwd, filePath, untracked });
+}
+
+export async function gitCommit(cwd: string, message: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_git_commit", { cwd, message });
+}
+
+export async function gitListWorktrees(cwd: string): Promise<GitWorktreeInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GitWorktreeInfo[]>("workspace_git_worktrees", { cwd });
+}
+
+export async function gitCreateWorktree(
+  cwd: string,
+  branchName: string,
+  customDir?: string
+): Promise<string> {
+  if (!isTauriRuntime()) return cwd;
+  return invoke<string>("workspace_git_create_worktree", {
+    cwd,
+    branchName,
+    customDir: customDir ?? null,
+  });
+}
+
+export async function gitRemoveWorktree(
+  cwd: string,
+  worktreePath: string,
+  force = false
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_git_remove_worktree", { cwd, worktreePath, force });
+}
+
+export async function gitUnstageAll(cwd: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_git_unstage_all", { cwd });
+}
+
+export async function gitListBranches(cwd: string): Promise<GitBranchInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GitBranchInfo[]>("workspace_git_branches", { cwd });
+}
+
+export async function gitCheckoutBranch(
+  cwd: string,
+  branch: string,
+  createNew = false
+): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_git_checkout", { cwd, branch, createNew });
+}
+
+export async function gitPull(cwd: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_git_pull", { cwd });
+}
+
+export async function gitPush(cwd: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_git_push", { cwd });
+}
+
+export async function gitStash(cwd: string, pop = false): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_git_stash", { cwd, pop });
+}
+
+export async function gitRecentCommits(
+  cwd: string,
+  limit = 20
+): Promise<GitCommitSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GitCommitSummary[]>("workspace_git_commits", { cwd, limit });
+}
+
+export async function gitCommitDiff(cwd: string, sha: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_git_commit_diff", { cwd, sha });
+}
+
+export async function listMcpServers(cwd: string): Promise<McpServerEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<McpServerEntry[]>("manage_list_mcp", { cwd });
+}
+
+export async function saveMcpServer(cwd: string, server: McpServerUpsert): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("manage_save_mcp", { cwd, server });
+}
+
+export async function deleteMcpServer(cwd: string, scope: string, name: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("manage_delete_mcp", { cwd, scope, name });
+}
+
+export async function listSkills(cwd: string): Promise<SkillInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SkillInfo[]>("manage_list_skills", { cwd });
+}
+
+export async function createSkill(
+  cwd: string,
+  scope: "project" | "user",
+  name: string,
+  description: string,
+  body: string
+): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("manage_create_skill", { cwd, scope, name, description, body });
+}
+
+export async function listInstructionDocs(cwd: string): Promise<InstructionDoc[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<InstructionDoc[]>("manage_list_instructions", { cwd });
+}
+
+export async function listWorkspaceArtifacts(cwd: string): Promise<ArtifactDoc[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<ArtifactDoc[]>("manage_list_artifacts", { cwd });
 }
 
 export async function getDefaultWorkspaceDir(): Promise<string> {

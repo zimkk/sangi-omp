@@ -3,12 +3,16 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import {
+  deleteSavedSession,
+  exportSessionToDisk,
   getDefaultWorkspaceDir,
   getGitStatus,
+  gitCreateWorktree,
   listSavedSessions,
   ompDetect,
   ompSendRpc,
@@ -16,6 +20,7 @@ import {
   ompStopSession,
   pickWorkspaceFolder,
   subscribeOmpEvents,
+  writeWorkspaceFile,
 } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
 import type {
@@ -23,12 +28,18 @@ import type {
   ChatEntry,
   ExtensionUiRequest,
   GitStatusResult,
+  ImageAttachment,
   ModelInfo,
   OmpDetectResult,
   OmpSessionState,
+  PermissionMode,
+  PromptWorkflow,
+  QueuedPrompt,
   RpcLogEntry,
   SavedSessionSummary,
+  SessionCheckpoint,
   SessionStats,
+  SessionTab,
   SlashCommand,
   TodoPhase,
   ToolCallItem,
@@ -37,19 +48,96 @@ import type {
 const STORAGE_WORKSPACES = "sangi_omj_workspaces_v1";
 const STORAGE_ACTIVE_WORKSPACE = "sangi_omj_active_workspace_v1";
 const STORAGE_THEME = "sangi_omj_theme_v1";
-const STORAGE_SETTINGS = "sangi_omj_settings_v1";
+const STORAGE_SETTINGS = "sangi_omj_settings_v2";
+const STORAGE_PINNED = "sangi_omj_pinned_sessions_v1";
+const STORAGE_WORKFLOWS = "sangi_omj_workflows_v1";
 
 const DEFAULT_SETTINGS: AppSettings = {
   ompPath: "",
   noLsp: false,
   profile: "",
+  smolModel: "",
+  slowModel: "",
+  planModel: "",
+  preset: "",
   extraEnvText: "",
 };
 
-const INSTANCE_ID = "main-session";
+const BUILTIN_WORKFLOWS: PromptWorkflow[] = [
+  {
+    id: "wf-plan",
+    name: "Implementation Plan",
+    description: "Explore codebase & write a structured PLAN.md before editing",
+    prompt:
+      "Explore the relevant files in this repository and write a concise, concrete implementation plan in PLAN.md covering architecture, files to modify, edge cases, and verification steps. Do not modify application code until I approve.",
+    builtin: true,
+  },
+  {
+    id: "wf-review",
+    name: "Deep Code Review",
+    description: "Audit git diff for bugs, race conditions & security issues",
+    prompt:
+      "Inspect the uncommitted git diff thoroughly. Identify real bugs, edge cases, race conditions, type/API mismatches, and security risks with exact file/line references and concrete fixes.",
+    builtin: true,
+  },
+  {
+    id: "wf-fix-ci",
+    name: "Green Build & Tests",
+    description: "Run typecheck/build/tests and fix failures cleanly",
+    prompt:
+      "Run the project's build, typecheck, and test commands. Diagnose every failure from root cause, apply clean minimal fixes, and re-run until green.",
+    builtin: true,
+  },
+  {
+    id: "wf-security",
+    name: "Security & Secrets Audit",
+    description: "Scan for vulnerabilities, injection risks & exposed secrets",
+    prompt:
+      "Audit this codebase for security issues: command/SQL/XSS injection, path traversal, unsafe deserialization, auth bypasses, and leaked credentials. Summarize findings by severity.",
+    builtin: true,
+  },
+  {
+    id: "wf-init-agents",
+    name: "Generate AGENTS.md",
+    description: "Create repository guide & coding rules via /init",
+    prompt: "/init",
+    builtin: true,
+  },
+];
+
+const EMPTY_GIT: GitStatusResult = {
+  isGitRepo: false,
+  branch: null,
+  ahead: 0,
+  behind: 0,
+  files: [],
+};
 
 function makeId(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createEmptyTab(cwd: string, title = "New session", isWorktree = false): SessionTab {
+  return {
+    id: makeId("tab"),
+    title,
+    cwd,
+    isWorktree,
+    connectionStatus: "disconnected",
+    connectionError: null,
+    ompState: {},
+    sessionStats: null,
+    availableModels: [],
+    availableCommands: [],
+    todoPhases: [],
+    gitStatus: EMPTY_GIT,
+    entries: [],
+    pendingUiRequests: [],
+    checkpoints: [],
+    queuedPrompts: [],
+    permissionMode: "ask",
+    rpcLog: [],
+  };
 }
 
 function extractText(content: unknown): string {
@@ -85,6 +173,16 @@ function extractThinking(content: unknown): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+function looksLikeDiff(text: string): boolean {
+  return (
+    text.includes("@@ ") &&
+    (text.includes("\n+") ||
+      text.includes("\n-") ||
+      text.startsWith("--- ") ||
+      text.startsWith("diff --git "))
+  );
 }
 
 function extractToolOutputAndDiff(result: unknown): { output: string; diff?: string } {
@@ -129,13 +227,6 @@ function extractToolOutputAndDiff(result: unknown): { output: string; diff?: str
   return { output, diff };
 }
 
-function looksLikeDiff(text: string): boolean {
-  return (
-    text.includes("@@ ") &&
-    (text.includes("\n+") || text.includes("\n-") || text.startsWith("--- ") || text.startsWith("diff --git "))
-  );
-}
-
 function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
   const entries: ChatEntry[] = [];
   const toolIndex = new Map<string, { entryIdx: number; toolIdx: number }>();
@@ -162,7 +253,7 @@ function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
             const b = block as Record<string, unknown>;
             if (b.type === "toolCall" || b.type === "tool_use") {
               const tid = String(b.id ?? makeId("tc"));
-              const tc: ToolCallItem = {
+              toolCalls.push({
                 id: tid,
                 toolName: String(b.name ?? "tool"),
                 args: (b.arguments ?? b.input ?? {}) as Record<string, unknown>,
@@ -170,8 +261,7 @@ function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
                 output: "",
                 startedAt: ts,
                 finishedAt: ts,
-              };
-              toolCalls.push(tc);
+              });
             }
           }
         }
@@ -211,6 +301,9 @@ function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
   return entries;
 }
 
+export type InspectorTab = "changes" | "plan" | "files" | "session";
+export type ManagementTab = "mcp" | "skills" | "worktrees" | "models" | "memory" | "workflows";
+
 export interface AppContextValue {
   theme: "dark" | "light";
   toggleTheme: () => void;
@@ -218,53 +311,102 @@ export interface AppContextValue {
   setSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>;
   inspectorOpen: boolean;
   setInspectorOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  inspectorTab: "changes" | "files" | "session";
-  setInspectorTab: React.Dispatch<React.SetStateAction<"changes" | "files" | "session">>;
+  inspectorTab: InspectorTab;
+  setInspectorTab: React.Dispatch<React.SetStateAction<InspectorTab>>;
   terminalOpen: boolean;
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  commandPaletteOpen: boolean;
+  setCommandPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  managementOpen: boolean;
+  setManagementOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  managementTab: ManagementTab;
+  setManagementTab: React.Dispatch<React.SetStateAction<ManagementTab>>;
+  openManagement: (tab?: ManagementTab) => void;
 
   settings: AppSettings;
   updateSettings: (next: AppSettings) => void;
-
   ompDetectInfo: OmpDetectResult | null;
-  connectionStatus: "disconnected" | "connecting" | "ready" | "error";
-  connectionError: string | null;
 
+  // Multi-tab state
+  tabs: SessionTab[];
+  activeTabId: string;
+  activeTab: SessionTab;
+  switchTab: (tabId: string) => void;
+  openNewTab: (
+    cwdOverride?: string,
+    opts?: {
+      title?: string;
+      resumePath?: string;
+      isWorktree?: boolean;
+      importFrom?: "claude" | "codex" | "agy";
+    }
+  ) => Promise<void>;
+  closeTab: (tabId: string) => Promise<void>;
+  createWorktreeAndOpenTab: (branchName: string) => Promise<string>;
+
+  // Workspaces
   workspaces: string[];
   activeWorkspace: string;
   selectWorkspace: (path: string) => Promise<void>;
   addWorkspaceViaDialog: () => Promise<void>;
   removeWorkspace: (path: string) => void;
 
+  // Saved sessions & pins
   savedSessions: SavedSessionSummary[];
+  pinnedSessions: string[];
+  togglePinSession: (path: string) => void;
+  deleteSession: (path: string) => Promise<void>;
   refreshSessions: () => Promise<void>;
-  activeSessionTitle: string;
 
+  // Active tab convenience projections
+  activeSessionTitle: string;
+  connectionStatus: SessionTab["connectionStatus"];
+  connectionError: string | null;
   ompState: OmpSessionState;
   sessionStats: SessionStats | null;
   availableModels: ModelInfo[];
   availableCommands: SlashCommand[];
   todoPhases: TodoPhase[];
   gitStatus: GitStatusResult;
-  refreshGitStatus: () => Promise<void>;
-
   entries: ChatEntry[];
   pendingUiRequests: ExtensionUiRequest[];
+  checkpoints: SessionCheckpoint[];
+  queuedPrompts: QueuedPrompt[];
+  permissionMode: PermissionMode;
   rpcLog: RpcLogEntry[];
+
+  // Workflows
+  workflows: PromptWorkflow[];
+  addWorkflow: (wf: Omit<PromptWorkflow, "id">) => void;
+  deleteWorkflow: (id: string) => void;
+
+  // Composer & actions
   composerDraft: string;
   setComposerDraft: React.Dispatch<React.SetStateAction<string>>;
   insertIntoComposer: (snippet: string) => void;
-
+  refreshGitStatus: () => Promise<void>;
   startFreshSession: (cwdOverride?: string) => Promise<void>;
-  resumeSavedSession: (session: SavedSessionSummary) => Promise<void>;
+  resumeSavedSession: (session: SavedSessionSummary, inNewTab?: boolean) => Promise<void>;
+  importExternalSession: (source: "claude" | "codex" | "agy") => Promise<void>;
   reconnectOmp: () => Promise<void>;
-  sendPrompt: (message: string, mode?: "prompt" | "steer" | "follow_up") => Promise<void>;
+  sendPrompt: (
+    message: string,
+    mode?: "prompt" | "steer" | "follow_up",
+    images?: ImageAttachment[]
+  ) => Promise<void>;
+  removeQueuedPrompt: (id: string) => void;
   abortTurn: () => Promise<void>;
   selectModel: (provider: string, modelId: string) => Promise<void>;
   selectThinkingLevel: (level: string) => Promise<void>;
+  setPermissionMode: (mode: PermissionMode) => void;
+  cyclePermissionMode: () => void;
   respondToUiRequest: (id: string, response: Record<string, unknown>) => Promise<void>;
+  rewindToCheckpoint: (checkpointId: string) => Promise<void>;
+  renameActiveSession: (title: string) => Promise<void>;
+  exportActiveSessionMarkdown: () => Promise<string | null>;
+  saveTextAsArtifact: (fileName: string, content: string) => Promise<void>;
   clearRpcLog: () => void;
 }
 
@@ -278,9 +420,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<"changes" | "files" | "session">("changes");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("changes");
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [managementOpen, setManagementOpen] = useState(false);
+  const [managementTab, setManagementTab] = useState<ManagementTab>("mcp");
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -293,10 +438,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [ompDetectInfo, setOmpDetectInfo] = useState<OmpDetectResult | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<
-    "disconnected" | "connecting" | "ready" | "error"
-  >("disconnected");
-  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const [workspaces, setWorkspaces] = useState<string[]>(() => {
     try {
@@ -311,40 +452,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return [];
   });
 
-  const [activeWorkspace, setActiveWorkspace] = useState<string>(() => {
-    return localStorage.getItem(STORAGE_ACTIVE_WORKSPACE) || "";
+  const [pinnedSessions, setPinnedSessions] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PINNED);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return [];
   });
+
+  const [workflows, setWorkflows] = useState<PromptWorkflow[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_WORKFLOWS);
+      if (raw) {
+        const custom = JSON.parse(raw) as PromptWorkflow[];
+        return [...BUILTIN_WORKFLOWS, ...custom.filter((w) => !w.builtin)];
+      }
+    } catch {
+      // ignore
+    }
+    return BUILTIN_WORKFLOWS;
+  });
+
+  const initialCwd = localStorage.getItem(STORAGE_ACTIVE_WORKSPACE) || "";
+  const [tabs, setTabs] = useState<SessionTab[]>(() => [createEmptyTab(initialCwd)]);
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
 
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
-  const [activeSessionTitle, setActiveSessionTitle] = useState("New session");
-
-  const [ompState, setOmpState] = useState<OmpSessionState>({});
-  const [sessionStats, setSessionStats] = useState<SessionStats | null>(null);
-  const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
-  const [availableCommands, setAvailableCommands] = useState<SlashCommand[]>([]);
-  const [todoPhases, setTodoPhases] = useState<TodoPhase[]>([]);
-  const [gitStatus, setGitStatus] = useState<GitStatusResult>({
-    isGitRepo: false,
-    branch: null,
-    ahead: 0,
-    behind: 0,
-    files: [],
-  });
-
-  const [entries, setEntries] = useState<ChatEntry[]>([]);
-  const [pendingUiRequests, setPendingUiRequests] = useState<ExtensionUiRequest[]>([]);
-  const [rpcLog, setRpcLog] = useState<RpcLogEntry[]>([]);
   const [composerDraft, setComposerDraft] = useState("");
 
-  const activeWorkspaceRef = useRef(activeWorkspace);
-  activeWorkspaceRef.current = activeWorkspace;
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const thinkingStartRef = useRef<number | null>(null);
+  const thinkingStartMap = useRef<Map<string, number>>(new Map());
 
-  // Sync theme to document root
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId]
+  );
+
+  const updateTab = useCallback((tabId: string, updater: (t: SessionTab) => SessionTab) => {
+    setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
+  }, []);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove("dark", "light");
@@ -356,120 +513,161 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   }, []);
 
-  const appendLog = useCallback((direction: "in" | "out" | "stderr", summary: string, raw: string) => {
-    setRpcLog((prev) => {
-      const next = [
-        ...prev.slice(-149),
-        { id: makeId("log"), direction, timestamp: Date.now(), summary, raw },
-      ];
-      return next;
-    });
+  const openManagement = useCallback((tab: ManagementTab = "mcp") => {
+    setManagementTab(tab);
+    setManagementOpen(true);
   }, []);
 
+  const appendLog = useCallback(
+    (tabId: string, direction: "in" | "out" | "stderr", summary: string, raw: string) => {
+      updateTab(tabId, (t) => ({
+        ...t,
+        rpcLog: [
+          ...t.rpcLog.slice(-149),
+          { id: makeId("log"), direction, timestamp: Date.now(), summary, raw },
+        ],
+      }));
+    },
+    [updateTab]
+  );
+
   const sendRawRpc = useCallback(
-    async (payload: Record<string, unknown>) => {
-      const cmdType = String(payload.type ?? "unknown");
-      appendLog("out", cmdType, JSON.stringify(payload));
-      await ompSendRpc(INSTANCE_ID, payload);
+    async (tabId: string, payload: Record<string, unknown>) => {
+      appendLog(tabId, "out", String(payload.type ?? "rpc"), JSON.stringify(payload));
+      await ompSendRpc(tabId, payload);
     },
     [appendLog]
   );
 
-  const refreshGitStatus = useCallback(async (cwdOverride?: string) => {
-    const target = cwdOverride ?? activeWorkspaceRef.current;
-    if (!target) return;
-    const status = await getGitStatus(target);
-    setGitStatus(status);
-  }, []);
+  const refreshGitForTab = useCallback(
+    async (tabId: string, cwdOverride?: string) => {
+      const target = cwdOverride ?? tabsRef.current.find((t) => t.id === tabId)?.cwd;
+      if (!target) return;
+      const status = await getGitStatus(target);
+      updateTab(tabId, (t) => ({ ...t, gitStatus: status }));
+    },
+    [updateTab]
+  );
 
   const refreshSessions = useCallback(async () => {
-    const list = await listSavedSessions(undefined, 80);
+    const list = await listSavedSessions(undefined, 100);
     setSavedSessions(list);
   }, []);
 
-  const requestSyncState = useCallback(async () => {
-    try {
-      await sendRawRpc({ id: makeId("state"), type: "get_state" });
-      await sendRawRpc({ id: makeId("stats"), type: "get_session_stats" });
-    } catch {
-      // ignore if disconnected
-    }
-  }, [sendRawRpc]);
-
-  const bootOmpForWorkspace = useCallback(
-    async (cwd: string, resumePath?: string) => {
-      setConnectionStatus("connecting");
-      setConnectionError(null);
-      setPendingUiRequests([]);
-      setTodoPhases([]);
-
+  const requestSyncState = useCallback(
+    async (tabId: string) => {
       try {
-        const currentSettings = settingsRef.current;
-        const detect = await ompStartSession({
-          instanceId: INSTANCE_ID,
-          cwd,
-          ompPath: currentSettings.ompPath || undefined,
-          resume: resumePath,
-          noLsp: currentSettings.noLsp,
-          profile: currentSettings.profile || undefined,
-          extraEnv: parseExtraEnv(currentSettings.extraEnvText),
-        });
-        setOmpDetectInfo(detect);
-        await refreshGitStatus(cwd);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setConnectionStatus("error");
-        setConnectionError(msg);
+        await sendRawRpc(tabId, { id: makeId("state"), type: "get_state" });
+        await sendRawRpc(tabId, { id: makeId("stats"), type: "get_session_stats" });
+      } catch {
+        // ignore if disconnected
       }
     },
-    [refreshGitStatus]
+    [sendRawRpc]
   );
 
-  // Subscribe to Tauri Rust omp-event / omp-stderr / omp-exit streams
+  const bootTabOmp = useCallback(
+    async (
+      tabId: string,
+      cwd: string,
+      opts?: { resumePath?: string; importFrom?: "claude" | "codex" | "agy" }
+    ) => {
+      updateTab(tabId, (t) => ({
+        ...t,
+        cwd,
+        connectionStatus: "connecting",
+        connectionError: null,
+        pendingUiRequests: [],
+        todoPhases: [],
+      }));
+
+      try {
+        const s = settingsRef.current;
+        const detect = await ompStartSession({
+          instanceId: tabId,
+          cwd,
+          ompPath: s.ompPath || undefined,
+          resume: opts?.resumePath,
+          smol: s.smolModel || undefined,
+          slow: s.slowModel || undefined,
+          plan: s.planModel || undefined,
+          preset: s.preset || undefined,
+          noLsp: s.noLsp,
+          profile: s.profile || undefined,
+          importFrom: opts?.importFrom,
+          extraEnv: parseExtraEnv(s.extraEnvText),
+        });
+        setOmpDetectInfo(detect);
+        await refreshGitForTab(tabId, cwd);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        updateTab(tabId, (t) => ({
+          ...t,
+          connectionStatus: "error",
+          connectionError: msg,
+        }));
+      }
+    },
+    [refreshGitForTab, updateTab]
+  );
+
+  // Subscribe to ALL concurrent omp instances via instanceId routing
   useEffect(() => {
     let cleanup: (() => void) | undefined;
     let mounted = true;
 
     subscribeOmpEvents(
       (env) => {
-        if (!mounted || env.instanceId !== INSTANCE_ID) return;
+        if (!mounted) return;
+        const tabId = env.instanceId;
+        const tabSnapshot = tabsRef.current.find((t) => t.id === tabId);
+        if (!tabSnapshot) return;
+
         const ev = env.event;
         const type = String(ev.type ?? "");
         const rawStr = JSON.stringify(ev);
         if (type !== "message_update") {
-          appendLog("in", type || "event", rawStr.slice(0, 2000));
+          appendLog(tabId, "in", type || "event", rawStr.slice(0, 2000));
         }
 
         if (type === "ready") {
-          setConnectionStatus("ready");
-          setConnectionError(null);
-          // Query full state, models, stats, and existing messages (if resumed)
-          void sendRawRpc({ id: makeId("state"), type: "get_state" });
-          void sendRawRpc({ id: makeId("models"), type: "get_available_models" });
-          void sendRawRpc({ id: makeId("stats"), type: "get_session_stats" });
-          void sendRawRpc({ id: makeId("msgs"), type: "get_messages" });
+          updateTab(tabId, (t) => ({
+            ...t,
+            connectionStatus: "ready",
+            connectionError: null,
+          }));
+          void sendRawRpc(tabId, { id: makeId("state"), type: "get_state" });
+          void sendRawRpc(tabId, { id: makeId("models"), type: "get_available_models" });
+          void sendRawRpc(tabId, { id: makeId("stats"), type: "get_session_stats" });
+          void sendRawRpc(tabId, { id: makeId("msgs"), type: "get_messages" });
           return;
         }
 
         if (type === "available_commands_update" && Array.isArray(ev.commands)) {
-          setAvailableCommands(ev.commands as SlashCommand[]);
+          updateTab(tabId, (t) => ({
+            ...t,
+            availableCommands: ev.commands as SlashCommand[],
+          }));
           return;
         }
 
         if (type === "command_output") {
           const text = String(ev.text ?? ev.output ?? "");
           if (text.trim()) {
-            setEntries((prev) => [
-              ...prev,
-              {
-                id: makeId("cmd"),
-                kind: "command_output",
-                command: typeof ev.command === "string" ? ev.command : undefined,
-                text,
-                isError: Boolean(ev.isError),
-                timestamp: Date.now(),
-              },
-            ]);
+            updateTab(tabId, (t) => ({
+              ...t,
+              entries: [
+                ...t.entries,
+                {
+                  id: makeId("cmd"),
+                  kind: "command_output",
+                  command: typeof ev.command === "string" ? ev.command : undefined,
+                  text,
+                  isError: Boolean(ev.isError),
+                  timestamp: Date.now(),
+                },
+              ],
+            }));
           }
           return;
         }
@@ -480,57 +678,98 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const data = ev.data as Record<string, unknown> | undefined;
 
           if (!success && typeof ev.error === "string") {
-            setEntries((prev) => [
-              ...prev,
-              {
-                id: makeId("err"),
-                kind: "system_notice",
-                text: `${command}: ${ev.error}`,
-                level: "error",
-                timestamp: Date.now(),
-              },
-            ]);
+            updateTab(tabId, (t) => ({
+              ...t,
+              entries: [
+                ...t.entries,
+                {
+                  id: makeId("err"),
+                  kind: "system_notice",
+                  text: `${command}: ${ev.error}`,
+                  level: "error",
+                  timestamp: Date.now(),
+                },
+              ],
+            }));
             return;
           }
 
           if (command === "get_state" && data) {
             const stateData = data as unknown as OmpSessionState;
-            setOmpState(stateData);
-            if (Array.isArray(stateData.todoPhases)) {
-              setTodoPhases(stateData.todoPhases);
-            }
+            updateTab(tabId, (t) => ({
+              ...t,
+              ompState: stateData,
+              todoPhases: Array.isArray(stateData.todoPhases)
+                ? stateData.todoPhases
+                : t.todoPhases,
+            }));
           } else if (command === "get_available_models" && data) {
             const list = Array.isArray(data.models) ? (data.models as ModelInfo[]) : [];
-            setAvailableModels(list);
+            updateTab(tabId, (t) => ({ ...t, availableModels: list }));
           } else if (command === "get_session_stats" && data) {
-            setSessionStats(data as unknown as SessionStats);
+            updateTab(tabId, (t) => ({
+              ...t,
+              sessionStats: data as unknown as SessionStats,
+            }));
           } else if (command === "get_messages" && data && Array.isArray(data.messages)) {
             if (data.messages.length > 0) {
               const hydrated = hydrateHistoryMessages(data.messages);
-              setEntries(hydrated);
               const firstUser = hydrated.find((e) => e.kind === "user");
-              if (firstUser && firstUser.kind === "user") {
-                setActiveSessionTitle(firstUser.text.slice(0, 64));
-              }
+              updateTab(tabId, (t) => ({
+                ...t,
+                entries: hydrated,
+                title:
+                  t.title === "New session" && firstUser && firstUser.kind === "user"
+                    ? firstUser.text.slice(0, 64)
+                    : t.title,
+              }));
             }
           } else if (command === "set_model" && data) {
-            setOmpState((prev) => ({ ...prev, model: data as unknown as ModelInfo }));
+            updateTab(tabId, (t) => ({
+              ...t,
+              ompState: { ...t.ompState, model: data as unknown as ModelInfo },
+            }));
           } else if (command === "set_thinking_level") {
-            void sendRawRpc({ id: makeId("state"), type: "get_state" });
+            void sendRawRpc(tabId, { id: makeId("state"), type: "get_state" });
           } else if (command === "new_session") {
-            setEntries([]);
-            setPendingUiRequests([]);
-            setTodoPhases([]);
-            setActiveSessionTitle("New session");
-            void requestSyncState();
+            updateTab(tabId, (t) => ({
+              ...t,
+              entries: [],
+              pendingUiRequests: [],
+              todoPhases: [],
+              checkpoints: [],
+              queuedPrompts: [],
+              title: "New session",
+            }));
+            void requestSyncState(tabId);
+          } else if (command === "bash" && data) {
+            const out = String(data.output ?? "");
+            const code = typeof data.exitCode === "number" ? data.exitCode : 0;
+            updateTab(tabId, (t) => ({
+              ...t,
+              entries: [
+                ...t.entries,
+                {
+                  id: makeId("bashout"),
+                  kind: "command_output",
+                  command: `bash (exit ${code})`,
+                  text: out || "(no output)",
+                  isError: code !== 0,
+                  timestamp: Date.now(),
+                },
+              ],
+            }));
           }
           return;
         }
 
         if (type === "agent_start" || type === "turn_start") {
-          setOmpState((prev) => ({ ...prev, isStreaming: true }));
+          updateTab(tabId, (t) => ({
+            ...t,
+            ompState: { ...t.ompState, isStreaming: true },
+          }));
           if (type === "agent_start") {
-            thinkingStartRef.current = null;
+            thinkingStartMap.current.delete(tabId);
           }
           return;
         }
@@ -538,25 +777,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (type === "message_start") {
           const msg = ev.message as Record<string, unknown> | undefined;
           if (msg && msg.role === "assistant") {
-            setOmpState((prev) => ({ ...prev, isStreaming: true }));
-            setEntries((prev) => {
-              const last = prev[prev.length - 1];
+            updateTab(tabId, (t) => {
+              const last = t.entries[t.entries.length - 1];
               if (last && last.kind === "assistant" && last.isStreaming) {
-                return prev;
+                return { ...t, ompState: { ...t.ompState, isStreaming: true } };
               }
-              return [
-                ...prev,
-                {
-                  id: makeId("a"),
-                  kind: "assistant",
-                  text: extractText(msg.content),
-                  thinking: extractThinking(msg.content),
-                  toolCalls: [],
-                  isStreaming: true,
-                  modelName: typeof msg.model === "string" ? msg.model : undefined,
-                  timestamp: Date.now(),
-                },
-              ];
+              return {
+                ...t,
+                ompState: { ...t.ompState, isStreaming: true },
+                entries: [
+                  ...t.entries,
+                  {
+                    id: makeId("a"),
+                    kind: "assistant",
+                    text: extractText(msg.content),
+                    thinking: extractThinking(msg.content),
+                    toolCalls: [],
+                    isStreaming: true,
+                    modelName: typeof msg.model === "string" ? msg.model : undefined,
+                    timestamp: Date.now(),
+                  },
+                ],
+              };
             });
           }
           return;
@@ -566,8 +808,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const ame = ev.assistantMessageEvent as Record<string, unknown> | undefined;
           const msg = ev.message as Record<string, unknown> | undefined;
 
-          setEntries((prev) => {
-            const list = [...prev];
+          updateTab(tabId, (t) => {
+            const list = [...t.entries];
             let lastIdx = list.length - 1;
             if (lastIdx < 0 || list[lastIdx].kind !== "assistant") {
               list.push({
@@ -589,14 +831,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               const delta = typeof ame.delta === "string" ? ame.delta : "";
               if (evType === "text_delta" && delta) {
                 cur.text += delta;
-                if (thinkingStartRef.current && !cur.thinkingDurationMs) {
-                  cur.thinkingDurationMs = Date.now() - thinkingStartRef.current;
+                const start = thinkingStartMap.current.get(tabId);
+                if (start && !cur.thinkingDurationMs) {
+                  cur.thinkingDurationMs = Date.now() - start;
                 }
               } else if (evType === "thinking_delta" && delta) {
-                if (!thinkingStartRef.current) thinkingStartRef.current = Date.now();
+                if (!thinkingStartMap.current.has(tabId)) {
+                  thinkingStartMap.current.set(tabId, Date.now());
+                }
                 cur.thinking += delta;
-              } else if (evType === "thinking_end" && thinkingStartRef.current) {
-                cur.thinkingDurationMs = Date.now() - thinkingStartRef.current;
+              } else if (evType === "thinking_end") {
+                const start = thinkingStartMap.current.get(tabId);
+                if (start) cur.thinkingDurationMs = Date.now() - start;
               }
             } else if (msg && msg.role === "assistant") {
               const fullText = extractText(msg.content);
@@ -606,7 +852,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
 
             list[lastIdx] = cur;
-            return list;
+            return { ...t, entries: list };
           });
           return;
         }
@@ -614,8 +860,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (type === "message_end") {
           const msg = ev.message as Record<string, unknown> | undefined;
           if (msg && msg.role === "assistant") {
-            setEntries((prev) => {
-              const list = [...prev];
+            updateTab(tabId, (t) => {
+              const list = [...t.entries];
               const lastIdx = list.length - 1;
               if (lastIdx >= 0 && list[lastIdx].kind === "assistant") {
                 const cur = { ...(list[lastIdx] as Extract<ChatEntry, { kind: "assistant" }>) };
@@ -626,7 +872,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 if (typeof msg.model === "string") cur.modelName = msg.model;
                 list[lastIdx] = cur;
               }
-              return list;
+              return { ...t, entries: list };
             });
           }
           return;
@@ -637,8 +883,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const toolName = String(ev.toolName ?? "tool");
           const args = (ev.args ?? {}) as Record<string, unknown>;
 
-          setEntries((prev) => {
-            const list = [...prev];
+          updateTab(tabId, (t) => {
+            const list = [...t.entries];
             let lastIdx = list.length - 1;
             if (lastIdx < 0 || list[lastIdx].kind !== "assistant") {
               list.push({
@@ -653,7 +899,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               lastIdx = list.length - 1;
             }
             const cur = { ...(list[lastIdx] as Extract<ChatEntry, { kind: "assistant" }>) };
-            const existing = cur.toolCalls.findIndex((t) => t.id === toolCallId);
+            const existing = cur.toolCalls.findIndex((tc) => tc.id === toolCallId);
             const nextTool: ToolCallItem = {
               id: toolCallId,
               toolName,
@@ -664,10 +910,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             };
             cur.toolCalls =
               existing >= 0
-                ? cur.toolCalls.map((t, i) => (i === existing ? nextTool : t))
+                ? cur.toolCalls.map((tc, i) => (i === existing ? nextTool : tc))
                 : [...cur.toolCalls, nextTool];
             list[lastIdx] = cur;
-            return list;
+            return { ...t, entries: list };
           });
           return;
         }
@@ -675,20 +921,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (type === "tool_execution_update") {
           const toolCallId = String(ev.toolCallId ?? "");
           const { output, diff } = extractToolOutputAndDiff(ev.partialResult ?? ev.result);
-          setEntries((prev) =>
-            prev.map((entry) => {
+          updateTab(tabId, (t) => ({
+            ...t,
+            entries: t.entries.map((entry) => {
               if (entry.kind !== "assistant") return entry;
-              if (!entry.toolCalls.some((t) => t.id === toolCallId)) return entry;
+              if (!entry.toolCalls.some((tc) => tc.id === toolCallId)) return entry;
               return {
                 ...entry,
-                toolCalls: entry.toolCalls.map((t) =>
-                  t.id === toolCallId
-                    ? { ...t, output: output || t.output, diff: diff ?? t.diff }
-                    : t
+                toolCalls: entry.toolCalls.map((tc) =>
+                  tc.id === toolCallId
+                    ? { ...tc, output: output || tc.output, diff: diff ?? tc.diff }
+                    : tc
                 ),
               };
-            })
-          );
+            }),
+          }));
           return;
         }
 
@@ -697,60 +944,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const isError = Boolean(ev.isError);
           const { output, diff } = extractToolOutputAndDiff(ev.result);
 
-          setEntries((prev) =>
-            prev.map((entry) => {
+          updateTab(tabId, (t) => ({
+            ...t,
+            entries: t.entries.map((entry) => {
               if (entry.kind !== "assistant") return entry;
-              if (!entry.toolCalls.some((t) => t.id === toolCallId)) return entry;
+              if (!entry.toolCalls.some((tc) => tc.id === toolCallId)) return entry;
               return {
                 ...entry,
-                toolCalls: entry.toolCalls.map((t) =>
-                  t.id === toolCallId
+                toolCalls: entry.toolCalls.map((tc) =>
+                  tc.id === toolCallId
                     ? {
-                        ...t,
+                        ...tc,
                         status: isError ? "error" : "success",
-                        output: output || t.output,
-                        diff: diff ?? t.diff,
+                        output: output || tc.output,
+                        diff: diff ?? tc.diff,
                         finishedAt: Date.now(),
                       }
-                    : t
+                    : tc
                 ),
               };
-            })
-          );
+            }),
+          }));
 
-          // Refresh git diff after mutating tools
           const toolName = String(ev.toolName ?? "");
           if (["edit", "write", "ast_edit", "bash"].includes(toolName)) {
-            void refreshGitStatus();
+            void refreshGitForTab(tabId);
           }
           if (toolName === "todo") {
-            void requestSyncState();
+            void requestSyncState(tabId);
           }
           return;
         }
 
         if (type === "agent_end" || type === "turn_end") {
-          setOmpState((prev) => ({ ...prev, isStreaming: false }));
-          setEntries((prev) =>
-            prev.map((entry) =>
-              entry.kind === "assistant" && entry.isStreaming
-                ? { ...entry, isStreaming: false }
-                : entry
-            )
-          );
-          void requestSyncState();
-          void refreshGitStatus();
+          let nextQueued: QueuedPrompt | undefined;
+          updateTab(tabId, (t) => {
+            if (type === "agent_end" && t.queuedPrompts.length > 0) {
+              nextQueued = t.queuedPrompts[0];
+            }
+            return {
+              ...t,
+              ompState: { ...t.ompState, isStreaming: false },
+              queuedPrompts: nextQueued ? t.queuedPrompts.slice(1) : t.queuedPrompts,
+              entries: t.entries.map((entry) =>
+                entry.kind === "assistant" && entry.isStreaming
+                  ? { ...entry, isStreaming: false }
+                  : entry
+              ),
+            };
+          });
+          void requestSyncState(tabId);
+          void refreshGitForTab(tabId);
           void refreshSessions();
+
+          if (nextQueued) {
+            const q = nextQueued;
+            setTimeout(() => {
+              void sendRawRpc(tabId, { id: makeId("p"), type: "prompt", message: q.text });
+            }, 120);
+          }
           return;
         }
 
         if (type === "auto_compaction_start") {
-          setOmpState((prev) => ({ ...prev, isCompacting: true }));
+          updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isCompacting: true } }));
           return;
         }
         if (type === "auto_compaction_end") {
-          setOmpState((prev) => ({ ...prev, isCompacting: false }));
-          void requestSyncState();
+          updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isCompacting: false } }));
+          void requestSyncState(tabId);
           return;
         }
 
@@ -758,35 +1020,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const method = String(ev.method ?? "");
           const id = String(ev.id ?? makeId("ui"));
 
-          // Passive HUD/status updates don't require user action
           if (method === "setWidget" || method === "setStatus" || method === "setTitle") {
             if (method === "setTitle" && typeof ev.title === "string") {
-              setActiveSessionTitle(ev.title);
+              updateTab(tabId, (t) => ({ ...t, title: ev.title as string }));
             }
             return;
           }
           if (method === "notify") {
             const text = String(ev.message ?? ev.text ?? "");
             if (text.trim()) {
-              setEntries((prev) => [
-                ...prev,
-                {
-                  id: makeId("n"),
-                  kind: "system_notice",
-                  text,
-                  level: ev.notifyType === "error" ? "error" : ev.notifyType === "warning" ? "warn" : "info",
-                  timestamp: Date.now(),
-                },
-              ]);
+              updateTab(tabId, (t) => ({
+                ...t,
+                entries: [
+                  ...t.entries,
+                  {
+                    id: makeId("n"),
+                    kind: "system_notice",
+                    text,
+                    level:
+                      ev.notifyType === "error"
+                        ? "error"
+                        : ev.notifyType === "warning"
+                          ? "warn"
+                          : "info",
+                    timestamp: Date.now(),
+                  },
+                ],
+              }));
             }
             return;
           }
-          if (method === "setEditorText" && typeof ev.text === "string") {
+          if (method === "setEditorText" && typeof ev.text === "string" && tabId === activeTabIdRef.current) {
             setComposerDraft(ev.text);
             return;
           }
 
-          // Interactive dialog / prompt / ask form — queue for user action
+          // Honor Claude Code permission modes on confirm dialogs
+          if (method === "confirm") {
+            const mode = tabSnapshot.permissionMode;
+            const desc = `${String(ev.title ?? "")} ${String(ev.message ?? "")}`.toLowerCase();
+            const isEditLike =
+              desc.includes("edit") ||
+              desc.includes("write") ||
+              desc.includes("file") ||
+              desc.includes("patch") ||
+              desc.includes("create");
+            if (mode === "yolo" || (mode === "auto_edits" && isEditLike)) {
+              void sendRawRpc(tabId, {
+                type: "extension_ui_response",
+                id,
+                confirmed: true,
+              });
+              return;
+            }
+          }
+
           const req: ExtensionUiRequest = {
             id,
             method,
@@ -802,30 +1090,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             cancelLabel: typeof ev.cancelLabel === "string" ? ev.cancelLabel : undefined,
             raw: ev,
           };
-          setPendingUiRequests((prev) => [...prev.filter((r) => r.id !== id), req]);
-          return;
+          updateTab(tabId, (t) => ({
+            ...t,
+            pendingUiRequests: [...t.pendingUiRequests.filter((r) => r.id !== id), req],
+          }));
         }
       },
       (stderrEnv) => {
-        if (!mounted || stderrEnv.instanceId !== INSTANCE_ID) return;
-        appendLog("stderr", "stderr", stderrEnv.line);
-        // Surface actionable model/auth setup guidance cleanly
+        if (!mounted) return;
+        const tabId = stderrEnv.instanceId;
+        appendLog(tabId, "stderr", "stderr", stderrEnv.line);
         if (
           stderrEnv.line.includes("No default model selected") ||
           stderrEnv.line.includes("ANTHROPIC_API_KEY") ||
           stderrEnv.line.includes("models.yml")
         ) {
-          setConnectionStatus("error");
-          setConnectionError((prev) =>
-            prev ? `${prev}\n${stderrEnv.line}` : stderrEnv.line
-          );
+          updateTab(tabId, (t) => ({
+            ...t,
+            connectionStatus: "error",
+            connectionError: t.connectionError
+              ? `${t.connectionError}\n${stderrEnv.line}`
+              : stderrEnv.line,
+          }));
         }
       },
       (exitEnv) => {
-        if (!mounted || exitEnv.instanceId !== INSTANCE_ID) return;
-        appendLog("stderr", `exit (${exitEnv.code ?? "?"})`, exitEnv.reason);
-        setOmpState((prev) => ({ ...prev, isStreaming: false }));
-        setConnectionStatus((prev) => (prev === "error" ? "error" : "disconnected"));
+        if (!mounted) return;
+        const tabId = exitEnv.instanceId;
+        appendLog(tabId, "stderr", `exit (${exitEnv.code ?? "?"})`, exitEnv.reason);
+        updateTab(tabId, (t) => ({
+          ...t,
+          ompState: { ...t.ompState, isStreaming: false },
+          connectionStatus: t.connectionStatus === "error" ? "error" : "disconnected",
+        }));
       }
     ).then((fn) => {
       cleanup = fn;
@@ -835,9 +1132,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       cleanup?.();
     };
-  }, [appendLog, refreshGitStatus, refreshSessions, requestSyncState, sendRawRpc]);
+  }, [appendLog, refreshGitForTab, refreshSessions, requestSyncState, sendRawRpc, updateTab]);
 
-  // Initial bootstrap: detect omp, resolve default workspace, load sessions
+  // Bootstrap initial tab + omp detect
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -845,37 +1142,147 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
       setOmpDetectInfo(detected);
 
-      let initialCwd = activeWorkspaceRef.current;
-      if (!initialCwd) {
-        initialCwd = await getDefaultWorkspaceDir();
+      let cwd = tabsRef.current[0]?.cwd;
+      if (!cwd) {
+        cwd = await getDefaultWorkspaceDir();
         if (cancelled) return;
-        setActiveWorkspace(initialCwd);
-        localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, initialCwd);
+        localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, cwd);
         setWorkspaces((prev) => {
-          const next = prev.includes(initialCwd) ? prev : [initialCwd, ...prev];
+          const next = prev.includes(cwd) ? prev : [cwd, ...prev];
+          localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
+          return next;
+        });
+        updateTab(tabsRef.current[0].id, (t) => ({ ...t, cwd }));
+      } else {
+        setWorkspaces((prev) => {
+          const next = prev.includes(cwd) ? prev : [cwd, ...prev];
           localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
           return next;
         });
       }
 
       await refreshSessions();
-      if (!cancelled && detected.found && initialCwd) {
-        await bootOmpForWorkspace(initialCwd);
-      } else if (!cancelled && initialCwd) {
-        await refreshGitStatus(initialCwd);
+      if (!cancelled && detected.found && cwd) {
+        await bootTabOmp(tabsRef.current[0].id, cwd);
+      } else if (!cancelled && cwd) {
+        await refreshGitForTab(tabsRef.current[0].id, cwd);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [bootOmpForWorkspace, refreshGitStatus, refreshSessions]);
+  }, [bootTabOmp, refreshGitForTab, refreshSessions, updateTab]);
 
-  // Global keyboard shortcuts (Claude Code / Vercel ergonomics)
+  const registerWorkspace = useCallback((path: string) => {
+    localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, path);
+    setWorkspaces((prev) => {
+      const next = prev.includes(path) ? prev : [path, ...prev];
+      localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const switchTab = useCallback((tabId: string) => {
+    setActiveTabId(tabId);
+    const found = tabsRef.current.find((t) => t.id === tabId);
+    if (found?.cwd) {
+      localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, found.cwd);
+    }
+  }, []);
+
+  const openNewTab = useCallback(
+    async (
+      cwdOverride?: string,
+      opts?: {
+        title?: string;
+        resumePath?: string;
+        isWorktree?: boolean;
+        importFrom?: "claude" | "codex" | "agy";
+      }
+    ) => {
+      const targetCwd =
+        cwdOverride ||
+        tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.cwd ||
+        ".";
+      registerWorkspace(targetCwd);
+      const newTab = createEmptyTab(
+        targetCwd,
+        opts?.title || "New session",
+        Boolean(opts?.isWorktree)
+      );
+      setTabs((prev) => [...prev, newTab]);
+      setActiveTabId(newTab.id);
+      await bootTabOmp(newTab.id, targetCwd, {
+        resumePath: opts?.resumePath,
+        importFrom: opts?.importFrom,
+      });
+    },
+    [bootTabOmp, registerWorkspace]
+  );
+
+  const closeTab = useCallback(async (tabId: string) => {
+    await ompStopSession(tabId);
+    setTabs((prev) => {
+      if (prev.length <= 1) {
+        const fresh = createEmptyTab(prev[0].cwd);
+        setActiveTabId(fresh.id);
+        void bootTabOmp(fresh.id, fresh.cwd);
+        return [fresh];
+      }
+      const idx = prev.findIndex((t) => t.id === tabId);
+      const next = prev.filter((t) => t.id !== tabId);
+      if (activeTabIdRef.current === tabId) {
+        const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+        setActiveTabId(fallback.id);
+      }
+      return next;
+    });
+  }, [bootTabOmp]);
+
+  const createWorktreeAndOpenTab = useCallback(
+    async (branchName: string) => {
+      const baseCwd =
+        tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.cwd || ".";
+      const wtPath = await gitCreateWorktree(baseCwd, branchName);
+      await openNewTab(wtPath, { title: `wt: ${branchName}`, isWorktree: true });
+      return wtPath;
+    },
+    [openNewTab]
+  );
+
+  const setPermissionMode = useCallback(
+    (mode: PermissionMode) => {
+      const tabId = activeTabIdRef.current;
+      updateTab(tabId, (t) => ({ ...t, permissionMode: mode }));
+    },
+    [updateTab]
+  );
+
+  const cyclePermissionMode = useCallback(() => {
+    const order: PermissionMode[] = ["ask", "plan", "auto_edits", "yolo"];
+    const cur = tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.permissionMode ?? "ask";
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    setPermissionMode(next);
+  }, [setPermissionMode]);
+
+  // Global keyboard shortcuts (Claude Code + Antigravity + Vercel)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "b") {
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      } else if (mod && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setManagementOpen((v) => !v);
+      } else if (mod && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        void openNewTab();
+      } else if (mod && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        void closeTab(activeTabIdRef.current);
+      } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       } else if (mod && e.key.toLowerCase() === "j") {
@@ -887,14 +1294,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (mod && e.key === ",") {
         e.preventDefault();
         setSettingsOpen((v) => !v);
-      } else if (e.key === "Escape" && ompState.isStreaming) {
-        e.preventDefault();
-        void sendRawRpc({ id: makeId("abort"), type: "abort" });
+      } else if (e.shiftKey && e.key === "Tab") {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "TEXTAREA" || tag === "BODY") {
+          e.preventDefault();
+          cyclePermissionMode();
+        }
+      } else if (e.key === "Escape") {
+        if (commandPaletteOpen) {
+          setCommandPaletteOpen(false);
+        } else if (managementOpen) {
+          setManagementOpen(false);
+        } else if (settingsOpen) {
+          setSettingsOpen(false);
+        } else {
+          const cur = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+          if (cur?.ompState.isStreaming) {
+            e.preventDefault();
+            void sendRawRpc(cur.id, { id: makeId("abort"), type: "abort" });
+          }
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [ompState.isStreaming, sendRawRpc]);
+  }, [closeTab, commandPaletteOpen, cyclePermissionMode, managementOpen, openNewTab, sendRawRpc, settingsOpen]);
 
   const updateSettings = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -903,18 +1327,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const selectWorkspace = useCallback(
     async (path: string) => {
-      setActiveWorkspace(path);
-      localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, path);
-      setWorkspaces((prev) => {
-        const next = prev.includes(path) ? prev : [path, ...prev];
-        localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
-        return next;
-      });
-      setEntries([]);
-      setActiveSessionTitle("New session");
-      await bootOmpForWorkspace(path);
+      registerWorkspace(path);
+      const tabId = activeTabIdRef.current;
+      updateTab(tabId, (t) => ({
+        ...t,
+        cwd: path,
+        entries: [],
+        checkpoints: [],
+        queuedPrompts: [],
+        title: "New session",
+      }));
+      await bootTabOmp(tabId, path);
     },
-    [bootOmpForWorkspace]
+    [bootTabOmp, registerWorkspace, updateTab]
   );
 
   const addWorkspaceViaDialog = useCallback(async () => {
@@ -932,102 +1357,213 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const togglePinSession = useCallback((path: string) => {
+    setPinnedSessions((prev) => {
+      const next = prev.includes(path) ? prev.filter((p) => p !== path) : [path, ...prev];
+      localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const deleteSession = useCallback(
+    async (path: string) => {
+      await deleteSavedSession(path);
+      setPinnedSessions((prev) => {
+        const next = prev.filter((p) => p !== path);
+        localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
+        return next;
+      });
+      await refreshSessions();
+    },
+    [refreshSessions]
+  );
+
   const startFreshSession = useCallback(
     async (cwdOverride?: string) => {
-      const targetCwd = cwdOverride ?? activeWorkspaceRef.current;
-      setEntries([]);
-      setPendingUiRequests([]);
-      setTodoPhases([]);
-      setActiveSessionTitle("New session");
+      const tabId = activeTabIdRef.current;
+      const cur = tabsRef.current.find((t) => t.id === tabId);
+      const targetCwd = cwdOverride ?? cur?.cwd ?? ".";
+      updateTab(tabId, (t) => ({
+        ...t,
+        entries: [],
+        pendingUiRequests: [],
+        todoPhases: [],
+        checkpoints: [],
+        queuedPrompts: [],
+        title: "New session",
+      }));
 
-      if (connectionStatus === "ready" && (!cwdOverride || cwdOverride === activeWorkspaceRef.current)) {
+      if (cur?.connectionStatus === "ready" && (!cwdOverride || cwdOverride === cur.cwd)) {
         try {
-          await sendRawRpc({ id: makeId("new"), type: "new_session" });
+          await sendRawRpc(tabId, { id: makeId("new"), type: "new_session" });
           return;
         } catch {
-          // fallback to clean restart
+          // fallback
         }
       }
-      if (targetCwd) {
-        await bootOmpForWorkspace(targetCwd);
-      }
+      await bootTabOmp(tabId, targetCwd);
     },
-    [bootOmpForWorkspace, connectionStatus, sendRawRpc]
+    [bootTabOmp, sendRawRpc, updateTab]
   );
 
   const resumeSavedSession = useCallback(
-    async (session: SavedSessionSummary) => {
-      const targetCwd = session.cwd || activeWorkspaceRef.current;
-      if (targetCwd && targetCwd !== activeWorkspaceRef.current) {
-        setActiveWorkspace(targetCwd);
-        localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, targetCwd);
-        setWorkspaces((prev) => {
-          const next = prev.includes(targetCwd) ? prev : [targetCwd, ...prev];
-          localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
-          return next;
-        });
+    async (session: SavedSessionSummary, inNewTab = false) => {
+      const targetCwd = session.cwd || activeTab.cwd || ".";
+      registerWorkspace(targetCwd);
+      if (inNewTab) {
+        await openNewTab(targetCwd, { title: session.title, resumePath: session.path });
+        return;
       }
-      setEntries([]);
-      setActiveSessionTitle(session.title);
-      await bootOmpForWorkspace(targetCwd || ".", session.path);
+      const tabId = activeTabIdRef.current;
+      updateTab(tabId, (t) => ({
+        ...t,
+        cwd: targetCwd,
+        entries: [],
+        checkpoints: [],
+        title: session.title,
+      }));
+      await bootTabOmp(tabId, targetCwd, { resumePath: session.path });
     },
-    [bootOmpForWorkspace]
+    [activeTab.cwd, bootTabOmp, openNewTab, registerWorkspace, updateTab]
+  );
+
+  const importExternalSession = useCallback(
+    async (source: "claude" | "codex" | "agy") => {
+      const label =
+        source === "claude" ? "Claude import" : source === "codex" ? "Codex import" : "AGY import";
+      await openNewTab(activeTab.cwd, { title: label, importFrom: source });
+    },
+    [activeTab.cwd, openNewTab]
   );
 
   const reconnectOmp = useCallback(async () => {
+    const tabId = activeTabIdRef.current;
+    const cur = tabsRef.current.find((t) => t.id === tabId);
     const detected = await ompDetect(settingsRef.current.ompPath || undefined);
     setOmpDetectInfo(detected);
-    if (activeWorkspaceRef.current) {
-      await ompStopSession(INSTANCE_ID);
-      await bootOmpForWorkspace(activeWorkspaceRef.current);
+    if (cur?.cwd) {
+      await ompStopSession(tabId);
+      await bootTabOmp(tabId, cur.cwd);
     }
-  }, [bootOmpForWorkspace]);
+  }, [bootTabOmp]);
 
   const sendPrompt = useCallback(
-    async (message: string, mode: "prompt" | "steer" | "follow_up" = "prompt") => {
+    async (
+      message: string,
+      mode: "prompt" | "steer" | "follow_up" = "prompt",
+      images?: ImageAttachment[]
+    ) => {
       const trimmed = message.trim();
-      if (!trimmed) return;
+      if (!trimmed && (!images || images.length === 0)) return;
+      const tabId = activeTabIdRef.current;
+      const cur = tabsRef.current.find((t) => t.id === tabId);
+      if (!cur) return;
 
-      // Handle !bash quick command just like Claude Code
+      // !bash shortcut
       if (trimmed.startsWith("!") && trimmed.length > 1) {
         const cmd = trimmed.slice(1).trim();
-        setEntries((prev) => [
-          ...prev,
-          { id: makeId("u"), kind: "user", text: trimmed, timestamp: Date.now() },
-        ]);
-        await sendRawRpc({ id: makeId("bash"), type: "bash", command: cmd });
+        updateTab(tabId, (t) => ({
+          ...t,
+          entries: [
+            ...t.entries,
+            { id: makeId("u"), kind: "user", text: trimmed, timestamp: Date.now() },
+          ],
+        }));
+        await sendRawRpc(tabId, { id: makeId("bash"), type: "bash", command: cmd });
         return;
       }
 
-      if (!trimmed.startsWith("/")) {
-        setEntries((prev) => [
-          ...prev,
-          { id: makeId("u"), kind: "user", text: trimmed, timestamp: Date.now() },
-        ]);
-        setActiveSessionTitle((prev) =>
-          prev === "New session" ? trimmed.slice(0, 64) : prev
-        );
+      // Queue follow-ups cleanly if user explicitly queued while streaming
+      if (mode === "follow_up" && cur.ompState.isStreaming) {
+        updateTab(tabId, (t) => ({
+          ...t,
+          queuedPrompts: [
+            ...t.queuedPrompts,
+            { id: makeId("q"), text: trimmed, createdAt: Date.now() },
+          ],
+        }));
+        return;
       }
 
+      // Plan-mode prefix injection for regular prompts when in Plan mode
+      let wireMessage = trimmed;
+      if (cur.permissionMode === "plan" && !trimmed.startsWith("/") && mode === "prompt") {
+        wireMessage = `[PLAN MODE — Read-only analysis only. Do NOT modify files or run mutating commands yet. Present a clear implementation plan and ask for approval.]\n\n${trimmed}`;
+      }
+
+      if (!trimmed.startsWith("/")) {
+        const cpId = makeId("cp");
+        updateTab(tabId, (t) => {
+          const turnIndex = t.checkpoints.length + 1;
+          const cp: SessionCheckpoint = {
+            id: cpId,
+            turnIndex,
+            label: trimmed.slice(0, 72),
+            entryCount: t.entries.length,
+            timestamp: Date.now(),
+          };
+          return {
+            ...t,
+            title: t.title === "New session" ? trimmed.slice(0, 64) : t.title,
+            checkpoints: [...t.checkpoints, cp],
+            entries: [
+              ...t.entries,
+              {
+                id: makeId("u"),
+                kind: "user",
+                text: trimmed,
+                images: images?.map((img) => ({ name: img.name, dataUrl: img.dataUrl })),
+                checkpointId: cpId,
+                timestamp: Date.now(),
+              },
+            ],
+          };
+        });
+      }
+
+      const imagePayload =
+        images && images.length > 0
+          ? images.map((img) => ({
+              type: "image",
+              mimeType: img.mimeType,
+              data: img.base64,
+            }))
+          : undefined;
+
       if (mode === "steer") {
-        await sendRawRpc({ id: makeId("steer"), type: "steer", message: trimmed });
-      } else if (mode === "follow_up") {
-        await sendRawRpc({ id: makeId("fu"), type: "follow_up", message: trimmed });
+        await sendRawRpc(tabId, { id: makeId("steer"), type: "steer", message: wireMessage });
       } else {
-        await sendRawRpc({ id: makeId("p"), type: "prompt", message: trimmed });
+        await sendRawRpc(tabId, {
+          id: makeId("p"),
+          type: "prompt",
+          message: wireMessage,
+          ...(imagePayload ? { images: imagePayload } : {}),
+        });
       }
     },
-    [sendRawRpc]
+    [sendRawRpc, updateTab]
+  );
+
+  const removeQueuedPrompt = useCallback(
+    (id: string) => {
+      const tabId = activeTabIdRef.current;
+      updateTab(tabId, (t) => ({
+        ...t,
+        queuedPrompts: t.queuedPrompts.filter((q) => q.id !== id),
+      }));
+    },
+    [updateTab]
   );
 
   const abortTurn = useCallback(async () => {
-    await sendRawRpc({ id: makeId("abort"), type: "abort" });
-    setOmpState((prev) => ({ ...prev, isStreaming: false }));
-  }, [sendRawRpc]);
+    const tabId = activeTabIdRef.current;
+    await sendRawRpc(tabId, { id: makeId("abort"), type: "abort" });
+    updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isStreaming: false } }));
+  }, [sendRawRpc, updateTab]);
 
   const selectModel = useCallback(
     async (provider: string, modelId: string) => {
-      await sendRawRpc({
+      await sendRawRpc(activeTabIdRef.current, {
         id: makeId("model"),
         type: "set_model",
         provider,
@@ -1039,27 +1575,158 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const selectThinkingLevel = useCallback(
     async (level: string) => {
-      await sendRawRpc({
+      const tabId = activeTabIdRef.current;
+      await sendRawRpc(tabId, {
         id: makeId("think"),
         type: "set_thinking_level",
         level,
       });
-      setOmpState((prev) => ({ ...prev, thinkingLevel: level }));
+      updateTab(tabId, (t) => ({
+        ...t,
+        ompState: { ...t.ompState, thinkingLevel: level },
+      }));
     },
-    [sendRawRpc]
+    [sendRawRpc, updateTab]
   );
 
   const respondToUiRequest = useCallback(
     async (id: string, response: Record<string, unknown>) => {
-      await sendRawRpc({
+      const tabId = activeTabIdRef.current;
+      await sendRawRpc(tabId, {
         type: "extension_ui_response",
         id,
         ...response,
       });
-      setPendingUiRequests((prev) => prev.filter((r) => r.id !== id));
+      updateTab(tabId, (t) => ({
+        ...t,
+        pendingUiRequests: t.pendingUiRequests.filter((r) => r.id !== id),
+      }));
     },
-    [sendRawRpc]
+    [sendRawRpc, updateTab]
   );
+
+  const rewindToCheckpoint = useCallback(
+    async (checkpointId: string) => {
+      const tabId = activeTabIdRef.current;
+      const cur = tabsRef.current.find((t) => t.id === tabId);
+      if (!cur) return;
+      const cp = cur.checkpoints.find((c) => c.id === checkpointId);
+      if (!cp) return;
+
+      // Put the checkpoint prompt back in composer for easy editing (Claude Code Esc-Esc style!)
+      const userEntry = cur.entries.find(
+        (e) => e.kind === "user" && e.checkpointId === checkpointId
+      );
+      if (userEntry && userEntry.kind === "user") {
+        setComposerDraft(userEntry.text);
+      }
+
+      updateTab(tabId, (t) => ({
+        ...t,
+        entries: t.entries.slice(0, cp.entryCount),
+        checkpoints: t.checkpoints.filter((c) => c.turnIndex < cp.turnIndex),
+      }));
+
+      // Trigger omp's rewind / tree reset notice
+      await sendRawRpc(tabId, {
+        id: makeId("notice"),
+        type: "prompt",
+        message: "/context",
+      }).catch(() => {});
+    },
+    [sendRawRpc, updateTab]
+  );
+
+  const renameActiveSession = useCallback(
+    async (title: string) => {
+      const clean = title.trim();
+      if (!clean) return;
+      const tabId = activeTabIdRef.current;
+      updateTab(tabId, (t) => ({ ...t, title: clean }));
+      try {
+        await sendRawRpc(tabId, {
+          id: makeId("ren"),
+          type: "prompt",
+          message: `/rename ${clean}`,
+        });
+      } catch {
+        // local rename already applied
+      }
+    },
+    [sendRawRpc, updateTab]
+  );
+
+  const exportActiveSessionMarkdown = useCallback(async () => {
+    const cur = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    if (!cur) return null;
+    const lines: string[] = [
+      `# ${cur.title}`,
+      ``,
+      `- **Workspace:** \`${cur.cwd}\``,
+      `- **Model:** \`${cur.ompState.model?.name || cur.ompState.model?.id || "unknown"}\``,
+      `- **Exported:** ${new Date().toISOString()}`,
+      ``,
+      `---`,
+      ``,
+    ];
+    for (const e of cur.entries) {
+      if (e.kind === "user") {
+        lines.push(`## User\n\n${e.text}\n`);
+      } else if (e.kind === "assistant") {
+        lines.push(`## Sangi-omj\n`);
+        if (e.thinking) {
+          lines.push(`<details><summary>Thinking</summary>\n\n${e.thinking}\n\n</details>\n`);
+        }
+        for (const tc of e.toolCalls) {
+          lines.push(`- Tool \`${tc.toolName}\` (${tc.status})`);
+        }
+        if (e.text) lines.push(`\n${e.text}\n`);
+      } else if (e.kind === "command_output") {
+        lines.push(`\`\`\`text\n${e.text}\n\`\`\`\n`);
+      }
+    }
+    const slug = cur.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 48);
+    return exportSessionToDisk(`${slug || "sangi-session"}.md`, lines.join("\n"));
+  }, []);
+
+  const saveTextAsArtifact = useCallback(
+    async (fileName: string, content: string) => {
+      const cur = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+      if (!cur?.cwd) return;
+      const rel = fileName.includes("/") ? fileName : `.omp/artifacts/${fileName}`;
+      await writeWorkspaceFile(cur.cwd, rel, content);
+      setInspectorTab("plan");
+      setInspectorOpen(true);
+    },
+    []
+  );
+
+  const addWorkflow = useCallback((wf: Omit<PromptWorkflow, "id">) => {
+    const created: PromptWorkflow = { ...wf, id: makeId("wf"), builtin: false };
+    setWorkflows((prev) => {
+      const next = [...prev, created];
+      localStorage.setItem(
+        STORAGE_WORKFLOWS,
+        JSON.stringify(next.filter((w) => !w.builtin))
+      );
+      return next;
+    });
+  }, []);
+
+  const deleteWorkflow = useCallback((id: string) => {
+    setWorkflows((prev) => {
+      const next = prev.filter((w) => w.id !== id || w.builtin);
+      localStorage.setItem(
+        STORAGE_WORKFLOWS,
+        JSON.stringify(next.filter((w) => !w.builtin))
+      );
+      return next;
+    });
+  }, []);
 
   const insertIntoComposer = useCallback((snippet: string) => {
     setComposerDraft((prev) => {
@@ -1068,7 +1735,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const clearRpcLog = useCallback(() => setRpcLog([]), []);
+  const clearRpcLog = useCallback(() => {
+    updateTab(activeTabIdRef.current, (t) => ({ ...t, rpcLog: [] }));
+  }, [updateTab]);
+
+  const refreshGitStatus = useCallback(async () => {
+    await refreshGitForTab(activeTabIdRef.current);
+  }, [refreshGitForTab]);
 
   return (
     <AppContext.Provider
@@ -1085,40 +1758,71 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTerminalOpen,
         settingsOpen,
         setSettingsOpen,
+        commandPaletteOpen,
+        setCommandPaletteOpen,
+        managementOpen,
+        setManagementOpen,
+        managementTab,
+        setManagementTab,
+        openManagement,
         settings,
         updateSettings,
         ompDetectInfo,
-        connectionStatus,
-        connectionError,
+        tabs,
+        activeTabId,
+        activeTab,
+        switchTab,
+        openNewTab,
+        closeTab,
+        createWorktreeAndOpenTab,
         workspaces,
-        activeWorkspace,
+        activeWorkspace: activeTab.cwd,
         selectWorkspace,
         addWorkspaceViaDialog,
         removeWorkspace,
         savedSessions,
+        pinnedSessions,
+        togglePinSession,
+        deleteSession,
         refreshSessions,
-        activeSessionTitle,
-        ompState,
-        sessionStats,
-        availableModels,
-        availableCommands,
-        todoPhases,
-        gitStatus,
-        refreshGitStatus,
-        entries,
-        pendingUiRequests,
-        rpcLog,
+        activeSessionTitle: activeTab.title,
+        connectionStatus: activeTab.connectionStatus,
+        connectionError: activeTab.connectionError,
+        ompState: activeTab.ompState,
+        sessionStats: activeTab.sessionStats,
+        availableModels: activeTab.availableModels,
+        availableCommands: activeTab.availableCommands,
+        todoPhases: activeTab.todoPhases,
+        gitStatus: activeTab.gitStatus,
+        entries: activeTab.entries,
+        pendingUiRequests: activeTab.pendingUiRequests,
+        checkpoints: activeTab.checkpoints,
+        queuedPrompts: activeTab.queuedPrompts,
+        permissionMode: activeTab.permissionMode,
+        rpcLog: activeTab.rpcLog,
+        workflows,
+        addWorkflow,
+        deleteWorkflow,
         composerDraft,
         setComposerDraft,
         insertIntoComposer,
+        refreshGitStatus,
         startFreshSession,
         resumeSavedSession,
+        importExternalSession,
         reconnectOmp,
         sendPrompt,
+        removeQueuedPrompt,
         abortTurn,
         selectModel,
         selectThinkingLevel,
+        setPermissionMode,
+        cyclePermissionMode,
         respondToUiRequest,
+        rewindToCheckpoint,
+        renameActiveSession,
+        exportActiveSessionMarkdown,
+        saveTextAsArtifact,
         clearRpcLog,
       }}
     >

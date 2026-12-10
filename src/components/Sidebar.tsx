@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from "react";
 import {
+  ExternalLink,
   Folder,
   FolderPlus,
   MessageSquare,
   Moon,
+  Pin,
   Plus,
   Search,
   Settings,
+  Sliders,
   Sun,
+  Trash2,
   X,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
@@ -24,10 +28,14 @@ export function Sidebar() {
     addWorkspaceViaDialog,
     removeWorkspace,
     savedSessions,
-    startFreshSession,
+    pinnedSessions,
+    togglePinSession,
+    deleteSession,
+    openNewTab,
     resumeSavedSession,
     ompDetectInfo,
     setSettingsOpen,
+    openManagement,
     ompState,
   } = useApp();
 
@@ -35,17 +43,26 @@ export function Sidebar() {
 
   const filteredSessions = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return savedSessions;
-    return savedSessions.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        (s.cwd && s.cwd.toLowerCase().includes(q)) ||
-        (s.model && s.model.toLowerCase().includes(q))
-    );
-  }, [query, savedSessions]);
+    const list = q
+      ? savedSessions.filter(
+          (s) =>
+            s.title.toLowerCase().includes(q) ||
+            (s.cwd && s.cwd.toLowerCase().includes(q)) ||
+            (s.model && s.model.toLowerCase().includes(q))
+        )
+      : savedSessions;
+
+    // Sort pinned sessions first
+    return [...list].sort((a, b) => {
+      const ap = pinnedSessions.includes(a.path) ? 1 : 0;
+      const bp = pinnedSessions.includes(b.path) ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+      return b.updatedAt - a.updatedAt;
+    });
+  }, [pinnedSessions, query, savedSessions]);
 
   return (
-    <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+    <aside className="flex h-full w-[264px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
       {/* Brand header */}
       <div className="flex items-center justify-between px-3.5 pt-3.5 pb-2.5">
         <div className="flex items-center gap-2">
@@ -66,20 +83,29 @@ export function Sidebar() {
         </span>
       </div>
 
-      {/* Primary action: New Session */}
-      <div className="px-3 pb-3">
+      {/* Primary actions: New Tab + Control Center */}
+      <div className="flex gap-1.5 px-3 pb-3">
         <button
           type="button"
-          onClick={() => void startFreshSession()}
-          className="flex w-full items-center justify-between rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
+          onClick={() => void openNewTab()}
+          className="flex flex-1 items-center justify-between rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
         >
           <span className="flex items-center gap-1.5">
             <Plus className="h-3.5 w-3.5" />
-            New session
+            New tab
           </span>
           <kbd className="rounded bg-black/15 px-1 font-mono text-[10px] opacity-75">
-            ⌘N
+            ⌘T
           </kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openManagement("mcp")}
+          title="Control Center (MCP, Skills, Worktrees, Roles, Memory) ⌘M"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Sliders className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -105,7 +131,7 @@ export function Sidebar() {
             return (
               <div
                 key={ws}
-                className={`group flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] transition ${
+                className={`group flex items-center gap-1 rounded-md px-2 py-1.5 text-[12px] transition ${
                   active
                     ? "bg-[var(--bg-surface-hover)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60 hover:text-[var(--text-primary)]"
@@ -119,6 +145,14 @@ export function Sidebar() {
                 >
                   <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                   <span className="truncate">{baseName(ws)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openNewTab(ws)}
+                  title="Open workspace in new parallel tab"
+                  className="hidden rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:block"
+                >
+                  <ExternalLink className="h-3 w-3" />
                 </button>
                 {workspaces.length > 1 && (
                   <button
@@ -165,23 +199,60 @@ export function Sidebar() {
             </div>
           ) : (
             filteredSessions.map((sess) => {
-              const isActive = ompState.sessionId && sess.id.startsWith(ompState.sessionId.slice(0, 8));
+              const isActive =
+                ompState.sessionId && sess.id.startsWith(ompState.sessionId.slice(0, 8));
+              const isPinned = pinnedSessions.includes(sess.path);
               return (
-                <button
+                <div
                   key={sess.path}
-                  type="button"
-                  onClick={() => void resumeSavedSession(sess)}
-                  className={`flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition ${
+                  className={`group flex flex-col gap-0.5 rounded-md px-2 py-1.5 transition ${
                     isActive
                       ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60 hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <MessageSquare className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                    <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                      {sess.title}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void resumeSavedSession(sess, false)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    >
+                      {isPinned ? (
+                        <Pin className="h-3 w-3 shrink-0 text-[var(--status-amber)]" />
+                      ) : (
+                        <MessageSquare className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                      )}
+                      <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                        {sess.title}
+                      </span>
+                    </button>
+
+                    <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                      <button
+                        type="button"
+                        onClick={() => void resumeSavedSession(sess, true)}
+                        title="Open in new tab"
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePinSession(sess.path)}
+                        title={isPinned ? "Unpin session" : "Pin session"}
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]"
+                      >
+                        <Pin className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteSession(sess.path)}
+                        title="Delete saved session"
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--status-red-bg)] hover:text-[var(--status-red)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between pl-4.5 font-mono text-[10.5px] text-[var(--text-muted)]">
                     <span className="truncate">
@@ -189,7 +260,7 @@ export function Sidebar() {
                     </span>
                     <span className="shrink-0">{formatRelativeTime(sess.updatedAt)}</span>
                   </div>
-                </button>
+                </div>
               );
             })
           )}

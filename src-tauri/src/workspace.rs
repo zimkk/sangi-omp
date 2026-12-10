@@ -29,8 +29,25 @@ pub struct GitFileChange {
     pub path: String,
     pub status: String,
     pub staged: bool,
+    pub unstaged: bool,
     pub additions: usize,
     pub deletions: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitSummary {
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    pub relative_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchInfo {
+    pub name: String,
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -266,22 +283,23 @@ pub async fn get_git_status(cwd: &str) -> GitStatusResult {
             .trim_matches('"')
             .to_string();
 
-        let (status, staged) = if x == '?' && y == '?' {
-            ("untracked".to_string(), false)
+        let (status, staged, unstaged) = if x == '?' && y == '?' {
+            ("untracked".to_string(), false, true)
         } else if x == 'A' || y == 'A' {
-            ("added".to_string(), x == 'A')
+            ("added".to_string(), x == 'A', y != ' ')
         } else if x == 'D' || y == 'D' {
-            ("deleted".to_string(), x == 'D')
+            ("deleted".to_string(), x == 'D', y == 'D')
         } else if x == 'R' || y == 'R' {
-            ("renamed".to_string(), x == 'R')
+            ("renamed".to_string(), x == 'R', y != ' ')
         } else {
-            ("modified".to_string(), x != ' ')
+            ("modified".to_string(), x != ' ' && x != '?', y != ' ')
         };
 
         files.push(GitFileChange {
             path,
             status,
             staged,
+            unstaged,
             additions: 0,
             deletions: 0,
         });
@@ -363,4 +381,261 @@ pub async fn get_git_diff(cwd: &str, file_path: Option<String>) -> Result<String
         Ok(d) => Ok(d),
         Err(_) => run_git(&root, &["diff"]).await.or_else(|_| Ok(String::new())),
     }
+}
+
+pub fn write_workspace_file(
+    cwd: &str,
+    relative_path: &str,
+    content: &str,
+) -> Result<(), String> {
+    let root = PathBuf::from(cwd)
+        .canonicalize()
+        .map_err(|e| format!("Invalid workspace path: {}", e))?;
+
+    let rel = PathBuf::from(relative_path);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Refusing to write outside workspace root".to_string());
+    }
+
+    let target = root.join(rel);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating parent directories: {}", e))?;
+    }
+    fs::write(&target, content).map_err(|e| format!("Failed writing file: {}", e))?;
+    Ok(())
+}
+
+pub async fn git_stage_file(cwd: &str, file_path: &str) -> Result<(), String> {
+    run_git(Path::new(cwd), &["add", "--", file_path]).await?;
+    Ok(())
+}
+
+pub async fn git_unstage_file(cwd: &str, file_path: &str) -> Result<(), String> {
+    if run_git(Path::new(cwd), &["reset", "HEAD", "--", file_path])
+        .await
+        .is_err()
+    {
+        run_git(Path::new(cwd), &["rm", "--cached", "--", file_path]).await?;
+    }
+    Ok(())
+}
+
+pub async fn git_stage_all(cwd: &str) -> Result<(), String> {
+    run_git(Path::new(cwd), &["add", "-A"]).await?;
+    Ok(())
+}
+
+pub async fn git_discard_file(cwd: &str, file_path: &str, untracked: bool) -> Result<(), String> {
+    let root = PathBuf::from(cwd);
+    if untracked {
+        let target = root.join(file_path);
+        if target.is_file() {
+            fs::remove_file(&target).map_err(|e| format!("Failed removing untracked file: {}", e))?;
+        }
+        return Ok(());
+    }
+    run_git(&root, &["checkout", "--", file_path]).await?;
+    Ok(())
+}
+
+pub async fn git_commit(cwd: &str, message: &str) -> Result<String, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Commit message cannot be empty".to_string());
+    }
+    run_git(Path::new(cwd), &["commit", "-m", trimmed]).await
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktreeInfo {
+    pub path: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub is_main: bool,
+    pub is_bare: bool,
+}
+
+pub async fn git_list_worktrees(cwd: &str) -> Result<Vec<GitWorktreeInfo>, String> {
+    let out = run_git(Path::new(cwd), &["worktree", "list", "--porcelain"]).await?;
+    let mut result = Vec::new();
+    let mut cur_path: Option<String> = None;
+    let mut cur_head: Option<String> = None;
+    let mut cur_branch: Option<String> = None;
+    let mut cur_bare = false;
+
+    for line in out.lines().chain(std::iter::once("")) {
+        if line.trim().is_empty() {
+            if let Some(p) = cur_path.take() {
+                result.push(GitWorktreeInfo {
+                    path: p,
+                    head: cur_head.take(),
+                    branch: cur_branch.take(),
+                    is_main: result.is_empty(),
+                    is_bare: cur_bare,
+                });
+                cur_bare = false;
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            cur_path = Some(rest.trim().to_string());
+        } else if let Some(rest) = line.strip_prefix("HEAD ") {
+            cur_head = Some(rest.trim().chars().take(8).collect());
+        } else if let Some(rest) = line.strip_prefix("branch ") {
+            cur_branch = Some(
+                rest.trim()
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(rest.trim())
+                    .to_string(),
+            );
+        } else if line.trim() == "bare" {
+            cur_bare = true;
+        }
+    }
+
+    Ok(result)
+}
+
+pub async fn git_create_worktree(
+    cwd: &str,
+    branch_name: &str,
+    custom_dir: Option<String>,
+) -> Result<String, String> {
+    let safe_branch: String = branch_name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if safe_branch.is_empty() {
+        return Err("Branch name cannot be empty".to_string());
+    }
+
+    let root = PathBuf::from(cwd);
+    let target_path = if let Some(dir) = custom_dir.filter(|s| !s.trim().is_empty()) {
+        PathBuf::from(dir)
+    } else {
+        let repo_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "repo".to_string());
+        let slug = safe_branch.replace('/', "-");
+        let parent = root.parent().unwrap_or(&root);
+        parent.join(format!("{}-wt-{}", repo_name, slug))
+    };
+
+    let target_str = target_path.to_string_lossy().to_string();
+    // Try creating new branch first; if branch already exists, check it out directly
+    if run_git(&root, &["worktree", "add", "-b", &safe_branch, &target_str])
+        .await
+        .is_err()
+    {
+        run_git(&root, &["worktree", "add", &target_str, &safe_branch]).await?;
+    }
+
+    Ok(target_str)
+}
+
+pub async fn git_remove_worktree(cwd: &str, worktree_path: &str, force: bool) -> Result<(), String> {
+    let args: Vec<&str> = if force {
+        vec!["worktree", "remove", "--force", worktree_path]
+    } else {
+        vec!["worktree", "remove", worktree_path]
+    };
+    run_git(Path::new(cwd), &args).await?;
+    Ok(())
+}
+
+pub async fn git_unstage_all(cwd: &str) -> Result<(), String> {
+    run_git(Path::new(cwd), &["reset", "HEAD"]).await?;
+    Ok(())
+}
+
+pub async fn git_list_branches(cwd: &str) -> Result<Vec<GitBranchInfo>, String> {
+    let out = run_git(
+        Path::new(cwd),
+        &["branch", "--format=%(HEAD)|%(refname:short)"],
+    )
+    .await?;
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        if let Some((head, name)) = line.split_once('|') {
+            let clean = name.trim();
+            if !clean.is_empty() {
+                branches.push(GitBranchInfo {
+                    name: clean.to_string(),
+                    current: head.trim() == "*",
+                });
+            }
+        }
+    }
+    Ok(branches)
+}
+
+pub async fn git_checkout_branch(
+    cwd: &str,
+    branch: &str,
+    create_new: bool,
+) -> Result<String, String> {
+    let clean = branch.trim();
+    if clean.is_empty() {
+        return Err("Branch name cannot be empty".to_string());
+    }
+    if create_new {
+        run_git(Path::new(cwd), &["checkout", "-b", clean]).await
+    } else {
+        run_git(Path::new(cwd), &["checkout", clean]).await
+    }
+}
+
+pub async fn git_pull(cwd: &str) -> Result<String, String> {
+    run_git(Path::new(cwd), &["pull"]).await
+}
+
+pub async fn git_push(cwd: &str) -> Result<String, String> {
+    run_git(Path::new(cwd), &["push"]).await
+}
+
+pub async fn git_stash_action(cwd: &str, pop: bool) -> Result<String, String> {
+    if pop {
+        run_git(Path::new(cwd), &["stash", "pop"]).await
+    } else {
+        run_git(Path::new(cwd), &["stash", "push", "-u"]).await
+    }
+}
+
+pub async fn git_recent_commits(cwd: &str, limit: usize) -> Result<Vec<GitCommitSummary>, String> {
+    let lim = limit.clamp(1, 50).to_string();
+    let out = run_git(
+        Path::new(cwd),
+        &["log", "-n", &lim, "--pretty=format:%h%x1f%s%x1f%an%x1f%ar"],
+    )
+    .await?;
+    let mut commits = Vec::new();
+    for line in out.lines() {
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() >= 4 {
+            commits.push(GitCommitSummary {
+                sha: parts[0].to_string(),
+                subject: parts[1].to_string(),
+                author: parts[2].to_string(),
+                relative_time: parts[3].to_string(),
+            });
+        }
+    }
+    Ok(commits)
+}
+
+pub async fn git_commit_diff(cwd: &str, sha: &str) -> Result<String, String> {
+    run_git(Path::new(cwd), &["show", "--stat", "--patch", sha]).await
 }

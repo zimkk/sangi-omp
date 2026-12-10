@@ -26,9 +26,14 @@ pub struct OmpStartOptions {
     pub omp_path: Option<String>,
     pub resume: Option<String>,
     pub model: Option<String>,
+    pub smol: Option<String>,
+    pub slow: Option<String>,
+    pub plan: Option<String>,
+    pub preset: Option<String>,
     pub thinking: Option<String>,
     pub no_lsp: Option<bool>,
     pub profile: Option<String>,
+    pub import_from: Option<String>,
     pub extra_env: Option<HashMap<String, String>>,
 }
 
@@ -112,6 +117,18 @@ impl OmpManager {
         if let Some(model) = opts.model.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.arg("--model").arg(model);
         }
+        if let Some(smol) = opts.smol.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--smol").arg(smol);
+        }
+        if let Some(slow) = opts.slow.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--slow").arg(slow);
+        }
+        if let Some(plan) = opts.plan.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--plan").arg(plan);
+        }
+        if let Some(preset) = opts.preset.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--preset").arg(preset);
+        }
         if let Some(thinking) = opts.thinking.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.arg("--thinking").arg(thinking);
         }
@@ -120,6 +137,20 @@ impl OmpManager {
         }
         if let Some(profile) = opts.profile.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.arg("--profile").arg(profile);
+        }
+        if let Some(import_from) = opts.import_from.as_deref() {
+            match import_from {
+                "claude" => {
+                    cmd.arg("--from-claude");
+                }
+                "codex" => {
+                    cmd.arg("--from-codex");
+                }
+                "agy" => {
+                    cmd.arg("--from-agy");
+                }
+                _ => {}
+            }
         }
 
         // Augment PATH so GUI launches on macOS/Linux still see Homebrew, ~/.local/bin, etc.

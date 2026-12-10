@@ -1,17 +1,27 @@
+mod manage;
 mod omp;
 mod sessions;
 mod terminal;
 mod workspace;
 
+use manage::{
+    create_skill, delete_mcp_server, list_instruction_docs, list_mcp_servers, list_skills,
+    list_workspace_artifacts, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
+    McpServerUpsert, SkillInfo,
+};
 use omp::{detect_omp, OmpDetectResult, OmpManager, OmpStartOptions};
 use serde_json::Value;
-use sessions::{list_saved_sessions, SavedSessionSummary};
+use sessions::{delete_saved_session, export_text_file, list_saved_sessions, SavedSessionSummary};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use terminal::TerminalManager;
 use workspace::{
-    get_git_diff, get_git_status, read_workspace_file, search_workspace_files, FileContentResult,
-    GitStatusResult, WorkspaceFileEntry,
+    get_git_diff, get_git_status, git_checkout_branch, git_commit, git_commit_diff,
+    git_create_worktree, git_discard_file, git_list_branches, git_list_worktrees, git_pull,
+    git_push, git_recent_commits, git_remove_worktree, git_stage_all, git_stage_file,
+    git_stash_action, git_unstage_all, git_unstage_file, read_workspace_file,
+    search_workspace_files, write_workspace_file, FileContentResult, GitBranchInfo,
+    GitCommitSummary, GitStatusResult, GitWorktreeInfo, WorkspaceFileEntry,
 };
 
 pub struct AppState {
@@ -56,11 +66,18 @@ async fn omp_list_running(state: State<'_, AppState>) -> Result<Vec<(String, Str
 }
 
 #[tauri::command]
-fn sessions_list(
-    cwd_filter: Option<String>,
-    limit: Option<usize>,
-) -> Vec<SavedSessionSummary> {
-    list_saved_sessions(cwd_filter, limit.unwrap_or(50))
+fn sessions_list(cwd_filter: Option<String>, limit: Option<usize>) -> Vec<SavedSessionSummary> {
+    list_saved_sessions(cwd_filter, limit.unwrap_or(80))
+}
+
+#[tauri::command]
+fn sessions_delete(path: String) -> Result<(), String> {
+    delete_saved_session(&path)
+}
+
+#[tauri::command]
+fn sessions_export_file(path: String, content: String) -> Result<(), String> {
+    export_text_file(&path, &content)
 }
 
 #[tauri::command]
@@ -69,12 +86,21 @@ fn workspace_search_files(
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<WorkspaceFileEntry>, String> {
-    search_workspace_files(&cwd, &query, limit.unwrap_or(60))
+    search_workspace_files(&cwd, &query, limit.unwrap_or(80))
 }
 
 #[tauri::command]
 fn workspace_read_file(cwd: String, relative_path: String) -> Result<FileContentResult, String> {
     read_workspace_file(&cwd, &relative_path)
+}
+
+#[tauri::command]
+fn workspace_write_file(
+    cwd: String,
+    relative_path: String,
+    content: String,
+) -> Result<(), String> {
+    write_workspace_file(&cwd, &relative_path, &content)
 }
 
 #[tauri::command]
@@ -88,10 +114,150 @@ async fn workspace_git_diff(cwd: String, file_path: Option<String>) -> Result<St
 }
 
 #[tauri::command]
+async fn workspace_git_stage(cwd: String, file_path: String) -> Result<(), String> {
+    git_stage_file(&cwd, &file_path).await
+}
+
+#[tauri::command]
+async fn workspace_git_unstage(cwd: String, file_path: String) -> Result<(), String> {
+    git_unstage_file(&cwd, &file_path).await
+}
+
+#[tauri::command]
+async fn workspace_git_stage_all(cwd: String) -> Result<(), String> {
+    git_stage_all(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_git_discard(
+    cwd: String,
+    file_path: String,
+    untracked: bool,
+) -> Result<(), String> {
+    git_discard_file(&cwd, &file_path, untracked).await
+}
+
+#[tauri::command]
+async fn workspace_git_commit(cwd: String, message: String) -> Result<String, String> {
+    git_commit(&cwd, &message).await
+}
+
+#[tauri::command]
+async fn workspace_git_worktrees(cwd: String) -> Result<Vec<GitWorktreeInfo>, String> {
+    git_list_worktrees(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_git_create_worktree(
+    cwd: String,
+    branch_name: String,
+    custom_dir: Option<String>,
+) -> Result<String, String> {
+    git_create_worktree(&cwd, &branch_name, custom_dir).await
+}
+
+#[tauri::command]
+async fn workspace_git_remove_worktree(
+    cwd: String,
+    worktree_path: String,
+    force: bool,
+) -> Result<(), String> {
+    git_remove_worktree(&cwd, &worktree_path, force).await
+}
+
+#[tauri::command]
+async fn workspace_git_unstage_all(cwd: String) -> Result<(), String> {
+    git_unstage_all(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_git_branches(cwd: String) -> Result<Vec<GitBranchInfo>, String> {
+    git_list_branches(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_git_checkout(
+    cwd: String,
+    branch: String,
+    create_new: bool,
+) -> Result<String, String> {
+    git_checkout_branch(&cwd, &branch, create_new).await
+}
+
+#[tauri::command]
+async fn workspace_git_pull(cwd: String) -> Result<String, String> {
+    git_pull(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_git_push(cwd: String) -> Result<String, String> {
+    git_push(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_git_stash(cwd: String, pop: bool) -> Result<String, String> {
+    git_stash_action(&cwd, pop).await
+}
+
+#[tauri::command]
+async fn workspace_git_commits(
+    cwd: String,
+    limit: Option<usize>,
+) -> Result<Vec<GitCommitSummary>, String> {
+    git_recent_commits(&cwd, limit.unwrap_or(20)).await
+}
+
+#[tauri::command]
+async fn workspace_git_commit_diff(cwd: String, sha: String) -> Result<String, String> {
+    git_commit_diff(&cwd, &sha).await
+}
+
+#[tauri::command]
 fn workspace_default_dir() -> String {
     dirs::home_dir()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| ".".to_string())
+}
+
+#[tauri::command]
+fn manage_list_mcp(cwd: String) -> Vec<McpServerEntry> {
+    list_mcp_servers(&cwd)
+}
+
+#[tauri::command]
+fn manage_save_mcp(cwd: String, server: McpServerUpsert) -> Result<(), String> {
+    save_mcp_server(&cwd, server)
+}
+
+#[tauri::command]
+fn manage_delete_mcp(cwd: String, scope: String, name: String) -> Result<(), String> {
+    delete_mcp_server(&cwd, &scope, &name)
+}
+
+#[tauri::command]
+fn manage_list_skills(cwd: String) -> Vec<SkillInfo> {
+    list_skills(&cwd)
+}
+
+#[tauri::command]
+fn manage_create_skill(
+    cwd: String,
+    scope: String,
+    name: String,
+    description: String,
+    body: String,
+) -> Result<String, String> {
+    create_skill(&cwd, &scope, &name, &description, &body)
+}
+
+#[tauri::command]
+fn manage_list_instructions(cwd: String) -> Vec<InstructionDoc> {
+    list_instruction_docs(&cwd)
+}
+
+#[tauri::command]
+fn manage_list_artifacts(cwd: String) -> Vec<ArtifactDoc> {
+    list_workspace_artifacts(&cwd)
 }
 
 #[tauri::command]
@@ -147,11 +313,37 @@ pub fn run() {
             omp_send_rpc,
             omp_list_running,
             sessions_list,
+            sessions_delete,
+            sessions_export_file,
             workspace_search_files,
             workspace_read_file,
+            workspace_write_file,
             workspace_git_status,
             workspace_git_diff,
+            workspace_git_stage,
+            workspace_git_unstage,
+            workspace_git_stage_all,
+            workspace_git_discard,
+            workspace_git_commit,
+            workspace_git_worktrees,
+            workspace_git_create_worktree,
+            workspace_git_remove_worktree,
+            workspace_git_unstage_all,
+            workspace_git_branches,
+            workspace_git_checkout,
+            workspace_git_pull,
+            workspace_git_push,
+            workspace_git_stash,
+            workspace_git_commits,
+            workspace_git_commit_diff,
             workspace_default_dir,
+            manage_list_mcp,
+            manage_save_mcp,
+            manage_delete_mcp,
+            manage_list_skills,
+            manage_create_skill,
+            manage_list_instructions,
+            manage_list_artifacts,
             pty_spawn,
             pty_write,
             pty_resize,
