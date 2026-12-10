@@ -1,0 +1,276 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@xterm/xterm/css/xterm.css";
+
+:root,
+.dark {
+  --bg-canvas: #000000;
+  --bg-subtle: #0a0a0a;
+  --bg-surface: #111111;
+  --bg-surface-hover: #171717;
+  --bg-elevated: #141414;
+  --bg-input: #0a0a0a;
+  --bg-code: #0b0b0b;
+  --border-subtle: #1f1f1f;
+  --border-default: #262626;
+  --border-strong: #3a3a3a;
+  --text-primary: #ededed;
+  --text-secondary: #a1a1a1;
+  --text-muted: #6e6e6e;
+  --accent-bg: #ffffff;
+  --accent-fg: #000000;
+  --accent-hover: #e5e5e5;
+  --selection-bg: #ffffff;
+  --selection-fg: #000000;
+  --status-green: #46a758;
+  --status-green-bg: rgba(70, 167, 88, 0.12);
+  --status-amber: #f5a623;
+  --status-amber-bg: rgba(245, 166, 35, 0.12);
+  --status-red: #e5484d;
+  --status-red-bg: rgba(229, 72, 77, 0.12);
+  --status-blue: #52a8ff;
+  --status-blue-bg: rgba(82, 168, 255, 0.12);
+  --diff-add-bg: rgba(46, 160, 67, 0.13);
+  --diff-add-gutter: rgba(46, 160, 67, 0.24);
+  --diff-add-fg: #7ee787;
+  --diff-del-bg: rgba(248, 81, 73, 0.13);
+  --diff-del-gutter: rgba(248, 81, 73, 0.24);
+  --diff-del-fg: #ffa198;
+  --diff-hunk-bg: rgba(82, 168, 255, 0.08);
+  --diff-hunk-fg: #79c0ff;
+}
+
+.light {
+  --bg-canvas: #ffffff;
+  --bg-subtle: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f5f5f5;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-code: #fafafa;
+  --border-subtle: #eaeaea;
+  --border-default: #e2e2e2;
+  --border-strong: #c9c9c9;
+  --text-primary: #171717;
+  --text-secondary: #525252;
+  --text-muted: #8a8a8a;
+  --accent-bg: #171717;
+  --accent-fg: #ffffff;
+  --accent-hover: #333333;
+  --selection-bg: #171717;
+  --selection-fg: #ffffff;
+  --status-green: #16a34a;
+  --status-green-bg: rgba(22, 163, 74, 0.1);
+  --status-amber: #d97706;
+  --status-amber-bg: rgba(217, 119, 6, 0.1);
+  --status-red: #dc2626;
+  --status-red-bg: rgba(220, 38, 38, 0.1);
+  --status-blue: #0070f3;
+  --status-blue-bg: rgba(0, 112, 243, 0.1);
+  --diff-add-bg: rgba(22, 163, 74, 0.09);
+  --diff-add-gutter: rgba(22, 163, 74, 0.18);
+  --diff-add-fg: #15803d;
+  --diff-del-bg: rgba(220, 38, 38, 0.09);
+  --diff-del-gutter: rgba(220, 38, 38, 0.18);
+  --diff-del-fg: #b91c1c;
+  --diff-hunk-bg: rgba(0, 112, 243, 0.06);
+  --diff-hunk-fg: #0070f3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Crisp minimal Vercel scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+/* Tauri macOS drag region helpers */
+[data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+
+button,
+input,
+textarea,
+select,
+a,
+[data-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+/* Vercel monochrome-inspired syntax highlighting */
+.hljs {
+  background: transparent !important;
+  color: var(--text-primary);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--text-muted);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta-keyword {
+  color: #f472b6;
+}
+.light .hljs-keyword,
+.light .hljs-selector-tag {
+  color: #be185d;
+}
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp {
+  color: #6ee7b7;
+}
+.light .hljs-string,
+.light .hljs-doctag {
+  color: #047857;
+}
+.hljs-title,
+.hljs-section,
+.hljs-function .hljs-title {
+  color: #93c5fd;
+}
+.light .hljs-title,
+.light .hljs-section {
+  color: #0070f3;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-attr {
+  color: #fcd34d;
+}
+.light .hljs-number,
+.light .hljs-literal,
+.light .hljs-attr {
+  color: #b45309;
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title {
+  color: #c4b5fd;
+}
+.light .hljs-type,
+.light .hljs-built_in {
+  color: #6d28d9;
+}
+
+/* Markdown prose inside chat */
+.sangi-prose {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+.sangi-prose p {
+  margin: 0.45em 0;
+}
+.sangi-prose p:first-child {
+  margin-top: 0;
+}
+.sangi-prose p:last-child {
+  margin-bottom: 0;
+}
+.sangi-prose h1,
+.sangi-prose h2,
+.sangi-prose h3,
+.sangi-prose h4 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 1.1em;
+  margin-bottom: 0.4em;
+  color: var(--text-primary);
+}
+.sangi-prose h1 {
+  font-size: 1.25rem;
+}
+.sangi-prose h2 {
+  font-size: 1.1rem;
+}
+.sangi-prose h3 {
+  font-size: 0.98rem;
+}
+.sangi-prose ul,
+.sangi-prose ol {
+  margin: 0.5em 0;
+  padding-left: 1.35em;
+}
+.sangi-prose ul {
+  list-style-type: disc;
+}
+.sangi-prose ol {
+  list-style-type: decimal;
+}
+.sangi-prose li {
+  margin: 0.22em 0;
+}
+.sangi-prose a {
+  color: var(--status-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sangi-prose blockquote {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 0.85em;
+  margin: 0.65em 0;
+  color: var(--text-secondary);
+}
+.sangi-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 13px;
+}
+.sangi-prose th,
+.sangi-prose td {
+  border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+  text-align: left;
+}
+.sangi-prose th {
+  background: var(--bg-subtle);
+  font-weight: 500;
+}
+.sangi-prose hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 1em 0;
+}
