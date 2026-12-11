@@ -1,50 +1,140 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import hljs from "highlight.js";
 import {
-  Activity,
+  Archive,
+  ArrowDown,
+  ArrowUp,
   AtSign,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
   FileCode,
-  FileDiff,
-  FolderTree,
+  GitBranch,
+  GitCommitHorizontal,
+  History,
+  Loader2,
+  Minus,
+  Play,
+  Plus,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
+  Sparkles,
   Trash2,
+  Undo2,
+  X,
 } from "lucide-react";
-import { useApp } from "../store/useAppStore";
-import { getGitDiff, readWorkspaceFile, searchWorkspaceFiles } from "../lib/tauri";
+import { useApp, type InspectorTab } from "../store/useAppStore";
+import {
+  getGitDiff,
+  gitCheckoutBranch,
+  gitCommit,
+  gitCommitDiff,
+  gitDiscardFile,
+  gitListBranches,
+  gitPull,
+  gitPush,
+  gitRecentCommits,
+  gitStageAll,
+  gitStageFile,
+  gitStash,
+  gitUnstageAll,
+  gitUnstageFile,
+  listWorkspaceArtifacts,
+  readWorkspaceFile,
+  searchWorkspaceFiles,
+  writeWorkspaceFile,
+} from "../lib/tauri";
 import { DiffView } from "./DiffView";
-import { formatCost, formatTokens } from "../lib/format";
-import type { FileContentResult, WorkspaceFileEntry } from "../types/omp";
+import { MarkdownView } from "./MarkdownView";
+import { formatCost, formatRelativeTime, formatTokens } from "../lib/format";
+import type {
+  ArtifactDoc,
+  FileContentResult,
+  GitBranchInfo,
+  GitCommitSummary,
+  WorkspaceFileEntry,
+} from "../types/omp";
 
 export function InspectorDrawer() {
   const {
     inspectorTab,
     setInspectorTab,
+    setInspectorOpen,
     activeWorkspace,
     gitStatus,
     refreshGitStatus,
     sessionStats,
     ompState,
+    todoPhases,
+    checkpoints,
+    rewindToCheckpoint,
     rpcLog,
     clearRpcLog,
     insertIntoComposer,
+    sendPrompt,
+    setPermissionMode,
   } = useApp();
 
-  // Changes tab state
-  const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  // VS Code-grade Source Control state
+  const [selectedDiffTarget, setSelectedDiffTarget] = useState<
+    { kind: "all" } | { kind: "file"; path: string } | { kind: "commit"; sha: string }
+  >({ kind: "all" });
   const [diffText, setDiffText] = useState("");
   const [loadingDiff, setLoadingDiff] = useState(false);
+  const [commitMessage, setCommitMessage] = useState("");
+  const [gitFeedback, setGitFeedback] = useState<string | null>(null);
+  const [gitBusy, setGitBusy] = useState(false);
+  const [branches, setBranches] = useState<GitBranchInfo[]>([]);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [newBranchInput, setNewBranchInput] = useState("");
+  const [commits, setCommits] = useState<GitCommitSummary[]>([]);
+  const [commitsOpen, setCommitsOpen] = useState(false);
 
-  // Files tab state
+  // Plan & Artifacts state
+  const [artifacts, setArtifacts] = useState<ArtifactDoc[]>([]);
+  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactDoc | null>(null);
+  const [editingArtifact, setEditingArtifact] = useState(false);
+  const [artifactDraft, setArtifactDraft] = useState("");
+
+  // Files state
   const [fileQuery, setFileQuery] = useState("");
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
   const [previewFile, setPreviewFile] = useState<FileContentResult | null>(null);
+
+  const loadGitExtras = useCallback(async () => {
+    if (!activeWorkspace || !gitStatus.isGitRepo) {
+      setBranches([]);
+      setCommits([]);
+      return;
+    }
+    const [br, cm] = await Promise.all([
+      gitListBranches(activeWorkspace).catch(() => []),
+      gitRecentCommits(activeWorkspace, 15).catch(() => []),
+    ]);
+    setBranches(br);
+    setCommits(cm);
+  }, [activeWorkspace, gitStatus.isGitRepo]);
+
+  useEffect(() => {
+    if (inspectorTab === "changes") void loadGitExtras();
+  }, [inspectorTab, loadGitExtras, gitStatus.branch]);
 
   useEffect(() => {
     if (inspectorTab !== "changes" || !activeWorkspace) return;
     let active = true;
     setLoadingDiff(true);
-    getGitDiff(activeWorkspace, selectedDiffFile ?? undefined)
+    const loader =
+      selectedDiffTarget.kind === "commit"
+        ? gitCommitDiff(activeWorkspace, selectedDiffTarget.sha)
+        : getGitDiff(
+            activeWorkspace,
+            selectedDiffTarget.kind === "file" ? selectedDiffTarget.path : undefined
+          );
+    loader
       .then((txt) => {
         if (active) setDiffText(txt);
       })
@@ -57,7 +147,24 @@ export function InspectorDrawer() {
     return () => {
       active = false;
     };
-  }, [inspectorTab, activeWorkspace, selectedDiffFile, gitStatus]);
+  }, [inspectorTab, activeWorkspace, selectedDiffTarget, gitStatus]);
+
+  const loadArtifacts = useCallback(async () => {
+    if (!activeWorkspace) return;
+    const docs = await listWorkspaceArtifacts(activeWorkspace);
+    setArtifacts(docs);
+    setSelectedArtifact((prev) => {
+      if (prev) {
+        const updated = docs.find((d) => d.relativePath === prev.relativePath);
+        if (updated) return updated;
+      }
+      return docs[0] ?? null;
+    });
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    if (inspectorTab === "plan") void loadArtifacts();
+  }, [inspectorTab, loadArtifacts]);
 
   useEffect(() => {
     if (inspectorTab !== "files" || !activeWorkspace) return;
@@ -74,11 +181,34 @@ export function InspectorDrawer() {
     };
   }, [inspectorTab, activeWorkspace, fileQuery]);
 
+  const runGitAction = async (label: string, fn: () => Promise<unknown>) => {
+    setGitBusy(true);
+    setGitFeedback(null);
+    try {
+      await fn();
+      await refreshGitStatus();
+      await loadGitExtras();
+      setGitFeedback(label);
+      setTimeout(() => setGitFeedback(null), 2400);
+    } catch (err) {
+      setGitFeedback(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGitBusy(false);
+    }
+  };
+
+  const handleCommit = async () => {
+    if (!commitMessage.trim()) return;
+    await runGitAction("Committed", async () => {
+      await gitCommit(activeWorkspace, commitMessage.trim());
+      setCommitMessage("");
+    });
+  };
+
   const openFilePreview = async (rel: string) => {
     if (!activeWorkspace) return;
     try {
-      const res = await readWorkspaceFile(activeWorkspace, rel);
-      setPreviewFile(res);
+      setPreviewFile(await readWorkspaceFile(activeWorkspace, rel));
     } catch {
       setPreviewFile(null);
     }
@@ -93,137 +223,457 @@ export function InspectorDrawer() {
     }
   }, [previewFile]);
 
+  const stagedFiles = gitStatus.files.filter((f) => f.staged);
+  const unstagedFiles = gitStatus.files.filter((f) => f.unstaged ?? !f.staged);
+  const flatTodos = todoPhases.flatMap((phase) =>
+    (phase.tasks ?? []).map((t) => ({
+      phase: phase.name || phase.title || "",
+      label: t.content || t.title || "",
+      status: t.status || "pending",
+    }))
+  );
+
+  const navTabs: Array<{ id: InspectorTab; label: string; badge?: number }> = [
+    { id: "changes", label: "Git", badge: gitStatus.files.length || undefined },
+    { id: "plan", label: "Plan" },
+    { id: "files", label: "Files" },
+    { id: "session", label: "Session" },
+  ];
+
   return (
-    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-      {/* Vercel-minimal Tab Header */}
+    <aside className="flex h-full w-[420px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]">
+      {/* Clean segmented tab header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setInspectorTab("changes")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
-              inspectorTab === "changes"
-                ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <FileDiff className="h-3.5 w-3.5" />
-            <span>Changes</span>
-            {gitStatus.files.length > 0 && (
-              <span className="rounded-full bg-[var(--bg-canvas)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                {gitStatus.files.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setInspectorTab("files")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
-              inspectorTab === "files"
-                ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <FolderTree className="h-3.5 w-3.5" />
-            <span>Files</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setInspectorTab("session")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition ${
-              inspectorTab === "session"
-                ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" />
-            <span>Session</span>
-          </button>
+        <div className="flex items-center gap-0.5">
+          {navTabs.map((t) => {
+            const active = inspectorTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setInspectorTab(t.id)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition ${
+                  active
+                    ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <span>{t.label}</span>
+                {t.badge !== undefined && (
+                  <span className="tabular-nums font-mono text-[10.5px] opacity-75">
+                    {t.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {inspectorTab === "changes" && (
+        <div className="flex items-center gap-0.5">
+          {inspectorTab === "changes" && gitStatus.isGitRepo && (
+            <>
+              <button
+                type="button"
+                disabled={gitBusy}
+                onClick={() => void runGitAction("Pulled", () => gitPull(activeWorkspace))}
+                title="Git Pull"
+                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.65} />
+              </button>
+              <button
+                type="button"
+                disabled={gitBusy}
+                onClick={() => void runGitAction("Pushed", () => gitPush(activeWorkspace))}
+                title="Git Push"
+                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.65} />
+              </button>
+              <button
+                type="button"
+                disabled={gitBusy}
+                onClick={() => void runGitAction("Stashed", () => gitStash(activeWorkspace, false))}
+                title="Git Stash"
+                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Archive className="h-3.5 w-3.5" strokeWidth={1.65} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshGitStatus();
+                  void loadGitExtras();
+                }}
+                title="Refresh"
+                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${loadingDiff || gitBusy ? "animate-spin" : ""}`}
+                  strokeWidth={1.65}
+                />
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={() => void refreshGitStatus()}
-            title="Refresh git status"
+            onClick={() => setInspectorOpen(false)}
+            title="Close inspector (⌘I)"
             className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
-            <RefreshCw className={`h-3 w-3 ${loadingDiff ? "animate-spin" : ""}`} />
+            <X className="h-3.5 w-3.5" strokeWidth={1.65} />
           </button>
-        )}
+        </div>
       </div>
 
-      {/* CHANGES TAB */}
+      {/* 1. VS CODE-GRADE GIT SOURCE CONTROL */}
       {inspectorTab === "changes" && (
         <div className="flex min-h-0 flex-1 flex-col">
           {!gitStatus.isGitRepo ? (
-            <div className="p-6 text-center text-[12px] text-[var(--text-muted)]">
-              This workspace is not a git repository.
-            </div>
-          ) : gitStatus.files.length === 0 ? (
-            <div className="p-6 text-center text-[12px] text-[var(--text-muted)]">
-              Working tree clean on{" "}
-              <span className="font-mono text-[var(--text-primary)]">
-                {gitStatus.branch || "HEAD"}
-              </span>
-              .
+            <div className="p-8 text-center text-[12px] text-[var(--text-muted)]">
+              This folder is not a git repository.
             </div>
           ) : (
             <>
-              <div className="max-h-48 shrink-0 space-y-0.5 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
+              {/* Branch switcher bar */}
+              <div className="relative flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedDiffFile(null)}
-                  className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-[11.5px] ${
-                    selectedDiffFile === null
-                      ? "bg-[var(--bg-surface-hover)] font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60"
-                  }`}
+                  onClick={() => setBranchMenuOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                 >
-                  <span>All modified files</span>
-                  <span className="text-[10.5px] text-[var(--text-muted)]">
-                    {gitStatus.files.length}
-                  </span>
+                  <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
+                  <span className="max-w-[170px] truncate">{gitStatus.branch || "HEAD"}</span>
+                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
                 </button>
-                {gitStatus.files.map((f) => {
-                  const active = selectedDiffFile === f.path;
-                  const badgeColor =
-                    f.status === "added" || f.status === "untracked"
-                      ? "var(--status-green)"
-                      : f.status === "deleted"
-                        ? "var(--status-red)"
-                        : "var(--status-amber)";
-                  return (
-                    <button
-                      key={f.path}
-                      type="button"
-                      onClick={() => setSelectedDiffFile(f.path)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left font-mono text-[11.5px] transition ${
-                        active
-                          ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60"
-                      }`}
+
+                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                  {gitStatus.ahead > 0 && <span>↑{gitStatus.ahead}</span>}
+                  {gitStatus.behind > 0 && <span>↓{gitStatus.behind}</span>}
+                  <button
+                    type="button"
+                    onClick={() => void runGitAction("Popped stash", () => gitStash(activeWorkspace, true))}
+                    className="rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    Pop stash
+                  </button>
+                </div>
+
+                {branchMenuOpen && (
+                  <div
+                    style={{ boxShadow: "var(--shadow-popover)" }}
+                    className="absolute top-full left-3 z-30 mt-1 w-64 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-2"
+                  >
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newBranchInput.trim()) return;
+                        void runGitAction(`Checked out ${newBranchInput}`, () =>
+                          gitCheckoutBranch(activeWorkspace, newBranchInput.trim(), true)
+                        );
+                        setNewBranchInput("");
+                        setBranchMenuOpen(false);
+                      }}
+                      className="mb-2 flex gap-1"
                     >
-                      <span className="min-w-0 flex-1 truncate">{f.path}</span>
-                      <span className="flex shrink-0 items-center gap-1.5 text-[10.5px]">
-                        {f.additions > 0 && (
-                          <span style={{ color: "var(--diff-add-fg)" }}>+{f.additions}</span>
-                        )}
-                        {f.deletions > 0 && (
-                          <span style={{ color: "var(--diff-del-fg)" }}>-{f.deletions}</span>
-                        )}
-                        <span
-                          className="font-semibold uppercase"
-                          style={{ color: badgeColor }}
+                      <input
+                        type="text"
+                        value={newBranchInput}
+                        onChange={(e) => setNewBranchInput(e.target.value)}
+                        placeholder="Create branch…"
+                        className="flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-md bg-[var(--accent-bg)] px-2 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
+                      >
+                        New
+                      </button>
+                    </form>
+                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
+                      {branches.map((br) => (
+                        <button
+                          key={br.name}
+                          type="button"
+                          onClick={() => {
+                            setBranchMenuOpen(false);
+                            if (!br.current) {
+                              void runGitAction(`Switched to ${br.name}`, () =>
+                                gitCheckoutBranch(activeWorkspace, br.name, false)
+                              );
+                            }
+                          }}
+                          className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-[11.5px] ${
+                            br.current
+                              ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                          }`}
                         >
-                          {f.status.charAt(0)}
+                          <span className="truncate">{br.name}</span>
+                          {br.current && <Check className="h-3 w-3 text-[var(--status-green)]" />}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Commit composer */}
+              <div className="border-b border-[var(--border-subtle)] p-2.5">
+                <textarea
+                  rows={2}
+                  value={commitMessage}
+                  onChange={(e) => setCommitMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      void handleCommit();
+                    }
+                  }}
+                  placeholder="Commit message (⌘Enter)"
+                  className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--border-strong)]"
+                />
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={gitBusy || !commitMessage.trim() || stagedFiles.length === 0}
+                    onClick={() => void handleCommit()}
+                    className="flex-1 rounded-lg bg-[var(--accent-bg)] py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-35"
+                  >
+                    Commit ({stagedFiles.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void sendPrompt("/commit")}
+                    title="Generate & commit with omp (/commit)"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Sparkles className="h-3 w-3" strokeWidth={1.65} />
+                    AI Commit
+                  </button>
+                </div>
+                {gitFeedback && (
+                  <div className="mt-1.5 truncate font-mono text-[10.5px] text-[var(--text-secondary)]">
+                    {gitFeedback}
+                  </div>
+                )}
+              </div>
+
+              {/* Staged & Unstaged lists + Commits */}
+              <div className="max-h-56 shrink-0 space-y-2 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
+                {gitStatus.files.length === 0 ? (
+                  <div className="py-3 text-center text-[11.5px] text-[var(--text-muted)]">
+                    Working tree clean
+                  </div>
+                ) : (
+                  <>
+                    {stagedFiles.length > 0 && (
+                      <div>
+                        <div className="mb-1 flex items-center justify-between px-1.5">
+                          <span className="text-[10.5px] font-medium text-[var(--status-green)]">
+                            Staged ({stagedFiles.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runGitAction("Unstaged all", () => gitUnstageAll(activeWorkspace))
+                            }
+                            title="Unstage all"
+                            className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                        </div>
+                        {stagedFiles.map((f) => {
+                          const active =
+                            selectedDiffTarget.kind === "file" &&
+                            selectedDiffTarget.path === f.path;
+                          return (
+                            <div
+                              key={`staged-${f.path}`}
+                              className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-[11.5px] ${
+                                active
+                                  ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedDiffTarget({ kind: "file", path: f.path })
+                                }
+                                className="min-w-0 flex-1 truncate text-left"
+                              >
+                                {f.path}
+                              </button>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runGitAction(`Unstaged ${f.path}`, () =>
+                                      gitUnstageFile(activeWorkspace, f.path)
+                                    )
+                                  }
+                                  title="Unstage"
+                                  className="hidden rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:block"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span
+                                  className="text-[10px] font-semibold uppercase"
+                                  style={{ color: "var(--status-green)" }}
+                                >
+                                  {f.status.charAt(0)}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between px-1.5">
+                        <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
+                          Changes ({unstagedFiles.length})
                         </span>
-                      </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDiffTarget({ kind: "all" })}
+                            className="rounded px-1.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            All
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runGitAction("Staged all", () => gitStageAll(activeWorkspace))
+                            }
+                            title="Stage all"
+                            className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {unstagedFiles.map((f) => {
+                        const active =
+                          selectedDiffTarget.kind === "file" && selectedDiffTarget.path === f.path;
+                        const color =
+                          f.status === "untracked" || f.status === "added"
+                            ? "var(--status-green)"
+                            : f.status === "deleted"
+                              ? "var(--status-red)"
+                              : "var(--status-amber)";
+                        return (
+                          <div
+                            key={`unstaged-${f.path}`}
+                            className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-[11.5px] ${
+                              active
+                                ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDiffTarget({ kind: "file", path: f.path })}
+                              className="min-w-0 flex-1 truncate text-left"
+                            >
+                              {f.path}
+                            </button>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void runGitAction(`Discarded ${f.path}`, () =>
+                                    gitDiscardFile(
+                                      activeWorkspace,
+                                      f.path,
+                                      f.status === "untracked"
+                                    )
+                                  )
+                                }
+                                title="Discard changes"
+                                className="hidden rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--status-red)] group-hover:block"
+                              >
+                                <Undo2 className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void runGitAction(`Staged ${f.path}`, () =>
+                                    gitStageFile(activeWorkspace, f.path)
+                                  )
+                                }
+                                title="Stage"
+                                className="hidden rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:block"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <span
+                                className="text-[10px] font-semibold uppercase"
+                                style={{ color }}
+                              >
+                                {f.status === "untracked" ? "U" : f.status.charAt(0)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                {commits.length > 0 && (
+                  <div className="border-t border-[var(--border-subtle)] pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCommitsOpen((v) => !v)}
+                      className="flex w-full items-center gap-1.5 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <ChevronRight
+                        className={`h-3 w-3 transition-transform ${commitsOpen ? "rotate-90" : ""}`}
+                      />
+                      <GitCommitHorizontal className="h-3 w-3" />
+                      <span>Commits ({commits.length})</span>
                     </button>
-                  );
-                })}
+                    {commitsOpen && (
+                      <div className="mt-1 space-y-0.5">
+                        {commits.map((c) => {
+                          const active =
+                            selectedDiffTarget.kind === "commit" &&
+                            selectedDiffTarget.sha === c.sha;
+                          return (
+                            <button
+                              key={c.sha}
+                              type="button"
+                              onClick={() =>
+                                setSelectedDiffTarget({ kind: "commit", sha: c.sha })
+                              }
+                              className={`flex w-full flex-col rounded-md px-2 py-1 text-left transition ${
+                                active
+                                  ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[10.5px] text-[var(--status-blue)]">
+                                  {c.sha}
+                                </span>
+                                <span className="truncate text-[11.5px]">{c.subject}</span>
+                              </div>
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                {c.author} · {c.relativeTime}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="min-h-0 flex-1 overflow-auto p-2.5">
@@ -234,7 +684,150 @@ export function InspectorDrawer() {
         </div>
       )}
 
-      {/* FILES TAB */}
+      {/* 2. PLAN & ARTIFACTS TAB */}
+      {inspectorTab === "plan" && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {flatTodos.length > 0 && (
+            <div className="max-h-44 shrink-0 overflow-y-auto border-b border-[var(--border-subtle)] p-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+                <span>Checklist</span>
+                <span className="tabular-nums font-mono">
+                  {flatTodos.filter((t) => t.status === "completed").length}/{flatTodos.length}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {flatTodos.map((t, idx) => (
+                  <div key={idx} className="flex items-start gap-2 text-[12px]">
+                    {t.status === "completed" ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-green)]" />
+                    ) : t.status === "in_progress" ? (
+                      <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--status-amber)]" />
+                    ) : (
+                      <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    )}
+                    <span
+                      className={
+                        t.status === "completed"
+                          ? "text-[var(--text-muted)] line-through"
+                          : "text-[var(--text-primary)]"
+                      }
+                    >
+                      {t.label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+              {artifacts.map((doc) => {
+                const active = selectedArtifact?.relativePath === doc.relativePath;
+                return (
+                  <button
+                    key={doc.relativePath}
+                    type="button"
+                    onClick={() => {
+                      setSelectedArtifact(doc);
+                      setEditingArtifact(false);
+                    }}
+                    className={`shrink-0 rounded-md px-2 py-1 font-mono text-[11px] transition ${
+                      active
+                        ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {doc.relativePath}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadArtifacts()}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
+            >
+              <RefreshCw className="h-3 w-3" />
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+            {selectedArtifact ? (
+              <div className="flex h-full flex-col">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                    {selectedArtifact.title}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {editingArtifact ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await writeWorkspaceFile(
+                            activeWorkspace,
+                            selectedArtifact.relativePath,
+                            artifactDraft
+                          );
+                          setEditingArtifact(false);
+                          await loadArtifacts();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
+                      >
+                        <Save className="h-3 w-3" />
+                        Save
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArtifactDraft(selectedArtifact.content);
+                          setEditingArtifact(true);
+                        }}
+                        className="rounded-md px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                      >
+                        Edit
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPermissionMode("auto_edits");
+                        void sendPrompt(
+                          `Proceed and implement the plan in @${selectedArtifact.relativePath}. Verify all changes before finishing.`
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                    >
+                      <Play className="h-3 w-3" />
+                      Approve & Run
+                    </button>
+                  </div>
+                </div>
+
+                {editingArtifact ? (
+                  <textarea
+                    value={artifactDraft}
+                    onChange={(e) => setArtifactDraft(e.target.value)}
+                    className="min-h-0 flex-1 w-full resize-none rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-3 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+                  />
+                ) : (
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+                    <MarkdownView content={selectedArtifact.content} />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="py-14 text-center text-[12px] text-[var(--text-muted)]">
+                No PLAN.md or saved artifacts yet.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. FILES TAB */}
       {inspectorTab === "files" && (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="border-b border-[var(--border-subtle)] p-2.5">
@@ -244,8 +837,8 @@ export function InspectorDrawer() {
                 type="text"
                 value={fileQuery}
                 onChange={(e) => setFileQuery(e.target.value)}
-                placeholder="Search workspace files…"
-                className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                placeholder="Search workspace files"
+                className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--border-default)]"
               />
             </div>
           </div>
@@ -258,8 +851,8 @@ export function InspectorDrawer() {
                   key={file.relativePath}
                   className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-[11.5px] ${
                     active
-                      ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60"
+                      ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
                   <button
@@ -267,14 +860,14 @@ export function InspectorDrawer() {
                     onClick={() => void openFilePreview(file.relativePath)}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
                     <span className="truncate">{file.relativePath}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => insertIntoComposer(`@${file.relativePath}`)}
-                    title="Mention file in composer"
-                    className="hidden rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] group-hover:block"
+                    title="Mention in composer"
+                    className="hidden rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:block"
                   >
                     <AtSign className="h-3 w-3" />
                   </button>
@@ -288,7 +881,7 @@ export function InspectorDrawer() {
               <div className="flex h-full flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]">
                 <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-muted)]">
                   <span className="truncate">{previewFile.relativePath}</span>
-                  <span className="shrink-0">{previewFile.lineCount} lines</span>
+                  <span className="shrink-0 tabular-nums">{previewFile.lineCount}L</span>
                 </div>
                 <pre className="m-0 flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-[1.55]">
                   <code
@@ -298,21 +891,21 @@ export function InspectorDrawer() {
                 </pre>
               </div>
             ) : (
-              <div className="py-10 text-center text-[12px] text-[var(--text-muted)]">
-                Select a file above to preview or click <span className="font-mono">@</span> to mention it.
+              <div className="py-12 text-center text-[12px] text-[var(--text-muted)]">
+                Select a file to preview
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* SESSION & RPC WIRE TELEMETRY TAB */}
+      {/* 4. SESSION TELEMETRY, COMPACTION & CHECKPOINTS */}
       {inspectorTab === "session" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
-              <div className="text-[10.5px] text-[var(--text-muted)]">Tokens</div>
-              <div className="mt-0.5 font-mono text-[14px] font-semibold text-[var(--text-primary)]">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[11px] text-[var(--text-muted)]">Tokens</div>
+              <div className="mt-0.5 tabular-nums font-mono text-[14px] font-medium text-[var(--text-primary)]">
                 {formatTokens(sessionStats?.tokens.total)}
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
@@ -321,9 +914,9 @@ export function InspectorDrawer() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
-              <div className="text-[10.5px] text-[var(--text-muted)]">Session Cost</div>
-              <div className="mt-0.5 font-mono text-[14px] font-semibold text-[var(--text-primary)]">
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[11px] text-[var(--text-muted)]">Cost</div>
+              <div className="mt-0.5 tabular-nums font-mono text-[14px] font-medium text-[var(--text-primary)]">
                 {formatCost(sessionStats?.cost)}
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
@@ -331,15 +924,17 @@ export function InspectorDrawer() {
               </div>
             </div>
 
-            <div className="col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5">
+            <div className="col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[var(--text-muted)]">Context Window</span>
-                <span className="font-mono text-[var(--text-primary)]">
+                <span className="text-[var(--text-muted)]">Context</span>
+                <span className="tabular-nums font-mono text-[var(--text-primary)]">
                   {formatTokens(sessionStats?.contextUsage?.tokens)} /{" "}
-                  {formatTokens(sessionStats?.contextUsage?.contextWindow || ompState.model?.contextWindow)}
+                  {formatTokens(
+                    sessionStats?.contextUsage?.contextWindow || ompState.model?.contextWindow
+                  )}
                 </span>
               </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
+              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
                 <div
                   className="h-full rounded-full bg-[var(--text-primary)] transition-all"
                   style={{
@@ -347,12 +942,62 @@ export function InspectorDrawer() {
                   }}
                 />
               </div>
+              <div className="mt-2.5 flex flex-wrap gap-1">
+                {[
+                  { label: "Soft", cmd: "/compact soft" },
+                  { label: "Handoff", cmd: "/compact handoff" },
+                  { label: "Shake", cmd: "/compact shake" },
+                  { label: "Spotlight", cmd: "/compact spotlight" },
+                ].map((c) => (
+                  <button
+                    key={c.cmd}
+                    type="button"
+                    onClick={() => void sendPrompt(c.cmd)}
+                    className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="mt-4 mb-1.5 flex items-center justify-between">
-            <span className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-              omp rpc-ui wire log
+          {checkpoints.length > 0 && (
+            <div className="mt-3">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                <History className="h-3 w-3" />
+                <span>Checkpoints ({checkpoints.length})</span>
+              </div>
+              <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1.5">
+                {checkpoints.map((cp) => (
+                  <div
+                    key={cp.id}
+                    className="flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
+                      <span className="mr-1.5 font-mono text-[var(--text-muted)]">
+                        #{cp.turnIndex}
+                      </span>
+                      {cp.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void rewindToCheckpoint(cp.id)}
+                      title={`Rewind (${formatRelativeTime(cp.timestamp)})`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-active)] hover:text-[var(--text-primary)]"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      Rewind
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-3 mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+              RPC wire log
             </span>
             <button
               type="button"
@@ -364,20 +1009,15 @@ export function InspectorDrawer() {
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2 font-mono text-[11px]">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2 font-mono text-[10.5px]">
             {rpcLog.length === 0 ? (
-              <div className="py-6 text-center text-[var(--text-muted)]">
-                No RPC frames recorded yet.
-              </div>
+              <div className="py-6 text-center text-[var(--text-muted)]">No frames yet</div>
             ) : (
               rpcLog.map((item) => (
-                <details
-                  key={item.id}
-                  className="rounded border border-transparent px-1.5 py-1 hover:border-[var(--border-subtle)]"
-                >
+                <details key={item.id} className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-surface-hover)]">
                   <summary className="flex cursor-pointer items-center gap-2">
                     <span
-                      className="w-6 shrink-0 text-[10px] uppercase"
+                      className="w-6 shrink-0 text-[9.5px] uppercase"
                       style={{
                         color:
                           item.direction === "out"
@@ -389,7 +1029,7 @@ export function InspectorDrawer() {
                     >
                       {item.direction}
                     </span>
-                    <span className="truncate text-[var(--text-primary)]">{item.summary}</span>
+                    <span className="truncate text-[var(--text-secondary)]">{item.summary}</span>
                   </summary>
                   <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-[10px] text-[var(--text-muted)]">
                     {item.raw}

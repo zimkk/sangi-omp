@@ -1,7 +1,6 @@
 import React, { useEffect } from "react";
 import { AppProvider, useApp } from "./store/useAppStore";
 import { TitleBar } from "./components/TitleBar";
-import { TabBar } from "./components/TabBar";
 import { Sidebar } from "./components/Sidebar";
 import { MessageStream } from "./components/MessageStream";
 import { Composer } from "./components/Composer";
@@ -36,12 +35,11 @@ function WorkspaceShell() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TitleBar />
-      <TabBar />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && <Sidebar />}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               <MessageStream />

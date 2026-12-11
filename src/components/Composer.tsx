@@ -1,20 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
-  Brain,
   ChevronDown,
   CornerDownLeft,
   FileCode,
-  ImagePlus,
-  Layers,
   ListPlus,
-  Minimize2,
+  Paperclip,
   Search,
-  Shield,
   Sparkles,
   Square,
   X,
-  Zap,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { searchWorkspaceFiles } from "../lib/tauri";
@@ -42,34 +37,11 @@ const FALLBACK_COMMANDS: SlashCommand[] = [
   { name: "slow", description: "Toggle slow/flex mode", source: "builtin" },
 ];
 
-const MODE_META: Record<
-  PermissionMode,
-  { label: string; desc: string; color: string; bg: string }
-> = {
-  ask: {
-    label: "Ask",
-    desc: "Prompt before edits & commands",
-    color: "var(--text-secondary)",
-    bg: "var(--bg-subtle)",
-  },
-  plan: {
-    label: "Plan",
-    desc: "Read-only planning before editing",
-    color: "var(--status-blue)",
-    bg: "var(--status-blue-bg)",
-  },
-  auto_edits: {
-    label: "Auto-edits",
-    desc: "Auto-approve file edits; ask for risky shell",
-    color: "var(--status-green)",
-    bg: "var(--status-green-bg)",
-  },
-  yolo: {
-    label: "YOLO",
-    desc: "Auto-approve all tool confirmations",
-    color: "var(--status-amber)",
-    bg: "var(--status-amber-bg)",
-  },
+const MODE_META: Record<PermissionMode, { label: string; desc: string; dot: string }> = {
+  ask: { label: "Ask", desc: "Confirm before edits & shell", dot: "var(--text-muted)" },
+  plan: { label: "Plan", desc: "Read-only planning before editing", dot: "var(--status-blue)" },
+  auto_edits: { label: "Auto-edits", desc: "Auto-accept file edits", dot: "var(--status-green)" },
+  yolo: { label: "Bypass", desc: "Auto-accept all tool prompts", dot: "var(--status-amber)" },
 };
 
 function readFileAsImage(file: File): Promise<ImageAttachment | null> {
@@ -126,7 +98,6 @@ export function Composer() {
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
 
-  // @file mention autocomplete state
   const [atQuery, setAtQuery] = useState<string | null>(null);
   const [atFiles, setAtFiles] = useState<WorkspaceFileEntry[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -141,7 +112,6 @@ export function Composer() {
     setWorkflowPopoverOpen(false);
   };
 
-  // Detect active `/` slash query at start of input
   const slashQuery = useMemo(() => {
     if (!composerDraft.startsWith("/")) return null;
     if (composerDraft.includes("\n")) return null;
@@ -161,7 +131,6 @@ export function Composer() {
       .slice(0, 10);
   }, [commandsList, slashQuery]);
 
-  // Detect `@query` near the end of draft
   useEffect(() => {
     const m = composerDraft.match(/(?:^|\s)@([A-Za-z0-9_./\\-]*)$/);
     if (m) {
@@ -188,7 +157,6 @@ export function Composer() {
     };
   }, [atQuery, activeWorkspace]);
 
-  // Auto-resize textarea
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -197,9 +165,8 @@ export function Composer() {
   }, [composerDraft]);
 
   const attachFiles = async (fileList: FileList | File[]) => {
-    const arr = Array.from(fileList);
     const loaded: ImageAttachment[] = [];
-    for (const f of arr) {
+    for (const f of Array.from(fileList)) {
       const img = await readFileAsImage(f);
       if (img) loaded.push(img);
     }
@@ -329,7 +296,7 @@ export function Composer() {
     "max",
   ];
 
-  const modeStyle = MODE_META[permissionMode];
+  const modeMeta = MODE_META[permissionMode];
 
   return (
     <div
@@ -345,25 +312,27 @@ export function Composer() {
           void attachFiles(e.dataTransfer.files);
         }
       }}
-      className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 pt-3 pb-4"
+      className="shrink-0 bg-[var(--bg-canvas)] px-6 pt-1 pb-5"
     >
-      <div className="relative mx-auto max-w-[820px]">
-        {/* Queued Follow-ups Strip (Antigravity / Claude Code prompt queue) */}
+      <div className="relative mx-auto max-w-[760px]">
+        {/* Queued Follow-ups */}
         {queuedPrompts.length > 0 && (
-          <div className="mb-2 space-y-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
-            <div className="flex items-center justify-between px-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              <span>Queued follow-ups ({queuedPrompts.length}) — runs automatically after current turn</span>
-            </div>
+          <div className="mb-2 space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
             {queuedPrompts.map((q) => (
               <div
                 key={q.id}
-                className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px]"
+                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[12px]"
               >
-                <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{q.text}</span>
+                <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
+                  <span className="mr-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+                    queued
+                  </span>
+                  {q.text}
+                </span>
                 <button
                   type="button"
                   onClick={() => removeQueuedPrompt(q.id)}
-                  className="text-[var(--text-muted)] hover:text-[var(--status-red)]"
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -372,14 +341,13 @@ export function Composer() {
           </div>
         )}
 
-        {/* Floating Slash Command Menu */}
+        {/* Slash Command Menu */}
         {slashQuery !== null && matchingCommands.length > 0 && (
-          <div className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-              <span>omp commands</span>
-              <span>↑↓ navigate · Tab/Enter insert</span>
-            </div>
-            <div className="max-h-60 overflow-y-auto p-1">
+          <div
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
+          >
+            <div className="max-h-60 overflow-y-auto">
               {matchingCommands.map((cmd, idx) => (
                 <button
                   key={cmd.name}
@@ -390,21 +358,14 @@ export function Composer() {
                   }}
                   className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition ${
                     idx === selectedIndex
-                      ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60"
+                      ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
-                      /{cmd.name}
-                    </span>
-                    {cmd.input?.hint && (
-                      <span className="truncate font-mono text-[11px] text-[var(--text-muted)]">
-                        {cmd.input.hint}
-                      </span>
-                    )}
-                  </div>
-                  <span className="max-w-[50%] truncate text-[11.5px] text-[var(--text-muted)]">
+                  <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                    /{cmd.name}
+                  </span>
+                  <span className="max-w-[58%] truncate text-[11.5px] text-[var(--text-muted)]">
                     {cmd.description}
                   </span>
                 </button>
@@ -413,14 +374,13 @@ export function Composer() {
           </div>
         )}
 
-        {/* Floating @file Mention Menu */}
+        {/* @file Mention Menu */}
         {atQuery !== null && atFiles.length > 0 && (
-          <div className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-              <span>workspace files</span>
-              <span>↑↓ navigate · Tab/Enter mention</span>
-            </div>
-            <div className="max-h-56 overflow-y-auto p-1">
+          <div
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
+          >
+            <div className="max-h-56 overflow-y-auto">
               {atFiles.map((file, idx) => (
                 <button
                   key={file.relativePath}
@@ -431,11 +391,11 @@ export function Composer() {
                   }}
                   className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[12px] transition ${
                     idx === selectedIndex
-                      ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60"
+                      ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
-                  <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
                   <span className="truncate">{file.relativePath}</span>
                 </button>
               ))}
@@ -443,63 +403,37 @@ export function Composer() {
           </div>
         )}
 
-        {/* Permission Mode Popover */}
-        {modePopoverOpen && (
-          <div className="absolute bottom-full left-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
-            <div className="flex items-center justify-between px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              <span>Permission Mode</span>
-              <span>⇧Tab</span>
-            </div>
-            {(["ask", "plan", "auto_edits", "yolo"] as PermissionMode[]).map((m) => {
-              const meta = MODE_META[m];
-              const active = permissionMode === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setPermissionMode(m);
-                    setModePopoverOpen(false);
-                  }}
-                  className={`flex w-full flex-col rounded-lg px-2.5 py-2 text-left transition ${
-                    active ? "bg-[var(--bg-surface-hover)]" : "hover:bg-[var(--bg-surface-hover)]/60"
-                  }`}
-                >
-                  <span className="text-[12px] font-medium" style={{ color: meta.color }}>
-                    {meta.label}
-                  </span>
-                  <span className="text-[11px] text-[var(--text-muted)]">{meta.desc}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Model Switcher Popover */}
+        {/* Model Popover */}
         {modelPopoverOpen && (
-          <div className="absolute bottom-full left-16 z-30 mb-2 w-[360px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl">
+          <div
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="absolute bottom-full left-0 z-30 mb-2 w-[340px] overflow-hidden rounded-xl bg-[var(--bg-elevated)]"
+          >
             <div className="border-b border-[var(--border-subtle)] p-2">
               <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                  strokeWidth={1.65}
+                />
                 <input
                   type="text"
                   autoFocus
                   value={modelSearch}
                   onChange={(e) => setModelSearch(e.target.value)}
-                  placeholder="Search omp models…"
-                  className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                  placeholder="Search models…"
+                  className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none"
                 />
               </div>
             </div>
             <div className="max-h-72 overflow-y-auto p-1.5">
               {filteredModels.length === 0 ? (
                 <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-                  No models returned by omp yet.
+                  No models loaded yet
                 </div>
               ) : (
                 filteredModels.map(([provider, models]) => (
-                  <div key={provider} className="mb-2">
-                    <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                  <div key={provider} className="mb-1.5">
+                    <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
                       {provider}
                     </div>
                     {models.map((m) => {
@@ -513,10 +447,10 @@ export function Composer() {
                             void selectModel(m.provider, m.id);
                             setModelPopoverOpen(false);
                           }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition ${
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition ${
                             active
-                              ? "bg-[var(--bg-surface-hover)] font-medium text-[var(--text-primary)]"
-                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60 hover:text-[var(--text-primary)]"
+                              ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           <span className="truncate">{m.name || m.id}</span>
@@ -537,10 +471,10 @@ export function Composer() {
 
         {/* Effort Popover */}
         {effortPopoverOpen && (
-          <div className="absolute bottom-full left-56 z-30 mb-2 w-44 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-2xl">
-            <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              Reasoning effort
-            </div>
+          <div
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="absolute bottom-full left-36 z-30 mb-2 w-40 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
+          >
             {thinkingLevels.map((lvl) => {
               const active = ompState.thinkingLevel === lvl;
               return (
@@ -551,13 +485,13 @@ export function Composer() {
                     void selectThinkingLevel(lvl);
                     setEffortPopoverOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-mono text-[12px] transition ${
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition ${
                     active
-                      ? "bg-[var(--bg-surface-hover)] font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]/60"
+                      ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
-                  <span>{lvl}</span>
+                  <span className="capitalize">{lvl}</span>
                   {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-primary)]" />}
                 </button>
               );
@@ -565,12 +499,44 @@ export function Composer() {
           </div>
         )}
 
-        {/* Workflows Quick Menu */}
+        {/* Mode Popover */}
+        {modePopoverOpen && (
+          <div
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="absolute bottom-full left-56 z-30 mb-2 w-60 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
+          >
+            {(["ask", "plan", "auto_edits", "yolo"] as PermissionMode[]).map((m) => {
+              const meta = MODE_META[m];
+              const active = permissionMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setPermissionMode(m);
+                    setModePopoverOpen(false);
+                  }}
+                  className={`flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition ${
+                    active ? "bg-[var(--bg-surface-active)]" : "hover:bg-[var(--bg-surface-hover)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dot }} />
+                    {meta.label}
+                  </span>
+                  <span className="pl-3 text-[11px] text-[var(--text-muted)]">{meta.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Workflows Popover */}
         {workflowPopoverOpen && (
-          <div className="absolute bottom-full left-72 z-30 mb-2 w-80 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
-            <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              Reusable Workflows
-            </div>
+          <div
+            style={{ boxShadow: "var(--shadow-popover)" }}
+            className="absolute right-10 bottom-full z-30 mb-2 w-72 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
+          >
             <div className="max-h-60 space-y-0.5 overflow-y-auto">
               {workflows.map((wf) => (
                 <button
@@ -594,34 +560,34 @@ export function Composer() {
           </div>
         )}
 
-        {/* Main Claude Code-style Composer Box */}
+        {/* Crafted Floating Composer Surface */}
         <div
-          className={`rounded-xl border bg-[var(--bg-input)] transition-colors ${
+          style={{ boxShadow: "var(--shadow-composer)" }}
+          className={`rounded-2xl border bg-[var(--bg-elevated)] transition-colors ${
             dragOver
-              ? "border-[var(--status-blue)] ring-1 ring-[var(--status-blue)]"
+              ? "border-[var(--status-blue)]"
               : "border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
           }`}
         >
-          {/* Image attachment previews */}
           {images.length > 0 && (
-            <div className="flex flex-wrap gap-2 border-b border-[var(--border-subtle)]/70 px-3 pt-2.5 pb-2">
+            <div className="flex flex-wrap gap-2 px-3.5 pt-3">
               {images.map((img) => (
                 <div
                   key={img.id}
-                  className="group relative flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 pr-2"
+                  className="relative flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 pr-2"
                 >
                   <img
                     src={img.dataUrl}
                     alt={img.name}
-                    className="h-9 w-9 rounded object-cover"
+                    className="h-8 w-8 rounded object-cover"
                   />
-                  <span className="max-w-[120px] truncate font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[var(--text-secondary)]">
                     {img.name}
                   </span>
                   <button
                     type="button"
                     onClick={() => setImages((prev) => prev.filter((x) => x.id !== img.id))}
-                    className="rounded-full p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -640,11 +606,11 @@ export function Composer() {
             placeholder={
               connectionStatus === "ready"
                 ? isStreaming
-                  ? "Type to steer (Enter), queue follow-up (⌥Enter), or Esc to stop…"
-                  : "Ask Sangi-omj anything… (/ commands, @ files, ! bash, ⌘V paste image)"
-                : "Connect omp to start coding…"
+                  ? "Message to steer, or ⌥Enter to queue…"
+                  : "Ask anything…  / commands  @ files"
+                : "Connect a model account to start…"
             }
-            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
 
           <input
@@ -659,26 +625,9 @@ export function Composer() {
             }}
           />
 
-          {/* Bottom Control Strip */}
-          <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/70 px-2.5 py-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Claude Code Permission Mode Pill */}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !modePopoverOpen;
-                  closeAllPopovers();
-                  setModePopoverOpen(next);
-                }}
-                title="Permission mode (Shift+Tab to cycle)"
-                style={{ color: modeStyle.color, backgroundColor: modeStyle.bg }}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 font-mono text-[11px] font-medium transition hover:border-[var(--border-default)]"
-              >
-                <Shield className="h-3 w-3" />
-                <span>{modeStyle.label}</span>
-              </button>
-
-              {/* Model Switcher Pill */}
+          {/* Whisper-quiet borderless footer strip */}
+          <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -686,16 +635,14 @@ export function Composer() {
                   closeAllPopovers();
                   setModelPopoverOpen(next);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11.5px] font-medium text-[var(--text-primary)] transition hover:border-[var(--border-default)]"
+                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <Layers className="h-3 w-3 text-[var(--text-muted)]" />
-                <span className="max-w-[140px] truncate">
-                  {ompState.model?.name || ompState.model?.id || "Model"}
+                <span className="max-w-[160px] truncate">
+                  {ompState.model?.name || ompState.model?.id || "Select model"}
                 </span>
-                <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                <ChevronDown className="h-3 w-3 opacity-60" strokeWidth={1.7} />
               </button>
 
-              {/* Thinking Effort Pill */}
               <button
                 type="button"
                 onClick={() => {
@@ -703,13 +650,31 @@ export function Composer() {
                   closeAllPopovers();
                   setEffortPopoverOpen(next);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+                title="Reasoning effort"
+                className="inline-flex h-7 items-center rounded-lg px-2 text-[12px] capitalize text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <Brain className="h-3 w-3 text-[var(--text-muted)]" />
-                <span>{ompState.thinkingLevel || "auto"}</span>
+                {ompState.thinkingLevel || "auto"}
               </button>
 
-              {/* Workflows Menu */}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !modePopoverOpen;
+                  closeAllPopovers();
+                  setModePopoverOpen(next);
+                }}
+                title="Permission mode (⇧Tab)"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: modeMeta.dot }}
+                />
+                <span>{modeMeta.label}</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -717,91 +682,61 @@ export function Composer() {
                   closeAllPopovers();
                   setWorkflowPopoverOpen(next);
                 }}
-                title="Run a reusable workflow"
-                className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] text-[var(--text-muted)] transition hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
+                title="Workflows"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <Sparkles className="h-3 w-3" />
-                <span className="hidden sm:inline">Workflows</span>
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
 
-              {/* Attach image */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="Attach image (or paste / drag-and-drop)"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                title="Attach image"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <ImagePlus className="h-3.5 w-3.5" />
+                <Paperclip className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
 
-              {/* Fast & Compact quick pills */}
-              <button
-                type="button"
-                onClick={() => void sendPrompt("/fast")}
-                title="Toggle fast priority tier (/fast)"
-                className={`hidden items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition md:inline-flex ${
-                  ompState.fastModeEnabled
-                    ? "border-[var(--status-amber)]/50 bg-[var(--status-amber-bg)] text-[var(--status-amber)]"
-                    : "border-transparent text-[var(--text-muted)] hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Zap className="h-3 w-3" />
-                <span>Fast</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void sendPrompt("/compact")}
-                title="Compact conversation (/compact)"
-                className="hidden items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] text-[var(--text-muted)] transition hover:border-[var(--border-subtle)] hover:text-[var(--text-primary)] lg:inline-flex"
-              >
-                <Minimize2 className="h-3 w-3" />
-                <span>Compact</span>
-              </button>
-            </div>
-
-            {/* Right submit / queue / steer / abort */}
-            <div className="flex items-center gap-1.5">
               {isStreaming && composerDraft.trim() && (
                 <button
                   type="button"
                   onClick={() => void handleSubmit("follow_up")}
-                  title="Queue as follow-up after current turn (⌥Enter)"
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  title="Queue follow-up (⌥Enter)"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <ListPlus className="h-3 w-3" />
-                  <span>Queue</span>
+                  <ListPlus className="h-3.5 w-3.5" strokeWidth={1.7} />
                 </button>
               )}
 
-              {isStreaming && (
+              {isStreaming ? (
                 <button
                   type="button"
-                  onClick={() => void abortTurn()}
-                  title="Stop generation (Esc)"
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--status-red)]/40 bg-[var(--status-red-bg)] px-2.5 text-[11.5px] font-medium text-[var(--status-red)] transition hover:bg-[var(--status-red)]/20"
+                  onClick={() =>
+                    composerDraft.trim() ? void handleSubmit("steer") : void abortTurn()
+                  }
+                  title={composerDraft.trim() ? "Steer agent" : "Stop (Esc)"}
+                  className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
                 >
-                  <Square className="h-3 w-3 fill-current" />
-                  <span>Stop</span>
+                  {composerDraft.trim() ? (
+                    <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                  ) : (
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={
+                    (!composerDraft.trim() && images.length === 0) ||
+                    connectionStatus !== "ready"
+                  }
+                  onClick={() => void handleSubmit("prompt")}
+                  title="Send (Enter)"
+                  className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-25"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.1} />
                 </button>
               )}
-
-              <button
-                type="button"
-                disabled={(!composerDraft.trim() && images.length === 0) || connectionStatus !== "ready"}
-                onClick={() => void handleSubmit(isStreaming ? "steer" : "prompt")}
-                title={isStreaming ? "Steer running agent" : "Send message (Enter)"}
-                className="inline-flex h-7 items-center justify-center gap-1 rounded-md bg-[var(--accent-bg)] px-2.5 text-[12px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-35"
-              >
-                {isStreaming ? (
-                  <>
-                    <CornerDownLeft className="h-3.5 w-3.5" />
-                    <span>Steer</span>
-                  </>
-                ) : (
-                  <ArrowUp className="h-3.5 w-3.5" />
-                )}
-              </button>
             </div>
           </div>
         </div>
