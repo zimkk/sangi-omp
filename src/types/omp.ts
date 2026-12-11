@@ -2,7 +2,15 @@ export interface OmpDetectResult {
   found: boolean;
   path: string | null;
   version: string | null;
+  compatible?: boolean;
+  minVersion?: string;
+  recommendedVersion?: string;
   error: string | null;
+}
+
+export interface OmpInstallLogPayload {
+  line: string;
+  stream: "info" | "stdout" | "stderr" | string;
 }
 
 export interface OmpStartOptions {

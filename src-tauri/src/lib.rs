@@ -10,7 +10,9 @@ use manage::{
     list_workspace_artifacts, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
     McpServerUpsert, SkillInfo,
 };
-use omp::{detect_omp, resolve_omp_binary, OmpDetectResult, OmpManager, OmpStartOptions};
+use omp::{
+    detect_omp, install_omp_cli, resolve_omp_binary, OmpDetectResult, OmpManager, OmpStartOptions,
+};
 use providers::{
     detect_installed_agents, get_providers_status, probe_local_llms, read_models_yml,
     refresh_omp_models, register_local_provider_in_models_yml, write_models_yml,
@@ -38,6 +40,15 @@ pub struct AppState {
 #[tauri::command]
 async fn omp_detect(custom_path: Option<String>) -> OmpDetectResult {
     detect_omp(custom_path).await
+}
+
+#[tauri::command]
+async fn omp_install_cli(
+    app: AppHandle,
+    force: Option<bool>,
+    target_version: Option<String>,
+) -> Result<OmpDetectResult, String> {
+    install_omp_cli(app, force.unwrap_or(false), target_version).await
 }
 
 #[tauri::command]
@@ -377,6 +388,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             omp_detect,
+            omp_install_cli,
             omp_start_session,
             omp_stop_session,
             omp_send_rpc,

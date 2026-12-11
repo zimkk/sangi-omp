@@ -1,7 +1,7 @@
 {
   "name": "sangi-omp",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Hassan \"zimkk\" Nazir (https://github.com/zimkk)",
   "license": "MIT",
   "packageManager": "bun@1.4.5",

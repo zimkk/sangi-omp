@@ -83,7 +83,21 @@ flowchart LR
 
 ## 📦 Download & Install
 
-Grab the latest prebuilt native installer from **[GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest)**:
+### One-Line Auto-Installer (Recommended)
+Automatically checks for **Oh My Pi (`omp`)** first — skips it if already installed, or installs a compatible `omp` CLI automatically before installing **Sangi-omp**:
+
+**macOS & Linux**
+```bash
+curl -fsSL https://raw.githubusercontent.com/zimkk/sangi-omp/main/scripts/install.sh | sh
+```
+
+**Windows (PowerShell)**
+```powershell
+irm https://raw.githubusercontent.com/zimkk/sangi-omp/main/scripts/install.ps1 | iex
+```
+
+### Direct Native Installers
+Or grab the prebuilt installer directly from **[GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest)** — if `omp` isn't installed yet on first launch, Sangi-omp's built-in setup screen automatically downloads and configures a compatible `omp` CLI for you:
 
 | Platform | Installer |
 | :--- | :--- |
@@ -92,9 +106,7 @@ Grab the latest prebuilt native installer from **[GitHub Releases](https://githu
 | **Windows (x64)** | `Sangi-omp_*_x64_en-US.msi` / `*-setup.exe` |
 | **Linux (x64)** | `Sangi-omp_*.AppImage` / `.deb` |
 
-> **macOS unsigned app note:** After dragging **Sangi-omp.app** to `/Applications`, run `xattr -cr /Applications/Sangi-omp.app` once if Gatekeeper warns about an unidentified developer.
-
-> **Requirement:** Make sure [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi) is installed (`~/.local/bin/omp` or on your `PATH`).
+> **macOS unsigned app note:** If you download the `.dmg` manually and Gatekeeper warns about an unidentified developer, run `xattr -cr /Applications/Sangi-omp.app` once after dragging it to `/Applications` (the one-line installer handles this automatically).
 
 ---
 

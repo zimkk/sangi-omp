@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -25,7 +26,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useApp, type SettingsSection } from "../store/useAppStore";
-import { ompDetect } from "../lib/tauri";
+import { ompDetect, ompInstallCli } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
 import { SangiVoxelLogo } from "./SangiLogo";
 import { AccountsPanel } from "./AccountsPanel";
@@ -232,6 +233,8 @@ export function SettingsModal() {
   // Harness tab helpers
   const [probe, setProbe] = useState<OmpDetectResult | null>(ompDetectInfo);
   const [probing, setProbing] = useState(false);
+  const [installingOmp, setInstallingOmp] = useState(false);
+  const [installMsg, setInstallMsg] = useState<string | null>(null);
   const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(() =>
     Object.entries(parseExtraEnv(settings.extraEnvText)).map(([key, value]) => ({ key, value }))
   );
@@ -263,10 +266,26 @@ export function SettingsModal() {
 
   const handleDetectOmp = async () => {
     setProbing(true);
+    setInstallMsg(null);
     try {
       setProbe(await ompDetect(settings.ompPath || undefined));
     } finally {
       setProbing(false);
+    }
+  };
+
+  const handleInstallOrUpdateOmp = async () => {
+    setInstallingOmp(true);
+    setInstallMsg("Installing compatible Oh My Pi (omp)…");
+    try {
+      const res = await ompInstallCli(Boolean(probe?.found));
+      setProbe(res);
+      setInstallMsg(`✓ Ready: ${res.version || "omp"} (${res.path || "PATH"})`);
+      await reconnectOmp();
+    } catch (err) {
+      setInstallMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallingOmp(false);
     }
   };
 
@@ -376,7 +395,7 @@ export function SettingsModal() {
           </nav>
 
           <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-            <div className="text-[var(--text-secondary)]">Sangi-omp v0.1.0</div>
+            <div className="text-[var(--text-secondary)]">Sangi-omp v0.1.1</div>
             <div className="truncate opacity-85">
               by{" "}
               <a
@@ -953,7 +972,22 @@ export function SettingsModal() {
                             <RefreshCw className={`h-3.5 w-3.5 ${probing ? "animate-spin" : ""}`} />
                             Verify
                           </button>
+                          <button
+                            type="button"
+                            disabled={installingOmp}
+                            onClick={() => void handleInstallOrUpdateOmp()}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            {installingOmp ? "Installing…" : probe?.found ? "Update omp" : "Install omp"}
+                          </button>
                         </div>
+
+                        {installMsg && (
+                          <div className="mt-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                            {installMsg}
+                          </div>
+                        )}
 
                         {probe && (
                           <div className="mt-2 flex items-center gap-1.5 font-mono text-[11px]">

@@ -4,6 +4,13 @@ All notable changes to **Sangi-omp** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-11
+
+### Added
+- **Automatic `omp` Prerequisite Checker & Installer**: On launch, Sangi-omp automatically checks whether a compatible Oh My Pi (`omp >= v19.0.0`) CLI is installed — skips immediately if present, or automatically downloads & installs `omp` via the official cross-platform installer (`https://omp.sh/install` / `install.ps1`) with live progress logs before booting your workspace.
+- **One-Click `Install / Update omp`** button inside **Settings → Harness (`omp`)**.
+- **One-Line Pre-Install Scripts** (`scripts/install.sh` for macOS/Linux, `scripts/install.ps1` for Windows) that verify/install compatible `omp` first before installing Sangi-omp.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

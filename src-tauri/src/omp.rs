@@ -10,13 +10,26 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
+pub const MIN_COMPATIBLE_OMP_VERSION: &str = "19.0.0";
+pub const RECOMMENDED_OMP_VERSION: &str = "19.4.11";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OmpDetectResult {
     pub found: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    pub compatible: bool,
+    pub min_version: String,
+    pub recommended_version: String,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OmpInstallLogPayload {
+    pub line: String,
+    pub stream: String, // "info" | "stdout" | "stderr"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -380,10 +393,19 @@ impl OmpManager {
             }
         });
 
+        let version = probe_omp_version(&binary).await;
+        let compatible = version
+            .as_deref()
+            .map(|v| is_omp_version_compatible(v, MIN_COMPATIBLE_OMP_VERSION))
+            .unwrap_or(true);
+
         Ok(OmpDetectResult {
             found: true,
             path: Some(binary.to_string_lossy().to_string()),
-            version: probe_omp_version(&binary).await,
+            version,
+            compatible,
+            min_version: MIN_COMPATIBLE_OMP_VERSION.to_string(),
+            recommended_version: RECOMMENDED_OMP_VERSION.to_string(),
             error: None,
         })
     }
@@ -446,6 +468,9 @@ pub fn augmented_path() -> String {
         if let Some(local_data) = dirs::data_local_dir() {
             parts.push(local_data.join("omp"));
         }
+        if let Some(home) = dirs::home_dir() {
+            parts.push(home.join(".omp").join("bin"));
+        }
     }
 
     if let Some(existing) = std::env::var_os("PATH") {
@@ -500,14 +525,89 @@ async fn probe_omp_version(binary: &Path) -> Option<String> {
     }
 }
 
+pub fn parse_semver_triplet(raw: &str) -> Option<(u64, u64, u64)> {
+    // Handles strings like "omp v19.4.11", "v19.4.11-canary.1", "19.4.11"
+    for token in raw.split(|c: char| c.is_whitespace() || c == '/') {
+        let cleaned = token.trim_start_matches('v');
+        let core = cleaned.split('-').next().unwrap_or(cleaned);
+        let parts: Vec<&str> = core.split('.').collect();
+        if parts.len() >= 3 {
+            if let (Ok(maj), Ok(min), Ok(pat)) = (
+                parts[0].parse::<u64>(),
+                parts[1].parse::<u64>(),
+                parts[2].parse::<u64>(),
+            ) {
+                return Some((maj, min, pat));
+            }
+        }
+    }
+    None
+}
+
+pub fn is_omp_version_compatible(raw_version: &str, min_version: &str) -> bool {
+    match (
+        parse_semver_triplet(raw_version),
+        parse_semver_triplet(min_version),
+    ) {
+        (Some(cur), Some(min)) => cur >= min,
+        // If version output couldn't be parsed (e.g. custom dev build), don't block the user
+        _ => true,
+    }
+}
+
+pub fn build_omp_install_command(target_version: Option<&str>) -> (String, Vec<String>) {
+    let clean_ver = target_version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_start_matches('v'));
+
+    if cfg!(windows) {
+        let script = if let Some(ver) = clean_ver {
+            format!(
+                "$env:OMP_VERSION='v{}'; irm https://omp.sh/install.ps1 | iex",
+                ver
+            )
+        } else {
+            "irm https://omp.sh/install.ps1 | iex".to_string()
+        };
+        (
+            "powershell".to_string(),
+            vec![
+                "-NoProfile".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-Command".to_string(),
+                script,
+            ],
+        )
+    } else {
+        let script = if let Some(ver) = clean_ver {
+            format!(
+                "curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v{}",
+                ver
+            )
+        } else {
+            "curl -fsSL https://omp.sh/install | sh -s -- --binary".to_string()
+        };
+        ("sh".to_string(), vec!["-c".to_string(), script])
+    }
+}
+
 pub async fn detect_omp(custom_path: Option<String>) -> OmpDetectResult {
     match resolve_omp_binary(custom_path.as_deref()) {
         Some(path) => {
             let version = probe_omp_version(&path).await;
+            let compatible = version
+                .as_deref()
+                .map(|v| is_omp_version_compatible(v, MIN_COMPATIBLE_OMP_VERSION))
+                .unwrap_or(true);
             OmpDetectResult {
                 found: true,
                 path: Some(path.to_string_lossy().to_string()),
                 version,
+                compatible,
+                min_version: MIN_COMPATIBLE_OMP_VERSION.to_string(),
+                recommended_version: RECOMMENDED_OMP_VERSION.to_string(),
                 error: None,
             }
         }
@@ -515,12 +615,143 @@ pub async fn detect_omp(custom_path: Option<String>) -> OmpDetectResult {
             found: false,
             path: None,
             version: None,
+            compatible: false,
+            min_version: MIN_COMPATIBLE_OMP_VERSION.to_string(),
+            recommended_version: RECOMMENDED_OMP_VERSION.to_string(),
             error: Some(
-                "omp binary not found in PATH or ~/.local/bin. Install Oh My Pi or set its path in Settings."
+                "Oh My Pi (`omp`) CLI is not installed yet. Sangi-omp can install a compatible version automatically."
                     .to_string(),
             ),
         },
     }
+}
+
+pub async fn install_omp_cli(
+    app: AppHandle,
+    force: bool,
+    target_version: Option<String>,
+) -> Result<OmpDetectResult, String> {
+    let emit_log = |stream: &str, line: String| {
+        let _ = app.emit(
+            "omp-install-log",
+            OmpInstallLogPayload {
+                line,
+                stream: stream.to_string(),
+            },
+        );
+    };
+
+    // Always check first: skip automatically if compatible omp is already installed
+    let existing = detect_omp(None).await;
+    if existing.found && existing.compatible && !force {
+        emit_log(
+            "info",
+            format!(
+                "Oh My Pi ({}) already installed at {} — skipping installation.",
+                existing.version.as_deref().unwrap_or("omp"),
+                existing.path.as_deref().unwrap_or("PATH")
+            ),
+        );
+        return Ok(existing);
+    }
+
+    let (prog, args) = build_omp_install_command(target_version.as_deref());
+    emit_log(
+        "info",
+        format!("Installing compatible Oh My Pi (omp >= v{})…", MIN_COMPATIBLE_OMP_VERSION),
+    );
+    emit_log("info", format!("$ {} {}", prog, args.join(" ")));
+
+    let mut cmd = Command::new(&prog);
+    cmd.args(&args)
+        .env("PATH", augmented_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start omp installer (`{}`): {}", prog, e))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let app_out = app.clone();
+    let out_task = tokio::spawn(async move {
+        if let Some(out) = stdout {
+            let mut reader = BufReader::new(out).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    let _ = app_out.emit(
+                        "omp-install-log",
+                        OmpInstallLogPayload {
+                            line: trimmed.to_string(),
+                            stream: "stdout".to_string(),
+                        },
+                    );
+                }
+            }
+        }
+    });
+
+    let app_err = app.clone();
+    let err_task = tokio::spawn(async move {
+        if let Some(err) = stderr {
+            let mut reader = BufReader::new(err).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    let _ = app_err.emit(
+                        "omp-install-log",
+                        OmpInstallLogPayload {
+                            line: trimmed.to_string(),
+                            stream: "stderr".to_string(),
+                        },
+                    );
+                }
+            }
+        }
+    });
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("Installer process error: {}", e))?;
+    let _ = out_task.await;
+    let _ = err_task.await;
+
+    if !status.success() {
+        return Err(format!(
+            "Oh My Pi installer exited with status {:?}. Check network connectivity or install manually from https://omp.sh.",
+            status.code()
+        ));
+    }
+
+    let after = detect_omp(None).await;
+    if !after.found {
+        return Err(
+            "Installer finished, but `omp` was not found in PATH or ~/.local/bin. You can browse to the installed binary in Settings."
+                .to_string(),
+        );
+    }
+
+    emit_log(
+        "info",
+        format!(
+            "✓ Verified {} at {}",
+            after.version.as_deref().unwrap_or("omp"),
+            after.path.as_deref().unwrap_or("PATH")
+        ),
+    );
+    Ok(after)
 }
 
 #[cfg(test)]
@@ -708,5 +939,30 @@ mod tests {
             .and_then(|v| v.as_str())
             .unwrap_or("");
         assert!(bash_out.contains("SANGI_OMP_BACKEND_OK"), "Unexpected bash output: {}", bash_out);
+    }
+
+    #[test]
+    fn semver_compatibility_handles_cli_output_and_older_versions() {
+        assert_eq!(parse_semver_triplet("omp v19.4.11"), Some((19, 4, 11)));
+        assert_eq!(parse_semver_triplet("19.0.0-canary.2"), Some((19, 0, 0)));
+        assert_eq!(parse_semver_triplet("custom-dev-build"), None);
+
+        assert!(is_omp_version_compatible("omp v19.4.11", "19.0.0"));
+        assert!(is_omp_version_compatible("omp v20.0.0", "19.0.0"));
+        assert!(!is_omp_version_compatible("omp v18.9.5", "19.0.0"));
+        // Unparseable custom dev builds should not block startup
+        assert!(is_omp_version_compatible("custom-dev-build", "19.0.0"));
+    }
+
+    #[test]
+    fn build_omp_install_command_uses_official_cross_platform_installer() {
+        let (prog, args) = build_omp_install_command(None);
+        let joined = args.join(" ");
+        assert!(!prog.is_empty());
+        assert!(joined.contains("https://omp.sh/install"));
+
+        let (_prog_p, args_pinned) = build_omp_install_command(Some("19.4.11"));
+        let joined_pinned = args_pinned.join(" ");
+        assert!(joined_pinned.contains("v19.4.11"));
     }
 }

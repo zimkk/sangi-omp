@@ -8,6 +8,7 @@ import { InspectorDrawer } from "./components/InspectorDrawer";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 import { SettingsModal } from "./components/SettingsModal";
 import { CommandPalette } from "./components/CommandPalette";
+import { OmpSetupGate } from "./components/OmpSetupGate";
 
 function WorkspaceShell() {
   const {
@@ -53,6 +54,7 @@ function WorkspaceShell() {
 
       {settingsOpen && <SettingsModal />}
       {commandPaletteOpen && <CommandPalette />}
+      <OmpSetupGate />
     </div>
   );
 }

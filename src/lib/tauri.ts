@@ -15,6 +15,7 @@ import type {
   McpServerEntry,
   McpServerUpsert,
   OmpDetectResult,
+  OmpInstallLogPayload,
   OmpStartOptions,
   ProvidersStatusResult,
   SavedSessionSummary,
@@ -32,12 +33,37 @@ export async function ompDetect(customPath?: string): Promise<OmpDetectResult> {
       found: false,
       path: null,
       version: null,
+      compatible: false,
+      minVersion: "19.0.0",
+      recommendedVersion: "19.4.11",
       error: "Running in browser preview mode. Launch via `bun run tauri:dev` for live Rust + omp runtime.",
     };
   }
   return invoke<OmpDetectResult>("omp_detect", {
     customPath: customPath && customPath.trim() ? customPath.trim() : null,
   });
+}
+
+export async function ompInstallCli(
+  force = false,
+  targetVersion?: string
+): Promise<OmpDetectResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Tauri desktop runtime is required to install omp automatically.");
+  }
+  return invoke<OmpDetectResult>("omp_install_cli", {
+    force,
+    targetVersion: targetVersion && targetVersion.trim() ? targetVersion.trim() : null,
+  });
+}
+
+export async function subscribeOmpInstallLogs(
+  onLog: (payload: OmpInstallLogPayload) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<OmpInstallLogPayload>("omp-install-log", (e) => onLog(e.payload));
 }
 
 export async function ompStartSession(options: OmpStartOptions): Promise<OmpDetectResult> {
