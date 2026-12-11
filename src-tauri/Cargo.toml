@@ -1,7 +1,7 @@
 [package]
 name = "sangi-omp"
 version = "0.1.0"
-description = "Sangi-omp — Cross-platform Rust desktop workspace for Oh My Pi (omp)"
+description = "Sangi-omp — Cross-platform desktop UI app for Oh My Pi (omp), built in Rust"
 authors = ["Hassan \"zimkk\" Nazir"]
 edition = "2021"
 

@@ -109,7 +109,7 @@
     <text x="0" y="88" font-family="-apple-system, BlinkMacSystemFont, 'Geist', 'Inter', 'Segoe UI', sans-serif" font-size="60" font-weight="700" fill="#f5f1eb" letter-spacing="-0.035em">Sangi<tspan fill="#e86f4a">-omp</tspan></text>
 
     <!-- Subtitle -->
-    <text x="2" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Geist', 'Inter', 'Segoe UI', sans-serif" font-size="18.5" font-weight="400" fill="#a8a19a">The native cross-platform desktop workspace for Oh My Pi.</text>
+    <text x="2" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Geist', 'Inter', 'Segoe UI', sans-serif" font-size="18.5" font-weight="400" fill="#a8a19a">Cross-platform desktop UI app for Oh My Pi (omp) — built in Rust.</text>
 
     <!-- Feature Chips -->
     <g transform="translate(0 148)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#d5cfc8">

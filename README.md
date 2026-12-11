@@ -1,15 +1,15 @@
 <div align="center">
 
 <picture>
-  <img src="./docs/assets/banner.svg" alt="Sangi-omp — Native Rust Desktop Workspace for Oh My Pi" width="100%" />
+  <img src="./docs/assets/banner.svg" alt="Sangi-omp — Cross-Platform Desktop UI App for Oh My Pi (omp), Built in Rust" width="100%" />
 </picture>
 
 <br />
 <br />
 
-**A fast, native, cross-platform Rust desktop workspace for [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi).**
+**A native, cross-platform desktop UI app for [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi) — built in Rust.**
 
-*Multi-tab parallel AI agents, multi-provider OAuth + Local LLMs, VS Code–grade Git Source Control, native PTY terminals, MCP & Skills management — built with Rust, Tauri v2, React 19, and Bun.*
+*Zero Electron bloat. Multi-tab parallel `omp` agents, multi-provider OAuth + Local LLMs, VS Code–grade Git Source Control, native PTY terminals, and MCP & Skills management — powered by Rust, Tauri v2, React 19, and Bun.*
 
 <p>
   <a href="https://github.com/zimkk/sangi-omp/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zimkk/sangi-omp/ci.yml?style=flat-square&label=CI&color=e86f4a" alt="CI Status" /></a>

@@ -5,7 +5,7 @@
   "author": "Hassan \"zimkk\" Nazir (https://github.com/zimkk)",
   "license": "MIT",
   "packageManager": "bun@1.4.5",
-  "description": "Sangi-omp — Cross-platform Rust desktop workspace for Oh My Pi (omp)",
+  "description": "Sangi-omp — Cross-platform desktop UI app for Oh My Pi (omp), built in Rust",
   "homepage": "https://github.com/zimkk/sangi-omp#readme",
   "repository": {
     "type": "git",
