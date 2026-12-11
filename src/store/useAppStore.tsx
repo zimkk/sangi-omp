@@ -114,7 +114,12 @@ function makeId(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function createEmptyTab(cwd: string, title = "New session", isWorktree = false): SessionTab {
+function createEmptyTab(
+  cwd: string,
+  title = "New session",
+  isWorktree = false,
+  permissionMode: PermissionMode = "ask"
+): SessionTab {
   return {
     id: makeId("tab"),
     title,
@@ -132,7 +137,7 @@ function createEmptyTab(cwd: string, title = "New session", isWorktree = false):
     pendingUiRequests: [],
     checkpoints: [],
     queuedPrompts: [],
-    permissionMode: "ask",
+    permissionMode,
     rpcLog: [],
   };
 }
@@ -143,14 +148,8 @@ export type SettingsSection =
   | "appearance"
   | "terminal"
   | "accounts"
-  | "permissions"
-  | "memory"
-  | "mcp"
-  | "skills"
-  | "worktrees"
-  | "developer"
-  | "shortcuts"
-  | "about";
+  | "tools"
+  | "harness";
 
 export interface AppContextValue {
   theme: "dark" | "light";
@@ -321,7 +320,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
 
   const initialCwd = localStorage.getItem(STORAGE_ACTIVE_WORKSPACE) || "";
-  const [tabs, setTabs] = useState<SessionTab[]>(() => [createEmptyTab(initialCwd)]);
+  const [tabs, setTabs] = useState<SessionTab[]>(() => [
+    createEmptyTab(initialCwd, "New session", false, settings.defaultPermissionMode),
+  ]);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
 
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
@@ -1117,7 +1118,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const newTab = createEmptyTab(
         targetCwd,
         opts?.title || "New session",
-        Boolean(opts?.isWorktree)
+        Boolean(opts?.isWorktree),
+        settingsRef.current.defaultPermissionMode
       );
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);

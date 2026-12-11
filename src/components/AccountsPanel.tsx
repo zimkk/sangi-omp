@@ -547,56 +547,29 @@ export function AccountsPanel() {
         ))}
       </div>
 
-      {/* Quick OMP Account Utilities */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5">
-        <span className="text-[11.5px] text-[var(--text-muted)]">
-          Multi-account & provider utilities
-        </span>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { label: "Usage & Limits", cmd: "/usage show" },
-            { label: "Pin Account", cmd: "/session pin" },
-            { label: "Model Presets", cmd: "/modelpreset list" },
-          ].map((item) => (
-            <button
-              key={item.cmd}
-              type="button"
-              onClick={() => {
-                setSettingsOpen(false);
-                void sendPrompt(item.cmd);
-              }}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
-            >
-              {item.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => void openModelsYmlEditor()}
-            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
-          >
-            Edit models.yml
-          </button>
-        </div>
-      </div>
-
       {/* Custom Local OpenAI-Compatible Endpoint */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
             <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <span>Custom Local / OpenAI-Compatible Server</span>
           </div>
           <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--text-muted)]">
-            {localServers.map((s) => (
-              <span key={s.id} className="inline-flex items-center gap-1">
-                <Radio
-                  className="h-2.5 w-2.5"
-                  style={{ color: s.reachable ? "var(--status-green)" : "var(--text-muted)" }}
-                />
-                {s.name}
-              </span>
-            ))}
+            {localServers
+              .filter((s) => s.reachable)
+              .map((s) => (
+                <span key={s.id} className="inline-flex items-center gap-1">
+                  <Radio className="h-2.5 w-2.5" style={{ color: "var(--status-green)" }} />
+                  {s.name}
+                </span>
+              ))}
+            <button
+              type="button"
+              onClick={() => void openModelsYmlEditor()}
+              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+            >
+              Edit models.yml
+            </button>
           </div>
         </div>
         <form onSubmit={handleRegisterCustom} className="grid grid-cols-3 gap-2">

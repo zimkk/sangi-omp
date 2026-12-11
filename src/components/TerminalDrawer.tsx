@@ -49,6 +49,31 @@ function SingleTerminalInstance({
   ) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const showBannerRef = useRef(showBanner);
+  showBannerRef.current = showBanner;
+  const onRegisterHandlesRef = useRef(onRegisterHandles);
+  onRegisterHandlesRef.current = onRegisterHandles;
+
+  // Apply theme, cursor, and font settings live without killing the running shell
+  useEffect(() => {
+    const term = termRef.current;
+    const fit = fitRef.current;
+    if (!term) return;
+    term.options.theme = theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT;
+    term.options.cursorStyle = cursorStyle;
+    term.options.cursorBlink = cursorBlink;
+    term.options.fontSize = fontSize;
+    try {
+      fit?.fit();
+      if (isTauriRuntime()) {
+        void ptyResize(ptyId, term.cols, term.rows);
+      }
+    } catch {
+      // ignore resize race
+    }
+  }, [cursorBlink, cursorStyle, fontSize, ptyId, theme]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -70,8 +95,10 @@ function SingleTerminalInstance({
     term.loadAddon(fit);
     term.open(el);
     fit.fit();
+    termRef.current = term;
+    fitRef.current = fit;
 
-    onRegisterHandles(ptyId, {
+    onRegisterHandlesRef.current(ptyId, {
       getText: () => {
         const sel = term.getSelection();
         if (sel && sel.trim()) return sel.trim();
@@ -95,7 +122,7 @@ function SingleTerminalInstance({
         "\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m— launch via `bun run tauri:dev` for live Rust PTY.\x1b[0m"
       );
     } else {
-      if (showBanner) {
+      if (showBannerRef.current) {
         term.writeln(
           `\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m(${baseName(cwd || ".")})\x1b[0m`
         );
@@ -112,12 +139,14 @@ function SingleTerminalInstance({
           }
         }
       ).then((fn) => {
-        unlisten = fn;
-        if (!disposed) {
-          void ptySpawn(ptyId, cwd || ".", term.cols, term.rows).catch((err) => {
-            term.writeln(`\x1b[31mFailed to spawn shell: ${String(err)}\x1b[0m`);
-          });
+        if (disposed) {
+          fn();
+          return;
         }
+        unlisten = fn;
+        void ptySpawn(ptyId, cwd || ".", term.cols, term.rows).catch((err) => {
+          term.writeln(`\x1b[31mFailed to spawn shell: ${String(err)}\x1b[0m`);
+        });
       });
 
       term.onData((data) => {
@@ -139,12 +168,16 @@ function SingleTerminalInstance({
 
     return () => {
       disposed = true;
+      termRef.current = null;
+      fitRef.current = null;
       resizeObserver.disconnect();
       unlisten?.();
       term.dispose();
       void ptyKill(ptyId);
     };
-  }, [cursorBlink, cursorStyle, cwd, fontSize, onRegisterHandles, ptyId, restartTick, showBanner, theme]);
+    // Intentionally scoped to PTY identity, workspace cwd, and explicit restart
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cwd, ptyId, restartTick]);
 
   return (
     <div
