@@ -163,6 +163,10 @@ Open **Settings (`⌘,`) → Accounts & Models** to auto-detect your installed a
 - See [SECURITY.md](./SECURITY.md) for our local-first security model and vulnerability reporting process.
 - See [CHANGELOG.md](./CHANGELOG.md) for release history.
 
+## 👤 Author
+
+Created & maintained by **Hassan "zimkk" Nazir** — [GitHub (@zimkk)](https://github.com/zimkk) · [Repository](https://github.com/zimkk/sangi-omp)
+
 ## 📄 License
 
 Released under the [MIT License](./LICENSE).

@@ -2,7 +2,7 @@
 name = "sangi-omp"
 version = "0.1.0"
 description = "Sangi-omp — Cross-platform Rust desktop workspace for Oh My Pi (omp)"
-authors = ["Sangi-omp"]
+authors = ["Hassan \"zimkk\" Nazir"]
 edition = "2021"
 
 [lib]

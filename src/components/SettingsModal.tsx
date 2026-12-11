@@ -376,9 +376,27 @@ export function SettingsModal() {
           </nav>
 
           <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-            <div>Sangi-omp v0.1.0</div>
-            <div className="truncate opacity-75">
-              {ompDetectInfo?.version || "omp"} · Rust / Bun
+            <div className="text-[var(--text-secondary)]">Sangi-omp v0.1.0</div>
+            <div className="truncate opacity-85">
+              by{" "}
+              <a
+                href="https://github.com/zimkk"
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-[var(--border-default)] underline-offset-2 hover:text-[var(--text-primary)]"
+              >
+                Hassan "zimkk" Nazir
+              </a>
+            </div>
+            <div className="mt-0.5 flex items-center justify-between gap-1 opacity-70">
+              <a
+                href="https://github.com/zimkk/sangi-omp"
+                target="_blank"
+                rel="noreferrer"
+                className="truncate hover:text-[var(--text-primary)] hover:underline"
+              >
+                github.com/zimkk/sangi-omp
+              </a>
             </div>
           </div>
         </aside>
