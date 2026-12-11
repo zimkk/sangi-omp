@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement, omp integration, or workflow idea
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What workflow or problem does this solve?
+      description: Describe the use case and why it matters.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed UX / behavior
+      description: How should it work inside Sangi-omp?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Additional context
+      description: Links, omp flags/RPC commands, or mockups if relevant.

@@ -1,34 +1,168 @@
-# Sangi-omp
+<div align="center">
 
-Cross-platform **Rust** desktop workspace (Tauri v2 + Bun) for **Oh My Pi (`omp`)** with an Obsidian & Ember isometric voxel identity, multi-tab parallel `omp --mode rpc-ui` sessions, VS Code–grade Git Source Control, native PTY terminals, OAuth subscriptions, and local LLM auto-discovery.
+<picture>
+  <img src="./docs/assets/banner.svg" alt="Sangi-omp — Native Rust Desktop Workspace for Oh My Pi" width="100%" />
+</picture>
 
-## Features
+<br />
+<br />
 
-### Claude Code + Oh My Pi (`omp --mode rpc-ui`)
-- **Multi-Tab Parallel Sessions (`⌘T` / `⌘W`)** — Run multiple independent `omp --mode rpc-ui` agents concurrently with live streaming & approval indicators.
-- **Git Worktree Sessions (`+ Worktree`)** — Spin up isolated branch worktrees and launch dedicated parallel agent tabs without working-tree conflicts.
-- **Permission Modes (`⇧Tab`)** — Cycle `Ask`, `Plan` (read-only planning), `Auto-edits`, and `YOLO` directly in the composer.
-- **Checkpoints & Rewind** — Automatic per-turn checkpoints with one-click rewind back into the composer.
-- **Image Paste (`⌘V`) & Drag-and-Drop** — Attach screenshots and images inline in prompts.
-- **Session Management** — Pin, inline-rename (`/rename`), search, delete, export to Markdown, and import external sessions (`--from-claude`, `--from-codex`, `--from-agy`).
-- **Control Center (`⌘M`)** — Full management for **MCP Servers** (project/user + import from `~/.claude.json`), **Skills & Rules** (browse/create `SKILL.md`, inline `AGENTS.md`/`CLAUDE.md` editor), **Git Worktrees**, **OMP Model Roles & Presets** (`smol`, `slow`, `plan`, `preset`, `/usage`), **Long-Term Memory & Jobs**, and **Reusable Workflows**.
+**A fast, native, cross-platform Rust desktop workspace for [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi).**
 
-### VS Code–Grade Source Control (`Git` Inspector)
-- **Staged vs. Unstaged Changes** with per-file and batch Stage (`+`), Unstage (`-`), and Discard (`↩`).
-- **Branch Switcher & Creator**, **Pull / Push**, **Stash / Pop**, **Commit Box (`⌘Enter`)** + **AI Commit (`/commit`)**.
-- **Recent Commits Log** — Click any commit to inspect its full patch diff.
-- **Unified & Side-by-Side Split Diff Viewer** with line numbers and addition/deletion counts.
+*Multi-tab parallel AI agents, multi-provider OAuth + Local LLMs, VS Code–grade Git Source Control, native PTY terminals, MCP & Skills management — built with Rust, Tauri v2, React 19, and Bun.*
 
-### Antigravity-Inspired Power Features
-- **Global Command Palette (`⌘K`)** — Fuzzy search actions, workspaces, sessions, `omp` slash commands, models, workflows, and `@file` mentions.
-- **Plan & Artifacts Inspector** — Live interactive Todo checklist + Markdown Artifacts viewer/editor (`PLAN.md`, `TODO.md`, `AGENTS.md`, `.omp/artifacts/*.md`) with **Approve & Run**.
-- **Prompt Follow-up Queue (`⌥Enter`)** — Queue follow-up instructions while the agent streams, or steer immediately (`Enter`).
-- **Multi-Terminal PTY Drawer (`⌘J`)** — Multiple native shell tabs (`portable-pty` + `xterm.js`) with **Send to Agent** for instant error diagnosis.
+<p>
+  <a href="https://github.com/zimkk/sangi-omp/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zimkk/sangi-omp/ci.yml?style=flat-square&label=CI&color=e86f4a" alt="CI Status" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Rust-Tauri%20v2-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust + Tauri v2" />
+  <img src="https://img.shields.io/badge/Runtime-Bun-f9f1e1?style=flat-square&logo=bun&logoColor=black" alt="Bun" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-26232b?style=flat-square" alt="Cross-platform" />
+</p>
 
-## Development & Packaging
+[Features](#-features) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Providers & Local LLMs](#-providers--local-llms) · [Shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [Contributing](./CONTRIBUTING.md)
+
+</div>
+
+---
+
+## Why Sangi-omp?
+
+**Oh My Pi (`omp`)** is one of the most capable terminal AI coding harnesses available — with multi-provider OAuth, local LLM routing, MCP, LSP, subagents, skills, and native RPC (`omp --mode rpc-ui`).
+
+**Sangi-omp** gives `omp` a dedicated, distraction-free native desktop cockpit without Electron bloat:
+
+- **100% Real `omp` Backend** — Spawns real `omp --mode rpc-ui` processes over NDJSON stdio per tab. No API wrapper, no proxy, no credential duplication — your tokens stay inside `omp`'s encrypted credential vault.
+- **Native Rust Performance** — Built on Tauri v2, Tokio async I/O, `portable-pty`, and `ignore` — tiny memory footprint and instant startup across **macOS, Windows, and Linux**.
+- **Signature Obsidian & Ember Craft** — Original 30° isometric voxel identity, optional harmonic floating chat watermark, 5 live brand accents (`Ember`, `Amber`, `Jade`, `Cobalt`, `Mono`), and Alabaster Light / Obsidian Dark / System themes.
+
+---
+
+## ✨ Features
+
+| Category | Capabilities |
+| :--- | :--- |
+| **Parallel `omp` Agent Tabs** | Run multiple concurrent `omp --mode rpc-ui` sessions (`⌘T`) across repositories or isolated **Git Worktrees** (`+ Worktree`) with live streaming indicators, tool call diffs, thinking timers, and per-turn **Checkpoints & Rewind**. |
+| **Multi-Provider OAuth & Local LLMs** | Auto-detects installed & signed-in agents on your machine. Use **Claude Pro/Max**, **OpenAI Codex / ChatGPT**, **Google AI Ultra**, **Antigravity CLI (`agy`)**, **GitHub Copilot**, and **Local LLMs** (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**, custom OpenAI-compatible servers) **simultaneously** — switch models mid-chat or assign `--smol`, `--slow`, and `--plan` roles. |
+| **VS Code–Grade Git Source Control** | Built-in **Git Inspector (`⌘I`)** with Staged vs. Unstaged diffs, per-file & batch Stage/Unstage/Discard, Branch Switcher & Creator, Pull/Push, Stash/Pop, Commit Box (`⌘Enter`) + AI Commit (`/commit`), Recent Commit History diffs, and **Unified / Side-by-Side Split Diff** views. |
+| **Native `sangi://shell` Terminal** | Cross-platform Rust `portable-pty` + `xterm.js` multi-tab terminal drawer (`⌘J`) with curated Obsidian & Ember ANSI palettes, live in-place font/cursor customization (never kills your running shell), and one-click **Send to Sangi** to pipe terminal errors straight to the agent. |
+| **Safety & Permission Modes** | Cycle **`Ask` → `Plan` → `Auto-edits` → `Bypass`** (`⇧Tab`) to control interactive tool confirmations. Includes image paste/drag-and-drop (`⌘V`), `@file` fuzzy mentions, `/` live `omp` slash commands, `!bash` inline execution, and `⌥Enter` follow-up queuing. |
+| **MCP, Skills & Rules Manager** | Unified **Settings (`⌘,`)** with project/user/Claude MCP server CRUD & `/mcp reload`, inline `AGENTS.md` & `CLAUDE.md` editor, `SKILL.md` browser & generator, reusable prompt workflows, and session import (`--from-claude`, `--from-codex`, `--from-agy`). |
+
+---
+
+## 🏗 Architecture
+
+```mermaid
+flowchart LR
+    UI["React 19 + TypeScript + Tailwind v4\n(Bun + Vite)"]
+    IPC["Tauri v2 Typed IPC & Events"]
+    subgraph Rust["Rust Backend Core (src-tauri)"]
+        OMP["OmpManager\n(Async NDJSON stdio + Gen Guard)"]
+        PTY["TerminalManager\n(portable-pty Cross-Platform)"]
+        GIT["Workspace & Git Engine\n(Status, Diff, Branches, Worktrees)"]
+        PROV["Providers & Auto-Detect\n(omp models, Localhost Probe, models.yml)"]
+        MNG["Extensions Manager\n(MCP, SKILL.md, AGENTS.md, Sessions)"]
+    end
+    CLI["Oh My Pi Binary\n(omp --mode rpc-ui / omp login)"]
+    LOCAL["Local LLM Servers\n(Ollama · LM Studio · llama.cpp · vLLM)"]
+
+    UI <--> IPC
+    IPC <--> OMP
+    IPC <--> PTY
+    IPC <--> GIT
+    IPC <--> PROV
+    IPC <--> MNG
+    OMP <--> CLI
+    PTY <--> CLI
+    PROV <--> CLI
+    PROV <--> LOCAL
+```
+
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+
+| Tool | Purpose | Install |
+| :--- | :--- | :--- |
+| **[Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi)** | Core AI coding harness (`v19+`) | Ensure `omp` is on `PATH` or `~/.local/bin/omp` |
+| **[Bun](https://bun.sh)** | Frontend package manager, bundler & test runner | `curl -fsSL https://bun.sh/install \| bash` |
+| **[Rust](https://rustup.rs)** | Native Tauri v2 backend & system prerequisites | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` |
+
+> Linux users also need Tauri's standard WebKitGTK system packages — see [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+### Clone, Install & Run
 
 ```bash
+git clone https://github.com/zimkk/sangi-omp.git
+cd sangi-omp
 bun install
-bun run tauri:dev    # launch desktop app in dev mode
-bun run tauri:build  # build native installers (.dmg, .msi/.exe, .AppImage/.deb)
+bun run tauri:dev
 ```
+
+### Build Native Installers (`.dmg`, `.msi`/`.exe`, `.AppImage`/`.deb`)
+
+```bash
+bun run tauri:build
+```
+
+### Run Unit & Live `omp` Integration Tests
+
+```bash
+# TypeScript frontend tests (27 tests, 212 assertions)
+bun test
+
+# Typecheck + production bundle
+bun run build
+
+# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test (22 tests)
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+```
+
+---
+
+## 🔑 Providers & Local LLMs
+
+Open **Settings (`⌘,`) → Accounts & Models** to auto-detect your installed agents and connect any combination simultaneously:
+
+| Provider | Auth / Connection Method | Notes |
+| :--- | :--- | :--- |
+| **Claude (Anthropic)** | `omp login anthropic` | Uses your Claude Pro / Max subscription or `ANTHROPIC_API_KEY` |
+| **OpenAI Codex / ChatGPT** | `omp login openai-codex` | Uses ChatGPT Plus / Pro subscription |
+| **Google AI Ultra (Gemini)** | `omp login google-ai-ultra` | Direct Google browser OAuth — no extra CLI required |
+| **Antigravity CLI (`agy`)** | `omp login antigravity-cli` | Connects via `agy` CLI over ACP |
+| **GitHub Copilot** | `omp login github-copilot` | Supports github.com and GitHub Enterprise |
+| **Local LLMs** | Auto-probed & registered in `~/.omp/agent/models.yml` | Ollama (`:11434`), LM Studio (`:1234`), llama.cpp (`:8080`), vLLM (`:8000`), or any custom OpenAI-compatible URL |
+
+> Because `omp` stores credentials per provider, signing into Claude never blocks Codex, Google AI Ultra, Antigravity, or local LLMs — switch models mid-turn or run different providers across parallel tabs.
+
+---
+
+## ⌨️ Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `⌘K` | Global Command Palette (actions, workspaces, sessions, `/commands`, `@files`, models) |
+| `⌘,` | Open Settings |
+| `⌘M` | Open Accounts & Models |
+| `⌘T` / `⌘W` | New parallel `omp` tab / Close active tab |
+| `⌘N` | Fresh session in active tab |
+| `⌘B` | Toggle left sidebar |
+| `⌘I` | Toggle right inspector (Git Changes, Plan & Artifacts, Files, Session & RPC Log) |
+| `⌘J` | Toggle integrated `sangi://shell` terminal |
+| `⇧Tab` | Cycle permission mode (`Ask` → `Plan` → `Auto-edits` → `Bypass`) |
+| `⌥Enter` | Queue follow-up prompt while streaming |
+| `Esc` | Abort active generation |
+
+---
+
+## 🤝 Contributing & Security
+
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) for development guidelines, code architecture, and PR checklists.
+- See [SECURITY.md](./SECURITY.md) for our local-first security model and vulnerability reporting process.
+- See [CHANGELOG.md](./CHANGELOG.md) for release history.
+
+## 📄 License
+
+Released under the [MIT License](./LICENSE).

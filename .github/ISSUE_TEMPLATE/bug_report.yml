@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Sangi-omp
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Sangi-omp
+        2. Go to ...
+        3. Click ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: omp_version
+    attributes:
+      label: omp version
+      placeholder: "Output of `omp --version` (e.g. omp v19.4.11)"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or RPC trace
+      description: Paste any relevant lines from Inspector → Session → RPC Log or terminal output.
+      render: shell

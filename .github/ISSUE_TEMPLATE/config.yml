@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Advisories
+    url: https://github.com/zimkk/sangi-omp/security/advisories/new
+    about: Report a security vulnerability privately
+  - name: Oh My Pi (omp) Upstream
+    url: https://github.com/can1357/oh-my-pi
+    about: Issues or questions specific to the underlying omp CLI harness

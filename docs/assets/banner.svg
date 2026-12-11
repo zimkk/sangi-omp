@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Sangi-omp — Native Rust Desktop Workspace for Oh My Pi">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0a0d" />
+      <stop offset="55%" stop-color="#110f15" />
+      <stop offset="100%" stop-color="#09080b" />
+    </linearGradient>
+    <radialGradient id="emberGlow" cx="22%" cy="50%" r="44%">
+      <stop offset="0%" stop-color="#e86f4a" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#e86f4a" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#e86f4a" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="rightGlow" cx="85%" cy="30%" r="40%">
+      <stop offset="0%" stop-color="#e5a03d" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#e5a03d" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="accentTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff936f" />
+      <stop offset="100%" stop-color="#e86f4a" />
+    </linearGradient>
+    <linearGradient id="accentLeft" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e86f4a" />
+      <stop offset="100%" stop-color="#c44d29" />
+    </linearGradient>
+    <linearGradient id="accentRight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#b84623" />
+      <stop offset="100%" stop-color="#8c3015" />
+    </linearGradient>
+    <linearGradient id="pillStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#e86f4a" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.12" />
+    </linearGradient>
+    <pattern id="isoGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="340" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="340" rx="20" fill="url(#isoGrid)" />
+  <rect width="1200" height="340" rx="20" fill="url(#emberGlow)" />
+  <rect width="1200" height="340" rx="20" fill="url(#rightGlow)" />
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="19.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5" />
+
+  <!-- Subtle background watermark voxel lattice (right) -->
+  <g transform="translate(965 72) scale(1.9)" opacity="0.11">
+    <polygon points="32,8 50,18 32,28 14,18" fill="#e86f4a" />
+    <polygon points="14,18 32,28 32,48 14,38" fill="#b84623" />
+    <polygon points="50,18 32,28 32,48 50,38" fill="#8c3015" />
+    <polygon points="32,36 50,46 32,56 14,46" fill="none" stroke="#f0ece6" stroke-width="1" />
+    <polygon points="54,22 72,32 54,42 36,32" fill="none" stroke="#f0ece6" stroke-width="1" />
+    <polygon points="10,22 28,32 10,42 -8,32" fill="none" stroke="#f0ece6" stroke-width="1" />
+  </g>
+
+  <!-- Primary 7-Voxel Isometric Emblem -->
+  <g transform="translate(108 82) scale(2.65)">
+    <!-- Back-top voxel -->
+    <g transform="translate(0, -10)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="#3a3542" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="#27232e" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="#1c1922" />
+    </g>
+    <!-- Back-left voxel -->
+    <g transform="translate(-10, -4.2)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="#36313e" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="#25212c" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="#1a1720" />
+    </g>
+    <!-- Back-right voxel -->
+    <g transform="translate(10, -4.2)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="#36313e" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="#25212c" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="#1a1720" />
+    </g>
+    <!-- Bottom-left voxel -->
+    <g transform="translate(-10, 7.4)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="#413b4a" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="#2c2834" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="#1e1b25" />
+    </g>
+    <!-- Bottom-right voxel -->
+    <g transform="translate(10, 7.4)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="#413b4a" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="#2c2834" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="#1e1b25" />
+    </g>
+    <!-- Front-bottom voxel -->
+    <g transform="translate(0, 13.2)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="#4b4455" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="#332e3b" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="#221f29" />
+    </g>
+    <!-- Glowing Ember Center Core Voxel -->
+    <g transform="translate(0, 1.6)">
+      <polygon points="32,12 42,17.8 32,23.6 22,17.8" fill="url(#accentTop)" />
+      <polygon points="22,17.8 32,23.6 32,35.2 22,29.4" fill="url(#accentLeft)" />
+      <polygon points="42,17.8 32,23.6 32,35.2 42,29.4" fill="url(#accentRight)" />
+    </g>
+  </g>
+
+  <!-- Title & Copy -->
+  <g transform="translate(330 98)">
+    <!-- Eyebrow Pill -->
+    <rect x="0" y="0" width="276" height="28" rx="14" fill="#e86f4a" fill-opacity="0.12" stroke="url(#pillStroke)" stroke-width="1" />
+    <circle cx="16" cy="14" r="3.5" fill="#e86f4a" />
+    <text x="28" y="18.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600" fill="#f39a7d" letter-spacing="0.04em">RUST · TAURI v2 · OH MY PI (OMP)</text>
+
+    <!-- Main Wordmark -->
+    <text x="0" y="88" font-family="-apple-system, BlinkMacSystemFont, 'Geist', 'Inter', 'Segoe UI', sans-serif" font-size="60" font-weight="700" fill="#f5f1eb" letter-spacing="-0.035em">Sangi<tspan fill="#e86f4a">-omp</tspan></text>
+
+    <!-- Subtitle -->
+    <text x="2" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Geist', 'Inter', 'Segoe UI', sans-serif" font-size="18.5" font-weight="400" fill="#a8a19a">The native cross-platform desktop workspace for Oh My Pi.</text>
+
+    <!-- Feature Chips -->
+    <g transform="translate(0 148)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#d5cfc8">
+      <rect x="0" y="0" width="136" height="28" rx="7" fill="#18161d" stroke="#2c2834" />
+      <text x="14" y="18">omp --mode rpc-ui</text>
+
+      <rect x="148" y="0" width="142" height="28" rx="7" fill="#18161d" stroke="#2c2834" />
+      <text x="162" y="18">Git Source Control</text>
+
+      <rect x="302" y="0" width="128" height="28" rx="7" fill="#18161d" stroke="#2c2834" />
+      <text x="316" y="18">Multi-OAuth + Local</text>
+
+      <rect x="442" y="0" width="122" height="28" rx="7" fill="#18161d" stroke="#2c2834" />
+      <text x="456" y="18">Native Rust PTY</text>
+    </g>
+  </g>
+</svg>
