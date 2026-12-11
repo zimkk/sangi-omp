@@ -2694,7 +2694,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sangi-omj"
+name = "sangi-omp"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",

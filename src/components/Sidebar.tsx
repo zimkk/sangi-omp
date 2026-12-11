@@ -77,7 +77,7 @@ export function Sidebar() {
               Sangi
             </span>
             <span className="font-mono text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-              omj
+              omp
             </span>
           </div>
         </div>

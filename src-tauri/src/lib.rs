@@ -439,5 +439,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running Sangi-omj");
+        .expect("error while running Sangi-omp");
 }

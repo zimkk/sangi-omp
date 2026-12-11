@@ -1,12 +1,12 @@
 [package]
-name = "sangi-omj"
+name = "sangi-omp"
 version = "0.1.0"
-description = "Sangi-omj (sangi oh meri jaan) — Cross-platform Rust desktop UI for Oh My Pi (omp)"
-authors = ["Sangi-omj"]
+description = "Sangi-omp — Cross-platform Rust desktop workspace for Oh My Pi (omp)"
+authors = ["Sangi-omp"]
 edition = "2021"
 
 [lib]
-name = "sangi_omj_lib"
+name = "sangi_omp_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

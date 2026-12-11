@@ -185,7 +185,7 @@ export function CommandPalette() {
       {
         id: "act-settings",
         group: "Preferences",
-        label: "Open Sangi-omj Settings",
+        label: "Open Sangi-omp Settings",
         hint: "⌘,",
         icon: Settings,
         run: () => openSettings("general"),

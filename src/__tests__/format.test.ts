@@ -48,9 +48,9 @@ describe("format utilities", () => {
   });
 
   test("baseName handles POSIX, Windows, and trailing slashes", () => {
-    expect(baseName("/Users/zimkk/dev/sangi-omj")).toBe("sangi-omj");
-    expect(baseName("/Users/zimkk/dev/sangi-omj/")).toBe("sangi-omj");
-    expect(baseName("C:\\Users\\dev\\sangi-omj\\")).toBe("sangi-omj");
+    expect(baseName("/Users/zimkk/dev/sangi-omp")).toBe("sangi-omp");
+    expect(baseName("/Users/zimkk/dev/sangi-omp/")).toBe("sangi-omp");
+    expect(baseName("C:\\Users\\dev\\sangi-omp\\")).toBe("sangi-omp");
     expect(baseName("README.md")).toBe("README.md");
   });
 

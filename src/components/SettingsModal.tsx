@@ -376,7 +376,7 @@ export function SettingsModal() {
           </nav>
 
           <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-            <div>Sangi-omj v0.1.0</div>
+            <div>Sangi-omp v0.1.0</div>
             <div className="truncate opacity-75">
               {ompDetectInfo?.version || "omp"} · Rust / Bun
             </div>
@@ -675,7 +675,7 @@ export function SettingsModal() {
                     </div>
                     <SettingRow
                       title="Show voxel background watermark"
-                      description="Faded isometric Sangi-omj logo behind chat."
+                      description="Faded isometric Sangi-omp logo behind chat."
                       control={
                         <ToggleSwitch
                           checked={settings.watermarkEnabled}
@@ -909,7 +909,7 @@ export function SettingsModal() {
                 <>
                   <SettingCard
                     title="Oh My Pi (omp) Binary & Profile"
-                    description="Sangi-omj spawns real omp --mode rpc-ui sessions per tab."
+                    description="Sangi-omp spawns real omp --mode rpc-ui sessions per tab."
                   >
                     <div className="space-y-3 p-4">
                       <div>

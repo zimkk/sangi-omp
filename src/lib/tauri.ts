@@ -288,7 +288,7 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   const selected = await openDialog({
     directory: true,
     multiple: false,
-    title: "Select workspace folder for Sangi-omj",
+    title: "Select workspace folder for Sangi-omp",
   });
   if (typeof selected === "string" && selected.trim()) {
     return selected;

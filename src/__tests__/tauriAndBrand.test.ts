@@ -29,7 +29,7 @@ import {
   subscribePtyEvents,
 } from "../lib/tauri";
 
-describe("Sangi-omj brand palettes & settings schema", () => {
+describe("Sangi-omp brand palettes & settings schema", () => {
   test("dark and light terminal palettes define all 16 ANSI colors plus Ember cursor", () => {
     const requiredKeys = [
       "background",
@@ -66,7 +66,7 @@ describe("Sangi-omj brand palettes & settings schema", () => {
     expect(SANGI_TERM_THEME_LIGHT.cursor).toBe("#d95b34");
   });
 
-  test("DEFAULT_SETTINGS provides cohesive Sangi-omj defaults and mergeAppSettings clamps sizes", () => {
+  test("DEFAULT_SETTINGS provides cohesive Sangi-omp defaults and mergeAppSettings clamps sizes", () => {
     expect(DEFAULT_SETTINGS.brandAccent).toBe("ember");
     expect(DEFAULT_SETTINGS.watermarkEnabled).toBe(true);
     expect(DEFAULT_SETTINGS.watermarkAnimated).toBe(true);

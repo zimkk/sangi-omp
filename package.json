@@ -1,9 +1,9 @@
 {
-  "name": "sangi-omj",
+  "name": "sangi-omp",
   "private": true,
   "version": "0.1.0",
   "packageManager": "bun@1.4.5",
-  "description": "Sangi-omj (sangi oh meri jaan) — Cross-platform Rust desktop UI for Oh My Pi (omp) with Claude Code UX and Vercel Design Language",
+  "description": "Sangi-omp — Cross-platform Rust desktop workspace for Oh My Pi (omp)",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -442,8 +442,8 @@ pub fn upsert_local_provider_yaml(
         reg.api_key.trim().to_string()
     };
 
-    let marker_start = format!("  # BEGIN SANGI-OMJ {}", provider_id);
-    let marker_end = format!("  # END SANGI-OMJ {}", provider_id);
+    let marker_start = format!("  # BEGIN SANGI-OMP {}", provider_id);
+    let marker_end = format!("  # END SANGI-OMP {}", provider_id);
 
     let mut block = String::new();
     block.push_str(&marker_start);
@@ -780,7 +780,7 @@ mod tests {
             ..reg1
         };
         let yml2 = upsert_local_provider_yaml(&yml1, &reg1_updated).unwrap();
-        assert_eq!(yml2.matches("# BEGIN SANGI-OMJ ollama-local").count(), 1);
+        assert_eq!(yml2.matches("# BEGIN SANGI-OMP ollama-local").count(), 1);
         assert!(!yml2.contains("qwen2.5-coder"));
         assert!(yml2.contains("llama3.3"));
 

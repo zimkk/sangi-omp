@@ -53,12 +53,12 @@ import type {
   ToolCallItem,
 } from "../types/omp";
 
-const STORAGE_WORKSPACES = "sangi_omj_workspaces_v1";
-const STORAGE_ACTIVE_WORKSPACE = "sangi_omj_active_workspace_v1";
-const STORAGE_THEME = "sangi_omj_theme_v1";
-const STORAGE_SETTINGS = "sangi_omj_settings_v2";
-const STORAGE_PINNED = "sangi_omj_pinned_sessions_v1";
-const STORAGE_WORKFLOWS = "sangi_omj_workflows_v1";
+const STORAGE_WORKSPACES = "sangi_omp_workspaces_v1";
+const STORAGE_ACTIVE_WORKSPACE = "sangi_omp_active_workspace_v1";
+const STORAGE_THEME = "sangi_omp_theme_v1";
+const STORAGE_SETTINGS = "sangi_omp_settings_v2";
+const STORAGE_PINNED = "sangi_omp_pinned_sessions_v1";
+const STORAGE_WORKFLOWS = "sangi_omp_workflows_v1";
 
 const BUILTIN_WORKFLOWS: PromptWorkflow[] = [
   {
@@ -1582,7 +1582,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (e.kind === "user") {
         lines.push(`## User\n\n${e.text}\n`);
       } else if (e.kind === "assistant") {
-        lines.push(`## Sangi-omj\n`);
+        lines.push(`## Sangi-omp\n`);
         if (e.thinking) {
           lines.push(`<details><summary>Thinking</summary>\n\n${e.thinking}\n\n</details>\n`);
         }

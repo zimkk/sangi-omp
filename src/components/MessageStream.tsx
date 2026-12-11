@@ -200,7 +200,7 @@ export function MessageStream() {
       <div className="relative z-10 flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto max-w-[760px]">
           {entries.length === 0 && pendingUiRequests.length === 0 ? (
-            /* Sangi-omj branded serene empty state */
+            /* Sangi-omp branded serene empty state */
             <div className="flex min-h-[58vh] flex-col items-center justify-center text-center">
               <SangiVoxelLogo className="mb-3.5 h-12 w-12" animated />
 
@@ -228,7 +228,7 @@ export function MessageStream() {
                   </div>
                   <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
                     {detectedLocalAgents.length > 0
-                      ? "Link any of your detected subscriptions or local LLM servers into Sangi-omj with one click."
+                      ? "Link any of your detected subscriptions or local LLM servers into Sangi-omp with one click."
                       : "Sign in with your Claude Pro/Max or Codex subscription via omp, or connect a local Ollama / LM Studio server."}
                   </p>
                   <div className="mt-3.5 flex items-center gap-2">

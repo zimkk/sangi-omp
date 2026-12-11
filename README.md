@@ -1,6 +1,6 @@
-# Sangi-omj *(sangi oh meri jaan)*
+# Sangi-omp
 
-Cross-platform **Rust** desktop UI (Tauri v2 + Bun) for **Oh My Pi (`omp`)** combining **Claude Code**, **VS Code Source Control**, and **Antigravity** workflows in **Vercel Design Language (Geist / Geist Mono)**.
+Cross-platform **Rust** desktop workspace (Tauri v2 + Bun) for **Oh My Pi (`omp`)** with an Obsidian & Ember isometric voxel identity, multi-tab parallel `omp --mode rpc-ui` sessions, VS Code–grade Git Source Control, native PTY terminals, OAuth subscriptions, and local LLM auto-discovery.
 
 ## Features
 

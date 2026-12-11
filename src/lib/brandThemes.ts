@@ -50,7 +50,7 @@ export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): 
   };
 }
 
-/** Curated Sangi-omj Obsidian & Ember terminal palettes */
+/** Curated Sangi-omp Obsidian & Ember terminal palettes */
 export const SANGI_TERM_THEME_DARK = {
   background: "#09080c",
   foreground: "#f0ece6",

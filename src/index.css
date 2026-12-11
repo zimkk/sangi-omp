@@ -4,7 +4,7 @@
 @import "@xterm/xterm/css/xterm.css";
 
 /* ============================================================================
-   SANGI-OMJ BRAND SYSTEM — "Obsidian & Ember" (Dark) / "Alabaster & Ember" (Light)
+   SANGI-OMP BRAND SYSTEM — "Obsidian & Ember" (Dark) / "Alabaster & Ember" (Light)
    Original warm geometric identity — zero Vercel monochrome clone chrome.
    ============================================================================ */
 
@@ -29,7 +29,7 @@
   --text-secondary: #a8a29e;
   --text-muted: #706a66;
 
-  /* Signature Sangi-omj Ember-Coral Accent */
+  /* Signature Sangi-omp Ember-Coral Accent */
   --brand: #e86f4a;
   --brand-hover: #f2815d;
   --brand-soft: rgba(232, 111, 74, 0.13);

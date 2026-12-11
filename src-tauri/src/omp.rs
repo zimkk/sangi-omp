@@ -652,7 +652,7 @@ mod tests {
         }
         assert!(saw_ready, "Expected `ready` event from real omp --mode rpc-ui");
 
-        // 2. Send core Sangi-omj RPC commands and assert real responses
+        // 2. Send core Sangi-omp RPC commands and assert real responses
         let commands = [
             serde_json::json!({"id": "t_state", "type": "get_state"}),
             serde_json::json!({"id": "t_models", "type": "get_available_models"}),

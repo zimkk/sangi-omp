@@ -121,7 +121,7 @@ function EmbeddedLoginTerminal({
             setExitCode(code);
             if (res.succeeded) {
               term.writeln(
-                "\r\n\x1b[32m✓ Authentication complete — refreshing Sangi-omj models…\x1b[0m"
+                "\r\n\x1b[32m✓ Authentication complete — refreshing Sangi-omp models…\x1b[0m"
               );
             } else {
               term.writeln(
@@ -294,7 +294,7 @@ export function AccountsPanel() {
         await refreshAll();
         await reconnectOmp();
         setLoginState(loginControllerRef.current.reset());
-        setFeedback("✓ Account authenticated and connected to Sangi-omj.");
+        setFeedback("✓ Account authenticated and connected to Sangi-omp.");
       } else {
         setFeedback(`OAuth login exited (code ${exitCode ?? "?"}). You can retry anytime.`);
       }
