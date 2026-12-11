@@ -74,6 +74,10 @@ function SingleTerminalInstance({
   ptyId,
   cwd,
   theme,
+  cursorStyle,
+  cursorBlink,
+  fontSize,
+  showBanner,
   active,
   restartTick,
   onRegisterHandles,
@@ -81,6 +85,10 @@ function SingleTerminalInstance({
   ptyId: string;
   cwd: string;
   theme: "dark" | "light";
+  cursorStyle: "bar" | "block" | "underline";
+  cursorBlink: boolean;
+  fontSize: number;
+  showBanner: boolean;
   active: boolean;
   restartTick: number;
   onRegisterHandles: (
@@ -95,10 +103,10 @@ function SingleTerminalInstance({
     if (!el) return;
 
     const term = new XTerm({
-      cursorBlink: true,
-      cursorStyle: "bar",
+      cursorBlink,
+      cursorStyle,
       cursorWidth: 2,
-      fontSize: 12.5,
+      fontSize,
       lineHeight: 1.45,
       letterSpacing: 0.1,
       fontFamily:
@@ -135,10 +143,11 @@ function SingleTerminalInstance({
         "\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m— launch via `bun run tauri:dev` for live Rust PTY.\x1b[0m"
       );
     } else {
-      // Subtle branded greeting line before shell prompt renders
-      term.writeln(
-        `\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m(${baseName(cwd || ".")})\x1b[0m`
-      );
+      if (showBanner) {
+        term.writeln(
+          `\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m(${baseName(cwd || ".")})\x1b[0m`
+        );
+      }
       subscribePtyEvents(
         (env) => {
           if (!disposed && env.ptyId === ptyId) {
@@ -183,7 +192,7 @@ function SingleTerminalInstance({
       term.dispose();
       void ptyKill(ptyId);
     };
-  }, [cwd, onRegisterHandles, ptyId, restartTick, theme]);
+  }, [cursorBlink, cursorStyle, cwd, fontSize, onRegisterHandles, ptyId, restartTick, showBanner, theme]);
 
   return (
     <div
@@ -200,7 +209,7 @@ function SingleTerminalInstance({
 }
 
 export function TerminalDrawer() {
-  const { activeWorkspace, theme, setTerminalOpen, insertIntoComposer } = useApp();
+  const { activeWorkspace, theme, setTerminalOpen, insertIntoComposer, settings } = useApp();
   const [height, setHeight] = useState(255);
   const [termTabs, setTermTabs] = useState<TermTab[]>([
     { id: "sangi-term-1", label: "shell 1" },
@@ -395,6 +404,10 @@ export function TerminalDrawer() {
             ptyId={t.id}
             cwd={activeWorkspace}
             theme={theme}
+            cursorStyle={settings.terminalCursorStyle}
+            cursorBlink={settings.terminalCursorBlink}
+            fontSize={settings.terminalFontSize}
+            showBanner={settings.terminalShowBanner}
             active={t.id === activeTermId}
             restartTick={restartTicks[t.id] ?? 0}
             onRegisterHandles={registerHandles}

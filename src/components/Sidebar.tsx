@@ -36,8 +36,7 @@ export function Sidebar() {
     openNewTab,
     resumeSavedSession,
     ompDetectInfo,
-    setSettingsOpen,
-    openManagement,
+    openSettings,
     setInspectorTab,
     setInspectorOpen,
     gitStatus,
@@ -308,12 +307,12 @@ export function Sidebar() {
 
         <button
           type="button"
-          onClick={() => openManagement("accounts")}
+          onClick={() => openSettings("accounts")}
           className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[12px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <span className="flex items-center gap-2">
             <KeyRound className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
-            <span>Accounts & Tools</span>
+            <span>Accounts & Agents</span>
           </span>
           <span
             className="h-1.5 w-1.5 rounded-full"
@@ -349,7 +348,7 @@ export function Sidebar() {
           </button>
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => openSettings("general")}
             title="Settings (⌘,)"
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >

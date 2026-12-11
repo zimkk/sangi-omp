@@ -138,7 +138,32 @@ const WATERMARK_VOXELS: VoxelSpec[] = [
   { gx: 0, gy: 0, gz: 2, accent: true, animClass: "sangi-wm-peak" },
 ];
 
-export function VoxelWatermark({ isStreaming = false }: { isStreaming?: boolean }) {
+export function VoxelWatermark({
+  isStreaming = false,
+  enabled = true,
+  animated = true,
+  intensity = "balanced",
+}: {
+  isStreaming?: boolean;
+  enabled?: boolean;
+  animated?: boolean;
+  intensity?: "subtle" | "balanced" | "vivid";
+}) {
+  if (!enabled) return null;
+
+  const baseOpacity =
+    intensity === "subtle"
+      ? isStreaming
+        ? "opacity-[0.055]"
+        : "opacity-[0.03]"
+      : intensity === "vivid"
+        ? isStreaming
+          ? "opacity-[0.14]"
+          : "opacity-[0.09]"
+        : isStreaming
+          ? "opacity-[0.095]"
+          : "opacity-[0.055]";
+
   return (
     <div
       aria-hidden="true"
@@ -147,16 +172,17 @@ export function VoxelWatermark({ isStreaming = false }: { isStreaming?: boolean 
       {/* Ultra-subtle radial brand ambience */}
       <div
         className={`sangi-wm-aura absolute h-[420px] w-[420px] rounded-full transition-opacity duration-700 ${
-          isStreaming ? "opacity-100" : "opacity-55"
+          isStreaming ? "opacity-100" : intensity === "subtle" ? "opacity-30" : "opacity-55"
         }`}
+        style={animated ? undefined : { animation: "none" }}
       />
 
       {/* Looping isometric voxel cluster watermark */}
       <svg
         viewBox="0 0 320 320"
         fill="none"
-        className={`h-[340px] w-[340px] transition-all duration-700 ${
-          isStreaming ? "sangi-wm-streaming opacity-[0.09]" : "opacity-[0.055]"
+        className={`h-[340px] w-[340px] transition-all duration-700 ${baseOpacity} ${
+          isStreaming && animated ? "sangi-wm-streaming" : ""
         }`}
       >
         {/* Subtle isometric ground blueprint lines */}
@@ -169,7 +195,13 @@ export function VoxelWatermark({ isStreaming = false }: { isStreaming?: boolean 
 
         <g className="sangi-wm-orbit">
           {WATERMARK_VOXELS.map((v, i) =>
-            renderIsoCube(v, 160, 184, 34, `wm-v-${i}`)
+            renderIsoCube(
+              animated ? v : { ...v, animClass: undefined },
+              160,
+              184,
+              34,
+              `wm-v-${i}`
+            )
           )}
         </g>
       </svg>

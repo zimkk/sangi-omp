@@ -58,6 +58,25 @@ pub struct LocalProviderRegistration {
     pub max_tokens: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedAgentInfo {
+    pub id: String,
+    pub name: String,
+    pub kind: String, // "subscription" | "local_llm"
+    pub installed: bool,
+    pub signed_in_locally: bool,
+    pub linked_in_omp: bool,
+    pub model_count: usize,
+    pub default_selector: Option<String>,
+    pub omp_login_provider: Option<String>,
+    pub import_source: Option<String>, // "claude" | "codex" | "agy"
+    pub binary_path: Option<String>,
+    pub status_summary: String,
+    pub local_base_url: Option<String>,
+    pub local_models: Vec<String>,
+}
+
 fn omp_agent_dir() -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("PI_CODING_AGENT_DIR") {
         return Some(PathBuf::from(custom));
@@ -461,4 +480,213 @@ pub fn register_local_provider_in_models_yml(
     }
 
     write_models_yml(&base)
+}
+
+fn any_path_exists(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| p.exists())
+}
+
+pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<DetectedAgentInfo> {
+    let (status, locals) = tokio::join!(
+        get_providers_status(omp_custom_path),
+        probe_local_llms(None)
+    );
+
+    let home = dirs::home_dir();
+    let omp_map: std::collections::HashMap<String, &AuthenticatedProviderSummary> = status
+        .providers
+        .iter()
+        .map(|p| (p.provider.to_lowercase(), p))
+        .collect();
+
+    let mut agents: Vec<DetectedAgentInfo> = Vec::new();
+
+    // 1. Claude Code / Claude Pro & Max
+    let claude_bin = find_cli_on_path("claude");
+    let claude_signed = home
+        .as_ref()
+        .map(|h| {
+            any_path_exists(&[
+                h.join(".claude").join(".credentials.json"),
+                h.join(".claude.json"),
+                h.join("Library")
+                    .join("Application Support")
+                    .join("Claude")
+                    .join("config.json"),
+            ])
+        })
+        .unwrap_or(false);
+    let claude_omp = omp_map.get("anthropic").copied();
+    agents.push(DetectedAgentInfo {
+        id: "claude".to_string(),
+        name: "Claude (Anthropic)".to_string(),
+        kind: "subscription".to_string(),
+        installed: claude_bin.is_some() || claude_signed || claude_omp.is_some(),
+        signed_in_locally: claude_signed || claude_omp.is_some(),
+        linked_in_omp: claude_omp.is_some(),
+        model_count: claude_omp.map(|p| p.model_count).unwrap_or(0),
+        default_selector: claude_omp.and_then(|p| p.default_selector.clone()),
+        omp_login_provider: Some("anthropic".to_string()),
+        import_source: Some("claude".to_string()),
+        binary_path: claude_bin,
+        status_summary: if let Some(p) = claude_omp {
+            format!("Connected in omp · {} models ready", p.model_count)
+        } else if claude_signed {
+            "Claude account detected locally — click Use with Sangi to link OAuth".to_string()
+        } else {
+            "Sign in with Claude Pro/Max subscription".to_string()
+        },
+        local_base_url: None,
+        local_models: Vec::new(),
+    });
+
+    // 2. OpenAI Codex / ChatGPT Plus & Pro
+    let codex_bin = find_cli_on_path("codex");
+    let codex_signed = home
+        .as_ref()
+        .map(|h| any_path_exists(&[h.join(".codex").join("auth.json"), h.join(".codex").join("config.toml")]))
+        .unwrap_or(false);
+    let codex_omp = omp_map
+        .get("openai-codex")
+        .or_else(|| omp_map.get("openai"))
+        .copied();
+    agents.push(DetectedAgentInfo {
+        id: "codex".to_string(),
+        name: "OpenAI Codex / ChatGPT".to_string(),
+        kind: "subscription".to_string(),
+        installed: codex_bin.is_some() || codex_signed || codex_omp.is_some(),
+        signed_in_locally: codex_signed || codex_omp.is_some(),
+        linked_in_omp: codex_omp.is_some(),
+        model_count: codex_omp.map(|p| p.model_count).unwrap_or(0),
+        default_selector: codex_omp.and_then(|p| p.default_selector.clone()),
+        omp_login_provider: Some("openai-codex".to_string()),
+        import_source: Some("codex".to_string()),
+        binary_path: codex_bin,
+        status_summary: if let Some(p) = codex_omp {
+            format!("Connected in omp · {} models ready", p.model_count)
+        } else if codex_signed {
+            "Codex session detected locally — link to Sangi via omp OAuth".to_string()
+        } else {
+            "Sign in with ChatGPT Plus / Pro subscription".to_string()
+        },
+        local_base_url: None,
+        local_models: Vec::new(),
+    });
+
+    // 3. Google Gemini CLI / Antigravity
+    let gemini_bin = find_cli_on_path("gemini").or_else(|| find_cli_on_path("agy"));
+    let gemini_signed = home
+        .as_ref()
+        .map(|h| {
+            any_path_exists(&[
+                h.join(".gemini").join("oauth_creds.json"),
+                h.join(".gemini").join("antigravity"),
+            ])
+        })
+        .unwrap_or(false);
+    let gemini_omp = omp_map
+        .get("google-gemini-cli")
+        .or_else(|| omp_map.get("google-antigravity"))
+        .or_else(|| omp_map.get("google"))
+        .copied();
+    agents.push(DetectedAgentInfo {
+        id: "gemini".to_string(),
+        name: "Google Gemini / Antigravity".to_string(),
+        kind: "subscription".to_string(),
+        installed: gemini_bin.is_some() || gemini_signed || gemini_omp.is_some(),
+        signed_in_locally: gemini_signed || gemini_omp.is_some(),
+        linked_in_omp: gemini_omp.is_some(),
+        model_count: gemini_omp.map(|p| p.model_count).unwrap_or(0),
+        default_selector: gemini_omp.and_then(|p| p.default_selector.clone()),
+        omp_login_provider: Some("google-gemini-cli".to_string()),
+        import_source: Some("agy".to_string()),
+        binary_path: gemini_bin,
+        status_summary: if let Some(p) = gemini_omp {
+            format!("Connected in omp · {} models ready", p.model_count)
+        } else if gemini_signed {
+            "Google / Antigravity profile detected locally".to_string()
+        } else {
+            "Sign in with Google account".to_string()
+        },
+        local_base_url: None,
+        local_models: Vec::new(),
+    });
+
+    // 4. GitHub Copilot
+    let gh_bin = find_cli_on_path("gh");
+    let copilot_signed = home
+        .as_ref()
+        .map(|h| {
+            any_path_exists(&[
+                h.join(".config").join("github-copilot").join("hosts.json"),
+                h.join(".config").join("github-copilot").join("apps.json"),
+                h.join(".config").join("gh").join("hosts.yml"),
+            ])
+        })
+        .unwrap_or(false);
+    let copilot_omp = omp_map.get("github-copilot").copied();
+    agents.push(DetectedAgentInfo {
+        id: "copilot".to_string(),
+        name: "GitHub Copilot".to_string(),
+        kind: "subscription".to_string(),
+        installed: gh_bin.is_some() || copilot_signed || copilot_omp.is_some(),
+        signed_in_locally: copilot_signed || copilot_omp.is_some(),
+        linked_in_omp: copilot_omp.is_some(),
+        model_count: copilot_omp.map(|p| p.model_count).unwrap_or(0),
+        default_selector: copilot_omp.and_then(|p| p.default_selector.clone()),
+        omp_login_provider: Some("github-copilot".to_string()),
+        import_source: None,
+        binary_path: gh_bin,
+        status_summary: if let Some(p) = copilot_omp {
+            format!("Connected in omp · {} models ready", p.model_count)
+        } else if copilot_signed {
+            "GitHub credentials detected locally".to_string()
+        } else {
+            "Sign in with GitHub Copilot".to_string()
+        },
+        local_base_url: None,
+        local_models: Vec::new(),
+    });
+
+    // 5. Local LLM Servers (Ollama, LM Studio, llama.cpp, vLLM)
+    for srv in locals {
+        let cli_bin = match srv.id.as_str() {
+            "ollama-local" => find_cli_on_path("ollama"),
+            "lmstudio-local" => find_cli_on_path("lms"),
+            _ => None,
+        };
+        let omp_linked = omp_map.get(&srv.id).copied();
+        if srv.reachable || cli_bin.is_some() || omp_linked.is_some() {
+            agents.push(DetectedAgentInfo {
+                id: srv.id.clone(),
+                name: srv.name.clone(),
+                kind: "local_llm".to_string(),
+                installed: true,
+                signed_in_locally: srv.reachable,
+                linked_in_omp: omp_linked.is_some(),
+                model_count: omp_linked
+                    .map(|p| p.model_count)
+                    .unwrap_or(srv.models.len()),
+                default_selector: omp_linked
+                    .and_then(|p| p.default_selector.clone())
+                    .or_else(|| srv.models.first().map(|m| format!("{}/{}", srv.id, m))),
+                omp_login_provider: None,
+                import_source: None,
+                binary_path: cli_bin,
+                status_summary: if srv.reachable {
+                    format!(
+                        "Running locally at {} · {} model(s)",
+                        srv.base_url,
+                        srv.models.len()
+                    )
+                } else {
+                    format!("Installed locally (start server on {})", srv.base_url)
+                },
+                local_base_url: Some(srv.base_url),
+                local_models: srv.models,
+            });
+        }
+    }
+
+    agents
 }

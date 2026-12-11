@@ -12,9 +12,9 @@ use manage::{
 };
 use omp::{detect_omp, resolve_omp_binary, OmpDetectResult, OmpManager, OmpStartOptions};
 use providers::{
-    get_providers_status, probe_local_llms, read_models_yml, refresh_omp_models,
-    register_local_provider_in_models_yml, write_models_yml, LocalLlmServerInfo,
-    LocalProviderRegistration, ProvidersStatusResult,
+    detect_installed_agents, get_providers_status, probe_local_llms, read_models_yml,
+    refresh_omp_models, register_local_provider_in_models_yml, write_models_yml,
+    DetectedAgentInfo, LocalLlmServerInfo, LocalProviderRegistration, ProvidersStatusResult,
 };
 use serde_json::Value;
 use sessions::{delete_saved_session, export_text_file, list_saved_sessions, SavedSessionSummary};
@@ -337,6 +337,11 @@ fn providers_write_models_yml(content: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn providers_detect_agents(omp_path: Option<String>) -> Vec<DetectedAgentInfo> {
+    detect_installed_agents(omp_path).await
+}
+
+#[tauri::command]
 fn pty_write(state: State<'_, AppState>, pty_id: String, data: String) -> Result<(), String> {
     state.terminal.write(&pty_id, &data)
 }
@@ -419,6 +424,7 @@ pub fn run() {
             providers_register_local,
             providers_read_models_yml,
             providers_write_models_yml,
+            providers_detect_agents,
         ])
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {

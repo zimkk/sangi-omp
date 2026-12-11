@@ -135,6 +135,74 @@
   --shadow-popover: 0 14px 40px rgba(28, 25, 23, 0.12), 0 0 0 1px rgba(28, 25, 23, 0.08);
 }
 
+/* Dynamic Brand Accent Overrides */
+[data-accent="amber"] {
+  --brand: #e5a03d;
+  --brand-hover: #f0b154;
+  --brand-soft: rgba(229, 160, 61, 0.13);
+  --brand-glow: rgba(229, 160, 61, 0.22);
+  --border-strong: rgba(229, 160, 61, 0.42);
+  --brand-voxel-top: #ffd27d;
+  --brand-voxel-left: #e5a03d;
+  --brand-voxel-right: #9c6417;
+  --accent-bg: #e5a03d;
+  --accent-hover: #f0b154;
+}
+
+[data-accent="jade"] {
+  --brand: #34d399;
+  --brand-hover: #4ae2aa;
+  --brand-soft: rgba(52, 211, 153, 0.13);
+  --brand-glow: rgba(52, 211, 153, 0.22);
+  --border-strong: rgba(52, 211, 153, 0.42);
+  --brand-voxel-top: #86efca;
+  --brand-voxel-left: #34d399;
+  --brand-voxel-right: #11805a;
+  --accent-bg: #34d399;
+  --accent-hover: #4ae2aa;
+}
+
+[data-accent="cobalt"] {
+  --brand: #5b9cf6;
+  --brand-hover: #74adfa;
+  --brand-soft: rgba(91, 156, 246, 0.13);
+  --brand-glow: rgba(91, 156, 246, 0.22);
+  --border-strong: rgba(91, 156, 246, 0.42);
+  --brand-voxel-top: #a3c8ff;
+  --brand-voxel-left: #5b9cf6;
+  --brand-voxel-right: #2456a8;
+  --accent-bg: #5b9cf6;
+  --accent-hover: #74adfa;
+}
+
+.dark[data-accent="mono"] {
+  --brand: #e4e4e7;
+  --brand-hover: #ffffff;
+  --brand-soft: rgba(255, 255, 255, 0.09);
+  --brand-glow: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --brand-voxel-top: #ffffff;
+  --brand-voxel-left: #a1a1aa;
+  --brand-voxel-right: #52525b;
+  --accent-bg: #fafafa;
+  --accent-fg: #09090b;
+  --accent-hover: #e4e4e7;
+}
+
+.light[data-accent="mono"] {
+  --brand: #18181b;
+  --brand-hover: #27272a;
+  --brand-soft: rgba(24, 24, 27, 0.08);
+  --brand-glow: rgba(24, 24, 27, 0.12);
+  --border-strong: rgba(24, 24, 27, 0.28);
+  --brand-voxel-top: #52525b;
+  --brand-voxel-left: #27272a;
+  --brand-voxel-right: #09090b;
+  --accent-bg: #18181b;
+  --accent-fg: #ffffff;
+  --accent-hover: #27272a;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -330,7 +398,7 @@ a,
 
 /* Editorial prose inside chat */
 .sangi-prose {
-  font-size: 14.5px;
+  font-size: var(--chat-font-size, 14.5px);
   line-height: 1.72;
   color: var(--text-primary);
   letter-spacing: -0.006em;

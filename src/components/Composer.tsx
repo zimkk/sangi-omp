@@ -85,6 +85,7 @@ export function Composer() {
     queuedPrompts,
     removeQueuedPrompt,
     workflows,
+    settings,
   } = useApp();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -257,7 +258,11 @@ export function Composer() {
       }
     }
 
-    if (e.key === "Enter" && !e.shiftKey) {
+    const wantsSend = settings.sendWithCmdEnter
+      ? e.key === "Enter" && (e.metaKey || e.ctrlKey)
+      : e.key === "Enter" && !e.shiftKey;
+
+    if (wantsSend) {
       e.preventDefault();
       if (isStreaming) {
         void handleSubmit(e.altKey ? "follow_up" : "steer");

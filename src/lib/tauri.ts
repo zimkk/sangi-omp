@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   ArtifactDoc,
+  DetectedAgentInfo,
   FileContentResult,
   GitBranchInfo,
   GitCommitSummary,
@@ -367,6 +368,13 @@ export async function readModelsYml(): Promise<[string, string]> {
 export async function writeModelsYml(content: string): Promise<string> {
   if (!isTauriRuntime()) return "";
   return invoke<string>("providers_write_models_yml", { content });
+}
+
+export async function detectInstalledAgents(ompPath?: string): Promise<DetectedAgentInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<DetectedAgentInfo[]>("providers_detect_agents", {
+    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
+  });
 }
 
 export async function ptyWrite(ptyId: string, data: string): Promise<void> {

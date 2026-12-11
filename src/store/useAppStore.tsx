@@ -55,12 +55,29 @@ const STORAGE_WORKFLOWS = "sangi_omj_workflows_v1";
 const DEFAULT_SETTINGS: AppSettings = {
   ompPath: "",
   noLsp: false,
+  noPty: false,
+  offline: false,
   profile: "",
   smolModel: "",
   slowModel: "",
   planModel: "",
   preset: "",
+  defaultThinking: "",
   extraEnvText: "",
+  themePreference: "dark",
+  brandAccent: "ember",
+  watermarkEnabled: true,
+  watermarkAnimated: true,
+  watermarkIntensity: "balanced",
+  chatFontSize: 14.5,
+  codeFontSize: 12.5,
+  messageDensity: "comfortable",
+  defaultPermissionMode: "ask",
+  sendWithCmdEnter: false,
+  terminalCursorStyle: "bar",
+  terminalCursorBlink: true,
+  terminalFontSize: 12.5,
+  terminalShowBanner: true,
 };
 
 const BUILTIN_WORKFLOWS: PromptWorkflow[] = [
@@ -302,14 +319,19 @@ function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
 }
 
 export type InspectorTab = "changes" | "plan" | "files" | "session";
-export type ManagementTab =
+export type SettingsSection =
+  | "general"
+  | "appearance"
+  | "terminal"
   | "accounts"
+  | "permissions"
+  | "memory"
   | "mcp"
   | "skills"
   | "worktrees"
-  | "models"
-  | "memory"
-  | "workflows";
+  | "developer"
+  | "shortcuts"
+  | "about";
 
 export interface AppContextValue {
   theme: "dark" | "light";
@@ -324,13 +346,11 @@ export interface AppContextValue {
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  settingsSection: SettingsSection;
+  setSettingsSection: React.Dispatch<React.SetStateAction<SettingsSection>>;
+  openSettings: (section?: SettingsSection) => void;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  managementOpen: boolean;
-  setManagementOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  managementTab: ManagementTab;
-  setManagementTab: React.Dispatch<React.SetStateAction<ManagementTab>>;
-  openManagement: (tab?: ManagementTab) => void;
 
   settings: AppSettings;
   updateSettings: (next: AppSettings) => void;
@@ -430,9 +450,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("changes");
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [managementOpen, setManagementOpen] = useState(false);
-  const [managementTab, setManagementTab] = useState<ManagementTab>("accounts");
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     try {
@@ -510,19 +529,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove("dark", "light");
-    root.classList.add(theme);
-    localStorage.setItem(STORAGE_THEME, theme);
-  }, [theme]);
+    const resolveTheme = (): "dark" | "light" => {
+      if (settings.themePreference === "system") {
+        return window.matchMedia?.("(prefers-color-scheme: light)").matches
+          ? "light"
+          : "dark";
+      }
+      return settings.themePreference;
+    };
+
+    const applyAppearance = () => {
+      const resolved = resolveTheme();
+      setTheme(resolved);
+      const root = document.documentElement;
+      root.classList.remove("dark", "light");
+      root.classList.add(resolved);
+      root.setAttribute("data-accent", settings.brandAccent || "ember");
+      root.style.setProperty("--chat-font-size", `${settings.chatFontSize || 14.5}px`);
+      root.style.setProperty("--code-font-size", `${settings.codeFontSize || 12.5}px`);
+      localStorage.setItem(STORAGE_THEME, resolved);
+    };
+
+    applyAppearance();
+
+    if (settings.themePreference === "system" && window.matchMedia) {
+      const mq = window.matchMedia("(prefers-color-scheme: light)");
+      mq.addEventListener("change", applyAppearance);
+      return () => mq.removeEventListener("change", applyAppearance);
+    }
+  }, [
+    settings.brandAccent,
+    settings.chatFontSize,
+    settings.codeFontSize,
+    settings.themePreference,
+  ]);
 
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }, []);
+    const nextPref = theme === "dark" ? "light" : "dark";
+    setSettings((prev) => {
+      const updated = { ...prev, themePreference: nextPref as AppSettings["themePreference"] };
+      localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(updated));
+      return updated;
+    });
+  }, [theme]);
 
-  const openManagement = useCallback((tab: ManagementTab = "accounts") => {
-    setManagementTab(tab);
-    setManagementOpen(true);
+  const openSettings = useCallback((section: SettingsSection = "general") => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
   }, []);
 
   const appendLog = useCallback(
@@ -599,7 +652,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           slow: s.slowModel || undefined,
           plan: s.planModel || undefined,
           preset: s.preset || undefined,
+          thinking: s.defaultThinking || undefined,
           noLsp: s.noLsp,
+          noPty: s.noPty,
+          offline: s.offline,
           profile: s.profile || undefined,
           importFrom: opts?.importFrom,
           extraEnv: parseExtraEnv(s.extraEnvText),
@@ -1282,7 +1338,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCommandPaletteOpen((v) => !v);
       } else if (mod && e.key.toLowerCase() === "m") {
         e.preventDefault();
-        setManagementOpen((v) => !v);
+        setSettingsSection("accounts");
+        setSettingsOpen((v) => !v);
       } else if (mod && e.key.toLowerCase() === "t") {
         e.preventDefault();
         void openNewTab();
@@ -1310,8 +1367,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (e.key === "Escape") {
         if (commandPaletteOpen) {
           setCommandPaletteOpen(false);
-        } else if (managementOpen) {
-          setManagementOpen(false);
         } else if (settingsOpen) {
           setSettingsOpen(false);
         } else {
@@ -1325,7 +1380,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [closeTab, commandPaletteOpen, cyclePermissionMode, managementOpen, openNewTab, sendRawRpc, settingsOpen]);
+  }, [closeTab, commandPaletteOpen, cyclePermissionMode, openNewTab, sendRawRpc, settingsOpen]);
 
   const updateSettings = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -1765,13 +1820,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTerminalOpen,
         settingsOpen,
         setSettingsOpen,
+        settingsSection,
+        setSettingsSection,
+        openSettings,
         commandPaletteOpen,
         setCommandPaletteOpen,
-        managementOpen,
-        setManagementOpen,
-        managementTab,
-        setManagementTab,
-        openManagement,
         settings,
         updateSettings,
         ompDetectInfo,

@@ -17,6 +17,8 @@ export interface OmpStartOptions {
   preset?: string;
   thinking?: string;
   noLsp?: boolean;
+  noPty?: boolean;
+  offline?: boolean;
   profile?: string;
   importFrom?: "claude" | "codex" | "agy";
   extraEnv?: Record<string, string>;
@@ -290,6 +292,23 @@ export interface LocalProviderRegistration {
   maxTokens?: number;
 }
 
+export interface DetectedAgentInfo {
+  id: string;
+  name: string;
+  kind: "subscription" | "local_llm" | string;
+  installed: boolean;
+  signedInLocally: boolean;
+  linkedInOmp: boolean;
+  modelCount: number;
+  defaultSelector: string | null;
+  ompLoginProvider: string | null;
+  importSource: "claude" | "codex" | "agy" | null;
+  binaryPath: string | null;
+  statusSummary: string;
+  localBaseUrl: string | null;
+  localModels: string[];
+}
+
 export interface ToolCallItem {
   id: string;
   toolName: string;
@@ -380,13 +399,41 @@ export interface SessionTab {
   rpcLog: RpcLogEntry[];
 }
 
+export type ThemePreference = "dark" | "light" | "system";
+export type BrandAccent = "ember" | "amber" | "jade" | "cobalt" | "mono";
+export type WatermarkIntensity = "subtle" | "balanced" | "vivid";
+
 export interface AppSettings {
+  // Harness & Developer
   ompPath: string;
   noLsp: boolean;
+  noPty: boolean;
+  offline: boolean;
   profile: string;
   smolModel: string;
   slowModel: string;
   planModel: string;
   preset: string;
+  defaultThinking: string;
   extraEnvText: string;
+
+  // Appearance & Brand
+  themePreference: ThemePreference;
+  brandAccent: BrandAccent;
+  watermarkEnabled: boolean;
+  watermarkAnimated: boolean;
+  watermarkIntensity: WatermarkIntensity;
+  chatFontSize: number;
+  codeFontSize: number;
+  messageDensity: "comfortable" | "compact";
+
+  // General & Permissions
+  defaultPermissionMode: PermissionMode;
+  sendWithCmdEnter: boolean;
+
+  // Terminal
+  terminalCursorStyle: "bar" | "block" | "underline";
+  terminalCursorBlink: boolean;
+  terminalFontSize: number;
+  terminalShowBanner: boolean;
 }

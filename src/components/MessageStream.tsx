@@ -12,11 +12,13 @@ import {
   Terminal,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { detectInstalledAgents } from "../lib/tauri";
 import { MarkdownView } from "./MarkdownView";
 import { ToolCallCard } from "./ToolCallCard";
 import { ExtensionUiCard } from "./ExtensionUiCard";
 import { SangiVoxelLogo, VoxelWatermark } from "./SangiLogo";
 import { baseName, formatDuration } from "../lib/format";
+import type { DetectedAgentInfo } from "../types/omp";
 
 function renderUserTextWithMentions(text: string) {
   const parts = text.split(/(@[A-Za-z0-9_./\\-]+)/g);
@@ -116,11 +118,27 @@ export function MessageStream() {
     reconnectOmp,
     rewindToCheckpoint,
     saveTextAsArtifact,
-    openManagement,
+    openSettings,
+    settings,
   } = useApp();
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [detectedLocalAgents, setDetectedLocalAgents] = useState<DetectedAgentInfo[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    detectInstalledAgents(settings.ompPath || undefined)
+      .then((list) => {
+        if (active) {
+          setDetectedLocalAgents(list.filter((a) => a.signedInLocally || a.linkedInOmp));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settings.ompPath, connectionStatus]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -143,7 +161,12 @@ export function MessageStream() {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Animated faded isometric voxel watermark loop on the chat background */}
-      <VoxelWatermark isStreaming={Boolean(ompState.isStreaming)} />
+      <VoxelWatermark
+        isStreaming={Boolean(ompState.isStreaming)}
+        enabled={settings.watermarkEnabled}
+        animated={settings.watermarkAnimated}
+        intensity={settings.watermarkIntensity}
+      />
 
       {/* Subtle inline Todo progress strip */}
       {flatTodos.length > 0 && (
@@ -197,20 +220,24 @@ export function MessageStream() {
               </p>
 
               {connectionStatus === "error" && connectionError ? (
-                <div className="mt-7 w-full max-w-[440px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/90 p-4 text-left backdrop-blur-sm">
+                <div className="mt-7 w-full max-w-[470px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/90 p-4 text-left backdrop-blur-sm">
                   <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                    Connect a model account to begin
+                    {detectedLocalAgents.length > 0
+                      ? `Detected ${detectedLocalAgents.map((a) => a.name.split(" ")[0]).join(", ")} on this device`
+                      : "Connect a model account to begin"}
                   </div>
-                  <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                    Sign in with your Claude Pro/Max or Codex subscription via omp, or connect a local Ollama / LM Studio server.
+                  <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                    {detectedLocalAgents.length > 0
+                      ? "Link any of your detected subscriptions or local LLM servers into Sangi-omj with one click."
+                      : "Sign in with your Claude Pro/Max or Codex subscription via omp, or connect a local Ollama / LM Studio server."}
                   </p>
                   <div className="mt-3.5 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => openManagement("accounts")}
+                      onClick={() => openSettings("accounts")}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
                     >
-                      <span>Connect account</span>
+                      <span>Review detected agents</span>
                       <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                     <button
@@ -238,7 +265,7 @@ export function MessageStream() {
               )}
             </div>
           ) : (
-            <div className="space-y-7">
+            <div className={settings.messageDensity === "compact" ? "space-y-4" : "space-y-7"}>
               {entries.map((entry) => {
                 if (entry.kind === "user") {
                   return (

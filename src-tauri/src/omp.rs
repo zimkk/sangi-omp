@@ -32,6 +32,8 @@ pub struct OmpStartOptions {
     pub preset: Option<String>,
     pub thinking: Option<String>,
     pub no_lsp: Option<bool>,
+    pub no_pty: Option<bool>,
+    pub offline: Option<bool>,
     pub profile: Option<String>,
     pub import_from: Option<String>,
     pub extra_env: Option<HashMap<String, String>>,
@@ -134,6 +136,12 @@ impl OmpManager {
         }
         if opts.no_lsp.unwrap_or(false) {
             cmd.arg("--no-lsp");
+        }
+        if opts.no_pty.unwrap_or(false) {
+            cmd.arg("--no-pty");
+        }
+        if opts.offline.unwrap_or(false) {
+            cmd.arg("--offline");
         }
         if let Some(profile) = opts.profile.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.arg("--profile").arg(profile);

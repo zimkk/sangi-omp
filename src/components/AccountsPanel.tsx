@@ -5,17 +5,20 @@ import {
   Check,
   CheckCircle2,
   Cpu,
-  KeyRound,
+  Download,
   LogIn,
   Plus,
+  Radar,
   Radio,
   RefreshCw,
   Save,
+  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import {
+  detectInstalledAgents,
   getProvidersStatus,
   isTauriRuntime,
   probeLocalLlms,
@@ -33,40 +36,11 @@ import {
   SANGI_TERM_THEME_DARK,
   SANGI_TERM_THEME_LIGHT,
 } from "./TerminalDrawer";
-import type { LocalLlmServerInfo, ProvidersStatusResult } from "../types/omp";
-
-const SUBSCRIPTION_PROVIDERS = [
-  {
-    id: "anthropic",
-    label: "Claude Pro / Max Subscription",
-    sub: "Uses your Anthropic Claude account via omp OAuth (no separate API billing)",
-    cliArg: "anthropic",
-  },
-  {
-    id: "openai-codex",
-    label: "OpenAI Codex / ChatGPT Plus & Pro",
-    sub: "Uses your ChatGPT / Codex subscription via omp OAuth",
-    cliArg: "openai-codex",
-  },
-  {
-    id: "github-copilot",
-    label: "GitHub Copilot",
-    sub: "Uses your GitHub Copilot subscription via device OAuth",
-    cliArg: "github-copilot",
-  },
-  {
-    id: "google-gemini-cli",
-    label: "Google Gemini CLI",
-    sub: "Uses your Google account via Gemini CLI OAuth",
-    cliArg: "google-gemini-cli",
-  },
-  {
-    id: "google-antigravity",
-    label: "Google Antigravity",
-    sub: "Uses your Antigravity OAuth session",
-    cliArg: "google-antigravity",
-  },
-];
+import type {
+  DetectedAgentInfo,
+  LocalLlmServerInfo,
+  ProvidersStatusResult,
+} from "../types/omp";
 
 const LOGIN_PTY_ID = "sangi-omp-login-pty";
 
@@ -123,7 +97,9 @@ function EmbeddedLoginTerminal({
         (id) => {
           if (!disposed && id === LOGIN_PTY_ID) {
             setExited(true);
-            term.writeln("\r\n\x1b[32m✓ omp login finished — refreshing providers & reconnecting…\x1b[0m");
+            term.writeln(
+              "\r\n\x1b[32m✓ omp login finished — refreshing agents & reconnecting…\x1b[0m"
+            );
             onDone();
           }
         }
@@ -171,7 +147,7 @@ function EmbeddedLoginTerminal({
     <div className="overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-lg">
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2">
         <div className="flex items-center gap-2 font-mono text-[11.5px] text-[var(--text-primary)]">
-          <Terminal className="h-3.5 w-3.5 text-[var(--status-green)]" />
+          <Terminal className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} />
           <span>
             omp login {provider === "__interactive__" ? "(interactive)" : provider}
           </span>
@@ -191,7 +167,7 @@ function EmbeddedLoginTerminal({
       </div>
       <div ref={hostRef} className="h-56 w-full p-2" />
       <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
-        Complete sign-in in your browser (or paste the callback code directly into this terminal). Credentials stay inside omp's encrypted vault.
+        Complete sign-in in your browser (or paste the callback code here). Tokens stay in omp's encrypted credential vault.
       </div>
     </div>
   );
@@ -204,10 +180,12 @@ export function AccountsPanel() {
     theme,
     reconnectOmp,
     selectModel,
-    setManagementOpen,
+    setSettingsOpen,
     sendPrompt,
+    importExternalSession,
   } = useApp();
 
+  const [detectedAgents, setDetectedAgents] = useState<DetectedAgentInfo[]>([]);
   const [status, setStatus] = useState<ProvidersStatusResult | null>(null);
   const [localServers, setLocalServers] = useState<LocalLlmServerInfo[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -226,10 +204,12 @@ export function AccountsPanel() {
   const refreshAll = useCallback(async () => {
     setScanning(true);
     try {
-      const [st, locals] = await Promise.all([
+      const [agents, st, locals] = await Promise.all([
+        detectInstalledAgents(settings.ompPath || undefined),
         getProvidersStatus(settings.ompPath || undefined),
         probeLocalLlms(customUrl || undefined),
       ]);
+      setDetectedAgents(agents);
       setStatus(st);
       setLocalServers(locals);
     } finally {
@@ -247,32 +227,42 @@ export function AccountsPanel() {
     await reconnectOmp();
   }, [reconnectOmp, refreshAll, settings.ompPath]);
 
-  const handleRegisterServer = async (srv: LocalLlmServerInfo) => {
+  const handleUseAgent = async (agent: DetectedAgentInfo) => {
     setFeedback(null);
-    const models = srv.models.length > 0 ? srv.models : customModelId.trim() ? [customModelId.trim()] : [];
-    if (models.length === 0) {
-      setFeedback(`No models loaded on ${srv.name}. Start a model first (e.g. \`ollama pull qwen2.5-coder\`) or specify a model ID below.`);
+    if (agent.linkedInOmp && agent.defaultSelector) {
+      const [p, ...rest] = agent.defaultSelector.split("/");
+      await selectModel(p, rest.join("/"));
+      setSettingsOpen(false);
       return;
     }
-    try {
+
+    if (agent.kind === "local_llm" && agent.localBaseUrl) {
+      if (agent.localModels.length === 0) {
+        setFeedback(
+          `${agent.name} is installed, but no models are currently served on ${agent.localBaseUrl}. Start it and pull a model first.`
+        );
+        return;
+      }
       const path = await registerLocalProvider({
-        providerId: srv.id,
-        baseUrl: srv.baseUrl,
+        providerId: agent.id,
+        baseUrl: agent.localBaseUrl,
         apiKey: "local",
-        models,
+        models: agent.localModels,
         contextWindow: 65536,
         maxTokens: 8192,
       });
-      setFeedback(`Registered ${models.length} model(s) from ${srv.name} in ${path}. Reconnecting omp…`);
+      setFeedback(`Registered ${agent.localModels.length} model(s) from ${agent.name} in ${path}. Reconnecting omp…`);
       await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
       await refreshAll();
       await reconnectOmp();
-      // Auto-select the first discovered local model
       setTimeout(() => {
-        void selectModel(srv.id, models[0]);
+        void selectModel(agent.id, agent.localModels[0]);
       }, 600);
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
+      return;
+    }
+
+    if (agent.ompLoginProvider) {
+      setActiveLoginProvider(agent.ompLoginProvider);
     }
   };
 
@@ -318,21 +308,31 @@ export function AccountsPanel() {
     await reconnectOmp();
   };
 
-  const connectedMap = new Map(
-    (status?.providers ?? []).map((p) => [p.provider.toLowerCase(), p])
-  );
+  const readyCount = detectedAgents.filter((a) => a.linkedInOmp || a.signedInLocally).length;
 
   return (
-    <div className="space-y-6">
-      {/* Header summary */}
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-[12px] text-[var(--text-secondary)]">
-            Connect your <strong>Claude Pro/Max</strong>, <strong>OpenAI Codex / ChatGPT</strong>,{" "}
-            <strong>Copilot</strong>, or <strong>Google</strong> subscription directly into{" "}
-            <span className="font-mono text-[var(--text-primary)]">omp</span> — or auto-connect local LLMs (Ollama, LM Studio, llama.cpp, vLLM).
-          </p>
+    <div className="space-y-5">
+      {/* Live Auto-Discovery Header */}
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
+        <div className="flex items-start gap-3">
+          <div
+            className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
+          >
+            <Radar className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} strokeWidth={1.75} />
+          </div>
+          <div>
+            <div className="text-[13px] font-medium text-[var(--text-primary)]">
+              Auto-Detected Agents & Subscriptions
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+              {scanning
+                ? "Scanning local CLI installations, OAuth sessions, and localhost LLM engines…"
+                : `${readyCount} signed-in or active agent${readyCount === 1 ? "" : "s"} detected · ${status?.totalModels ?? 0} models ready in omp`}
+            </p>
+          </div>
         </div>
+
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
@@ -342,18 +342,18 @@ export function AccountsPanel() {
               await refreshAll();
               await reconnectOmp();
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <RefreshCw className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`} />
-            Refresh
+            Rescan
           </button>
           <button
             type="button"
             onClick={() => setActiveLoginProvider("__interactive__")}
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
           >
             <LogIn className="h-3 w-3" />
-            All Providers
+            All OAuth
           </button>
         </div>
       </div>
@@ -376,290 +376,215 @@ export function AccountsPanel() {
         </div>
       )}
 
-      {/* 1. SUBSCRIPTION & OAUTH ACCOUNTS */}
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-            <KeyRound className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span>Subscription Accounts (OAuth via omp)</span>
-          </div>
-          <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
-            <span>{status?.totalModels ?? 0} total models ready</span>
-            <button
-              type="button"
-              onClick={() => {
-                setManagementOpen(false);
-                void sendPrompt("/session pin");
-              }}
-              className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
-            >
-              Pin Account
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {SUBSCRIPTION_PROVIDERS.map((prov) => {
-            const conn = connectedMap.get(prov.id);
-            return (
-              <div
-                key={prov.id}
-                className="flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                      {prov.label}
-                    </span>
-                    {conn ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--status-green)]">
-                        <CheckCircle2 className="h-3 w-3" />
-                        {conn.modelCount} models
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                        not linked
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">{prov.sub}</p>
-                  {conn && conn.sampleModels.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {conn.sampleModels.slice(0, 3).map((m) => (
-                        <span
-                          key={m}
-                          className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
-                        >
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                    omp login {prov.cliArg}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {conn?.defaultSelector && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const [p, ...rest] = conn.defaultSelector!.split("/");
-                          void selectModel(p, rest.join("/"));
-                          setManagementOpen(false);
-                        }}
-                        className="rounded-md border border-[var(--border-default)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                      >
-                        Use
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setActiveLoginProvider(prov.cliArg)}
-                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                        conn
-                          ? "border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                          : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-                      }`}
-                    >
-                      <LogIn className="h-3 w-3" />
-                      {conn ? "Add / Re-auth" : "Sign in"}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 2. LOCAL LLMs (OLLAMA, LM STUDIO, LLAMA.CPP, VLLM) */}
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-            <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span>Local LLM Engines (Auto-Detected on Localhost)</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void openModelsYmlEditor()}
-            className="font-mono text-[11px] text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text-primary)]"
+      {/* Auto-Detected Agent Cards */}
+      <div className="space-y-2">
+        {detectedAgents.map((agent) => (
+          <div
+            key={agent.id}
+            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 transition hover:border-[var(--border-default)]"
           >
-            Edit ~/.omp/agent/models.yml
-          </button>
-        </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                  {agent.name}
+                </span>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {localServers.map((srv) => (
-            <div
-              key={srv.id}
-              className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                    <Radio
-                      className="h-3.5 w-3.5"
-                      style={{
-                        color: srv.reachable ? "var(--status-green)" : "var(--text-muted)",
-                      }}
-                    />
-                    {srv.name}
+                {agent.linkedInOmp ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--status-green)]">
+                    <CheckCircle2 className="h-2.5 w-2.5" />
+                    Active in Sangi ({agent.modelCount})
                   </span>
+                ) : agent.signedInLocally ? (
                   <span
-                    className="rounded-full px-2 py-0.5 font-mono text-[10px]"
-                    style={{
-                      backgroundColor: srv.reachable
-                        ? "var(--status-green-bg)"
-                        : "var(--bg-subtle)",
-                      color: srv.reachable ? "var(--status-green)" : "var(--text-muted)",
-                    }}
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px]"
+                    style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
                   >
-                    {srv.reachable ? `${srv.models.length} models` : "offline"}
+                    <Sparkles className="h-2.5 w-2.5" />
+                    Signed in locally
                   </span>
-                </div>
-                <div className="mt-0.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                  {srv.baseUrl}
-                </div>
-                {srv.models.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {srv.models.slice(0, 4).map((m) => (
-                      <span
-                        key={m}
-                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
-                      >
-                        {m}
-                      </span>
-                    ))}
-                  </div>
+                ) : agent.installed ? (
+                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    Installed
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                    Available via OAuth
+                  </span>
                 )}
               </div>
 
-              {srv.reachable && (
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="button"
-                    onClick={() => void handleRegisterServer(srv)}
-                    className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-                  >
-                    <Plus className="h-3 w-3" />
-                    Register in OMP & Use
-                  </button>
+              <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+                {agent.statusSummary}
+              </div>
+
+              {agent.localModels.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {agent.localModels.slice(0, 4).map((m) => (
+                    <span
+                      key={m}
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                    >
+                      {m}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
-          ))}
-        </div>
 
-        {/* Custom Local / OpenAI-Compatible Endpoint Registration */}
-        <form
-          onSubmit={handleRegisterCustom}
-          className="mt-3 space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5"
-        >
-          <div className="text-[12px] font-medium text-[var(--text-primary)]">
-            Add Custom Local / OpenAI-Compatible Server (vLLM, MLX, Jan, LiteLLM, etc.)
+            <div className="flex shrink-0 items-center gap-1.5">
+              {agent.importSource && agent.signedInLocally && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    void importExternalSession(agent.importSource!);
+                  }}
+                  title={`Import ${agent.name} chat history`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Download className="h-3 w-3" />
+                  Import
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleUseAgent(agent)}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-medium transition ${
+                  agent.linkedInOmp
+                    ? "border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                    : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                }`}
+              >
+                {agent.linkedInOmp
+                  ? "Use Now"
+                  : agent.signedInLocally
+                    ? "Use with Sangi"
+                    : agent.kind === "local_llm"
+                      ? "Register Local"
+                      : "Sign in"}
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              type="text"
-              value={customProviderName}
-              onChange={(e) => setCustomProviderName(e.target.value)}
-              placeholder="Provider ID (e.g. mlx-local)"
-              className="rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)]"
-            />
-            <input
-              type="text"
-              value={customUrl}
-              onChange={(e) => setCustomUrl(e.target.value)}
-              placeholder="http://127.0.0.1:11434/v1"
-              className="rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)]"
-            />
+        ))}
+      </div>
+
+      {/* Quick OMP Account Utilities */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5">
+        <span className="text-[11.5px] text-[var(--text-muted)]">
+          Multi-account & provider utilities
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { label: "Usage & Limits", cmd: "/usage show" },
+            { label: "Pin Account", cmd: "/session pin" },
+            { label: "Model Presets", cmd: "/modelpreset list" },
+          ].map((item) => (
+            <button
+              key={item.cmd}
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                void sendPrompt(item.cmd);
+              }}
+              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+            >
+              {item.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => void openModelsYmlEditor()}
+            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+          >
+            Edit models.yml
+          </button>
+        </div>
+      </div>
+
+      {/* Custom Local OpenAI-Compatible Endpoint */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+            <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>Custom Local / OpenAI-Compatible Server</span>
+          </div>
+          <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+            {localServers.map((s) => (
+              <span key={s.id} className="inline-flex items-center gap-1">
+                <Radio
+                  className="h-2.5 w-2.5"
+                  style={{ color: s.reachable ? "var(--status-green)" : "var(--text-muted)" }}
+                />
+                {s.name}
+              </span>
+            ))}
+          </div>
+        </div>
+        <form onSubmit={handleRegisterCustom} className="grid grid-cols-3 gap-2">
+          <input
+            type="text"
+            value={customProviderName}
+            onChange={(e) => setCustomProviderName(e.target.value)}
+            placeholder="Provider ID (mlx-local)"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+          />
+          <input
+            type="text"
+            value={customUrl}
+            onChange={(e) => setCustomUrl(e.target.value)}
+            placeholder="http://127.0.0.1:11434/v1"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+          />
+          <div className="flex gap-1.5">
             <input
               type="text"
               value={customModelId}
               onChange={(e) => setCustomModelId(e.target.value)}
-              placeholder="Model IDs (comma-separated)"
-              className="rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)]"
+              placeholder="qwen2.5-coder:32b"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
             />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => void refreshAll()}
-              className="rounded-md border border-[var(--border-default)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-            >
-              Probe URL
-            </button>
             <button
               type="submit"
               disabled={!customUrl.trim() || !customModelId.trim()}
-              className="rounded-md bg-[var(--accent-bg)] px-3 py-1 text-[11px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
+              title="Add to ~/.omp/agent/models.yml"
+              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-bg)] px-2.5 text-[var(--accent-fg)] disabled:opacity-35"
             >
-              Save to models.yml
+              <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
         </form>
-
-        {/* Inline models.yml editor */}
-        {ymlOpen && (
-          <div className="mt-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3.5">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="font-mono text-[11.5px] text-[var(--text-primary)]">{ymlPath}</span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void saveModelsYmlEditor()}
-                  className="inline-flex items-center gap-1 rounded bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
-                >
-                  {ymlSaved ? <Check className="h-3 w-3" /> : <Save className="h-3 w-3" />}
-                  {ymlSaved ? "Saved" : "Save & Reload"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setYmlOpen(false)}
-                  className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-            <textarea
-              rows={8}
-              value={ymlContent}
-              onChange={(e) => setYmlContent(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
-            />
-          </div>
-        )}
       </div>
 
-      {/* 3. DETECTED LOCAL AI CLIs */}
-      {status && (
-        <div>
-          <div className="mb-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-            Detected Local CLI Tools on This Machine
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {status.localClis.map((cli) => (
-              <div
-                key={cli.name}
-                title={cli.path || "Not found on PATH"}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[11px]"
+      {/* Inline ~/.omp/agent/models.yml Editor */}
+      {ymlOpen && (
+        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-[11.5px] text-[var(--text-primary)]">{ymlPath}</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void saveModelsYmlEditor()}
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
               >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{
-                    backgroundColor: cli.found ? "var(--status-green)" : "var(--text-muted)",
-                  }}
-                />
-                <span className={cli.found ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}>
-                  {cli.name}
-                </span>
-              </div>
-            ))}
+                {ymlSaved ? <Check className="h-3 w-3" /> : <Save className="h-3 w-3" />}
+                {ymlSaved ? "Saved" : "Save & Reload"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setYmlOpen(false)}
+                className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
+          <textarea
+            rows={8}
+            value={ymlContent}
+            onChange={(e) => setYmlContent(e.target.value)}
+            className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+          />
         </div>
       )}
     </div>

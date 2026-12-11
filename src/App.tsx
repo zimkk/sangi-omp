@@ -8,7 +8,6 @@ import { InspectorDrawer } from "./components/InspectorDrawer";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 import { SettingsModal } from "./components/SettingsModal";
 import { CommandPalette } from "./components/CommandPalette";
-import { ManagementHub } from "./components/ManagementHub";
 
 function WorkspaceShell() {
   const {
@@ -17,7 +16,6 @@ function WorkspaceShell() {
     terminalOpen,
     settingsOpen,
     commandPaletteOpen,
-    managementOpen,
     startFreshSession,
   } = useApp();
 
@@ -55,7 +53,6 @@ function WorkspaceShell() {
 
       {settingsOpen && <SettingsModal />}
       {commandPaletteOpen && <CommandPalette />}
-      {managementOpen && <ManagementHub />}
     </div>
   );
 }

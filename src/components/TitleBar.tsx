@@ -25,7 +25,7 @@ export function TitleBar() {
     terminalOpen,
     setTerminalOpen,
     setCommandPaletteOpen,
-    openManagement,
+    openSettings,
     tabs,
     activeTabId,
     switchTab,
@@ -271,8 +271,8 @@ export function TitleBar() {
 
         <button
           type="button"
-          onClick={() => openManagement("accounts")}
-          title="Accounts, Local LLMs, MCP & Skills (⌘M)"
+          onClick={() => openSettings("accounts")}
+          title="Settings: Accounts, Local LLMs, Appearance, MCP & Skills (⌘,)"
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <SlidersHorizontal className="h-[14px] w-[14px]" strokeWidth={1.65} />
