@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -62,6 +63,7 @@ pub struct OmpExitPayload {
 }
 
 struct OmpProcess {
+    generation: u64,
     stdin: Arc<Mutex<ChildStdin>>,
     child: Arc<Mutex<Child>>,
     cwd: String,
@@ -69,7 +71,77 @@ struct OmpProcess {
 
 #[derive(Default)]
 pub struct OmpManager {
-    processes: Mutex<HashMap<String, OmpProcess>>,
+    processes: Arc<Mutex<HashMap<String, OmpProcess>>>,
+    next_gen: AtomicU64,
+}
+
+pub fn build_omp_args(opts: &OmpStartOptions) -> Vec<String> {
+    let mut args = vec!["--mode".to_string(), "rpc-ui".to_string()];
+
+    let cwd_path = PathBuf::from(&opts.cwd);
+    if !opts.cwd.trim().is_empty() && cwd_path.exists() {
+        args.push("--cwd".to_string());
+        args.push(opts.cwd.clone());
+        if let Some(home) = dirs::home_dir() {
+            let canon_cwd = std::fs::canonicalize(&cwd_path).unwrap_or_else(|_| cwd_path.clone());
+            let canon_home = std::fs::canonicalize(&home).unwrap_or(home);
+            if canon_cwd == canon_home {
+                args.push("--allow-home".to_string());
+            }
+        }
+    }
+
+    if let Some(resume) = opts.resume.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--resume".to_string());
+        args.push(resume.to_string());
+    }
+    if let Some(model) = opts.model.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--model".to_string());
+        args.push(model.to_string());
+    }
+    if let Some(smol) = opts.smol.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--smol".to_string());
+        args.push(smol.to_string());
+    }
+    if let Some(slow) = opts.slow.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--slow".to_string());
+        args.push(slow.to_string());
+    }
+    if let Some(plan) = opts.plan.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--plan".to_string());
+        args.push(plan.to_string());
+    }
+    if let Some(preset) = opts.preset.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--preset".to_string());
+        args.push(preset.to_string());
+    }
+    if let Some(thinking) = opts.thinking.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--thinking".to_string());
+        args.push(thinking.to_string());
+    }
+    if opts.no_lsp.unwrap_or(false) {
+        args.push("--no-lsp".to_string());
+    }
+    if opts.no_pty.unwrap_or(false) {
+        args.push("--no-pty".to_string());
+    }
+    if opts.offline.unwrap_or(false) {
+        args.push("--offline".to_string());
+    }
+    if let Some(profile) = opts.profile.as_deref().filter(|s| !s.trim().is_empty()) {
+        args.push("--profile".to_string());
+        args.push(profile.to_string());
+    }
+    if let Some(import_from) = opts.import_from.as_deref() {
+        match import_from {
+            "claude" => args.push("--from-claude".to_string()),
+            "codex" => args.push("--from-codex".to_string()),
+            "agy" => args.push("--from-agy".to_string()),
+            _ => {}
+        }
+    }
+
+    args
 }
 
 impl OmpManager {
@@ -105,60 +177,11 @@ impl OmpManager {
             .ok_or_else(|| "Could not locate `omp` binary. Install Oh My Pi or configure its path in Settings.".to_string())?;
 
         let mut cmd = Command::new(&binary);
-        cmd.arg("--mode").arg("rpc-ui");
+        cmd.args(build_omp_args(&opts));
 
         let cwd_path = PathBuf::from(&opts.cwd);
         if cwd_path.exists() {
-            cmd.arg("--cwd").arg(&opts.cwd);
             cmd.current_dir(&cwd_path);
-        }
-
-        if let Some(resume) = opts.resume.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--resume").arg(resume);
-        }
-        if let Some(model) = opts.model.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--model").arg(model);
-        }
-        if let Some(smol) = opts.smol.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--smol").arg(smol);
-        }
-        if let Some(slow) = opts.slow.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--slow").arg(slow);
-        }
-        if let Some(plan) = opts.plan.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--plan").arg(plan);
-        }
-        if let Some(preset) = opts.preset.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--preset").arg(preset);
-        }
-        if let Some(thinking) = opts.thinking.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--thinking").arg(thinking);
-        }
-        if opts.no_lsp.unwrap_or(false) {
-            cmd.arg("--no-lsp");
-        }
-        if opts.no_pty.unwrap_or(false) {
-            cmd.arg("--no-pty");
-        }
-        if opts.offline.unwrap_or(false) {
-            cmd.arg("--offline");
-        }
-        if let Some(profile) = opts.profile.as_deref().filter(|s| !s.trim().is_empty()) {
-            cmd.arg("--profile").arg(profile);
-        }
-        if let Some(import_from) = opts.import_from.as_deref() {
-            match import_from {
-                "claude" => {
-                    cmd.arg("--from-claude");
-                }
-                "codex" => {
-                    cmd.arg("--from-codex");
-                }
-                "agy" => {
-                    cmd.arg("--from-agy");
-                }
-                _ => {}
-            }
         }
 
         // Augment PATH so GUI launches on macOS/Linux still see Homebrew, ~/.local/bin, etc.
@@ -199,6 +222,7 @@ impl OmpManager {
             .take()
             .ok_or_else(|| "Failed to attach stderr to omp process".to_string())?;
 
+        let generation = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let child_arc = Arc::new(Mutex::new(child));
         let stdin_arc = Arc::new(Mutex::new(stdin));
 
@@ -207,6 +231,7 @@ impl OmpManager {
             guard.insert(
                 opts.instance_id.clone(),
                 OmpProcess {
+                    generation,
                     stdin: stdin_arc,
                     child: child_arc.clone(),
                     cwd: opts.cwd.clone(),
@@ -214,14 +239,26 @@ impl OmpManager {
             );
         }
 
-        // Spawn stdout NDJSON reader with chunk reassembly support
+        // Spawn stdout NDJSON reader with chunk reassembly + stale-generation guard
         let app_stdout = app.clone();
         let instance_stdout = opts.instance_id.clone();
+        let procs_stdout = self.processes.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             let mut chunk_buffers: HashMap<String, Vec<Option<String>>> = HashMap::new();
 
             while let Ok(Some(line)) = reader.next_line().await {
+                let is_current = {
+                    let guard = procs_stdout.lock().await;
+                    guard
+                        .get(&instance_stdout)
+                        .map(|p| p.generation == generation)
+                        .unwrap_or(false)
+                };
+                if !is_current {
+                    break;
+                }
+
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -283,26 +320,53 @@ impl OmpManager {
                 }
             }
 
+            // Reap the child cleanly and only emit `omp-exit` if this generation is still active
             let exit_code = {
                 let mut child = child_arc.lock().await;
-                child.try_wait().ok().flatten().and_then(|s| s.code())
+                child.wait().await.ok().and_then(|s| s.code())
             };
-            let _ = app_stdout.emit(
-                "omp-exit",
-                OmpExitPayload {
-                    instance_id: instance_stdout,
-                    code: exit_code,
-                    reason: "omp stdout closed".to_string(),
-                },
-            );
+            let should_emit_exit = {
+                let mut guard = procs_stdout.lock().await;
+                if guard
+                    .get(&instance_stdout)
+                    .map(|p| p.generation == generation)
+                    .unwrap_or(false)
+                {
+                    guard.remove(&instance_stdout);
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_emit_exit {
+                let _ = app_stdout.emit(
+                    "omp-exit",
+                    OmpExitPayload {
+                        instance_id: instance_stdout,
+                        code: exit_code,
+                        reason: "omp process exited".to_string(),
+                    },
+                );
+            }
         });
 
-        // Spawn stderr reader
+        // Spawn stderr reader with stale-generation guard
         let app_stderr = app;
         let instance_stderr = opts.instance_id.clone();
+        let procs_stderr = self.processes.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = reader.next_line().await {
+                let is_current = {
+                    let guard = procs_stderr.lock().await;
+                    guard
+                        .get(&instance_stderr)
+                        .map(|p| p.generation == generation)
+                        .unwrap_or(false)
+                };
+                if !is_current {
+                    break;
+                }
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
                     let _ = app_stderr.emit(
@@ -508,5 +572,141 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("No active omp process"));
+    }
+
+    #[test]
+    fn build_omp_args_maps_all_cli_flags_accurately() {
+        let tmp = std::env::temp_dir();
+        let opts = OmpStartOptions {
+            instance_id: "tab-1".to_string(),
+            cwd: tmp.to_string_lossy().to_string(),
+            omp_path: None,
+            resume: Some("/tmp/session.jsonl".to_string()),
+            model: Some("anthropic/claude-sonnet-4-6".to_string()),
+            smol: Some("anthropic/claude-haiku-4-5".to_string()),
+            slow: Some("anthropic/claude-opus-4-6".to_string()),
+            plan: Some("openai/o3".to_string()),
+            preset: Some("fast".to_string()),
+            thinking: Some("high".to_string()),
+            no_lsp: Some(true),
+            no_pty: Some(true),
+            offline: Some(true),
+            profile: Some("work".to_string()),
+            import_from: Some("claude".to_string()),
+            extra_env: None,
+        };
+        let args = build_omp_args(&opts);
+        assert_eq!(&args[0..2], &["--mode", "rpc-ui"]);
+        assert!(args.windows(2).any(|w| w == ["--cwd", tmp.to_string_lossy().as_ref()]));
+        assert!(args.windows(2).any(|w| w == ["--resume", "/tmp/session.jsonl"]));
+        assert!(args.windows(2).any(|w| w == ["--model", "anthropic/claude-sonnet-4-6"]));
+        assert!(args.windows(2).any(|w| w == ["--smol", "anthropic/claude-haiku-4-5"]));
+        assert!(args.windows(2).any(|w| w == ["--slow", "anthropic/claude-opus-4-6"]));
+        assert!(args.windows(2).any(|w| w == ["--plan", "openai/o3"]));
+        assert!(args.windows(2).any(|w| w == ["--preset", "fast"]));
+        assert!(args.windows(2).any(|w| w == ["--thinking", "high"]));
+        assert!(args.contains(&"--no-lsp".to_string()));
+        assert!(args.contains(&"--no-pty".to_string()));
+        assert!(args.contains(&"--offline".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--profile", "work"]));
+        assert!(args.contains(&"--from-claude".to_string()));
+    }
+
+    #[tokio::test]
+    async fn live_omp_rpc_ui_end_to_end_roundtrip() {
+        let Some(binary) = resolve_omp_binary(None) else {
+            // Skip gracefully on CI machines without `omp` installed
+            return;
+        };
+        let tmp = std::env::temp_dir();
+        let mut cmd = Command::new(&binary);
+        cmd.args(["--mode", "rpc-ui", "--no-session", "--cwd"])
+            .arg(&tmp)
+            .env("PATH", augmented_path())
+            .env("ANTHROPIC_API_KEY", "sk-ant-sangi-backend-test")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut child = cmd.spawn().expect("failed to spawn real omp binary");
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout).lines();
+
+        // 1. Wait for `ready` handshake from real `omp`
+        let mut saw_ready = false;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while tokio::time::Instant::now() < deadline {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), reader.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
+                        if val.get("type").and_then(|v| v.as_str()) == Some("ready") {
+                            saw_ready = true;
+                            break;
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+        assert!(saw_ready, "Expected `ready` event from real omp --mode rpc-ui");
+
+        // 2. Send core Sangi-omj RPC commands and assert real responses
+        let commands = [
+            serde_json::json!({"id": "t_state", "type": "get_state"}),
+            serde_json::json!({"id": "t_models", "type": "get_available_models"}),
+            serde_json::json!({"id": "t_stats", "type": "get_session_stats"}),
+            serde_json::json!({"id": "t_name", "type": "set_session_name", "name": "Sangi Live Test"}),
+            serde_json::json!({"id": "t_bash", "type": "bash", "command": "echo SANGI_OMP_BACKEND_OK"}),
+        ];
+        for c in &commands {
+            let line = format!("{}\n", c);
+            stdin.write_all(line.as_bytes()).await.unwrap();
+        }
+        stdin.flush().await.unwrap();
+
+        let mut responses: HashMap<String, Value> = HashMap::new();
+        let resp_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while responses.len() < commands.len() && tokio::time::Instant::now() < resp_deadline {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), reader.next_line()).await {
+                Ok(Ok(Some(line))) => {
+                    if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
+                        if val.get("type").and_then(|v| v.as_str()) == Some("response") {
+                            if let Some(id) = val.get("id").and_then(|v| v.as_str()) {
+                                responses.insert(id.to_string(), val);
+                            }
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+
+        assert_eq!(responses.get("t_state").and_then(|v| v.get("success")).and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(responses.get("t_models").and_then(|v| v.get("success")).and_then(|v| v.as_bool()), Some(true));
+        assert!(
+            responses
+                .get("t_models")
+                .and_then(|v| v.get("data"))
+                .and_then(|v| v.get("models"))
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false),
+            "Expected non-empty model list from real omp"
+        );
+        assert_eq!(responses.get("t_stats").and_then(|v| v.get("success")).and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(responses.get("t_name").and_then(|v| v.get("success")).and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(responses.get("t_bash").and_then(|v| v.get("success")).and_then(|v| v.as_bool()), Some(true));
+        let bash_out = responses
+            .get("t_bash")
+            .and_then(|v| v.get("data"))
+            .and_then(|v| v.get("output"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        assert!(bash_out.contains("SANGI_OMP_BACKEND_OK"), "Unexpected bash output: {}", bash_out);
     }
 }

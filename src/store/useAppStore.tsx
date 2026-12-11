@@ -445,6 +445,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [sendRawRpc]
   );
 
+  const eventsReadyRef = useRef<Promise<void>>(Promise.resolve());
+
   const bootTabOmp = useCallback(
     async (
       tabId: string,
@@ -461,6 +463,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }));
 
       try {
+        // Ensure Tauri `omp-event` listeners are attached before spawning `omp`
+        await eventsReadyRef.current;
         const s = settingsRef.current;
         const detect = await ompStartSession({
           instanceId: tabId,
@@ -497,6 +501,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cleanup: (() => void) | undefined;
     let mounted = true;
+    let resolveReady: (() => void) | undefined;
+    eventsReadyRef.current = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
 
     subscribeOmpEvents(
       (env) => {
@@ -578,9 +586,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
           if (command === "get_state" && data) {
             const stateData = data as unknown as OmpSessionState;
+            const sessionName =
+              typeof stateData.sessionName === "string" && stateData.sessionName.trim()
+                ? stateData.sessionName.trim()
+                : null;
             updateTab(tabId, (t) => ({
               ...t,
               ompState: stateData,
+              title: sessionName ?? t.title,
               todoPhases: Array.isArray(stateData.todoPhases)
                 ? stateData.todoPhases
                 : t.todoPhases,
@@ -902,7 +915,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const method = String(ev.method ?? "");
           const id = String(ev.id ?? makeId("ui"));
 
-          if (method === "setWidget" || method === "setStatus" || method === "setTitle") {
+          if (
+            method === "setWidget" ||
+            method === "setStatus" ||
+            method === "setTitle" ||
+            method === "setWorkingMessage" ||
+            method === "setHeader" ||
+            method === "setFooter" ||
+            method === "setToolsExpanded" ||
+            method === "setEditorComponent"
+          ) {
             if (method === "setTitle" && typeof ev.title === "string") {
               updateTab(tabId, (t) => ({ ...t, title: ev.title as string }));
             }
@@ -1005,11 +1027,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }));
       }
     ).then((fn) => {
-      cleanup = fn;
+      if (!mounted) {
+        fn();
+      } else {
+        cleanup = fn;
+      }
+      resolveReady?.();
     });
 
     return () => {
       mounted = false;
+      resolveReady?.();
       cleanup?.();
     };
   }, [appendLog, refreshGitForTab, refreshSessions, requestSyncState, sendRawRpc, updateTab]);
@@ -1525,8 +1553,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         await sendRawRpc(tabId, {
           id: makeId("ren"),
-          type: "prompt",
-          message: `/rename ${clean}`,
+          type: "set_session_name",
+          name: clean,
         });
       } catch {
         // local rename already applied

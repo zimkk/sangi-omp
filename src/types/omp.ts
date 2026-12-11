@@ -115,6 +115,7 @@ export interface OmpSessionState {
   isStreaming?: boolean;
   isCompacting?: boolean;
   sessionId?: string;
+  sessionName?: string | null;
   autoCompactionEnabled?: boolean;
   queuedMessageCount?: number;
   todoPhases?: TodoPhase[];
