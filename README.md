@@ -12,14 +12,15 @@
 *Zero Electron bloat. Multi-tab parallel `omp` agents, multi-provider OAuth + Local LLMs, VS Code–grade Git Source Control, native PTY terminals, and MCP & Skills management — powered by Rust, Tauri v2, React 19, and Bun.*
 
 <p>
-  <a href="https://github.com/zimkk/sangi-omp/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zimkk/sangi-omp/ci.yml?style=flat-square&label=CI&color=e86f4a" alt="CI Status" /></a>
+  <a href="https://github.com/zimkk/sangi-omp/releases/latest"><img src="https://img.shields.io/github/v/release/zimkk/sangi-omp?style=flat-square&label=Download&color=e86f4a" alt="Latest Release" /></a>
+  <a href="https://github.com/zimkk/sangi-omp/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zimkk/sangi-omp/ci.yml?style=flat-square&label=CI&color=34d399" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Rust-Tauri%20v2-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust + Tauri v2" />
   <img src="https://img.shields.io/badge/Runtime-Bun-f9f1e1?style=flat-square&logo=bun&logoColor=black" alt="Bun" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-26232b?style=flat-square" alt="Cross-platform" />
 </p>
 
-[Features](#-features) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Providers & Local LLMs](#-providers--local-llms) · [Shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [Contributing](./CONTRIBUTING.md)
+[Download](#-download--install) · [Features](#-features) · [Architecture](#-architecture) · [Build from Source](#-build-from-source) · [Providers & Local LLMs](#-providers--local-llms) · [Shortcuts](#%EF%B8%8F-keyboard-shortcuts)
 
 </div>
 
@@ -80,7 +81,24 @@ flowchart LR
 
 ---
 
-## 🚀 Quick Start
+## 📦 Download & Install
+
+Grab the latest prebuilt native installer from **[GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest)**:
+
+| Platform | Installer |
+| :--- | :--- |
+| **macOS (Apple Silicon M1–M5)** | `Sangi-omp_*_aarch64.dmg` |
+| **macOS (Intel)** | `Sangi-omp_*_x64.dmg` |
+| **Windows (x64)** | `Sangi-omp_*_x64_en-US.msi` / `*-setup.exe` |
+| **Linux (x64)** | `Sangi-omp_*.AppImage` / `.deb` |
+
+> **macOS unsigned app note:** After dragging **Sangi-omp.app** to `/Applications`, run `xattr -cr /Applications/Sangi-omp.app` once if Gatekeeper warns about an unidentified developer.
+
+> **Requirement:** Make sure [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi) is installed (`~/.local/bin/omp` or on your `PATH`).
+
+---
+
+## 🚀 Build from Source
 
 ### Prerequisites
 
