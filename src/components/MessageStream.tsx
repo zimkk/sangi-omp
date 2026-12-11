@@ -15,7 +15,7 @@ import { useApp } from "../store/useAppStore";
 import { MarkdownView } from "./MarkdownView";
 import { ToolCallCard } from "./ToolCallCard";
 import { ExtensionUiCard } from "./ExtensionUiCard";
-import { SangiMark } from "./TitleBar";
+import { SangiVoxelLogo, VoxelWatermark } from "./SangiLogo";
 import { baseName, formatDuration } from "../lib/format";
 
 function renderUserTextWithMentions(text: string) {
@@ -25,7 +25,11 @@ function renderUserTextWithMentions(text: string) {
       return (
         <span
           key={idx}
-          className="mx-0.5 inline-flex items-center rounded-md bg-[var(--bg-surface-active)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-primary)]"
+          className="mx-0.5 inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[12px]"
+          style={{
+            backgroundColor: "var(--brand-soft)",
+            color: "var(--brand)",
+          }}
         >
           {part}
         </span>
@@ -63,10 +67,19 @@ function ThinkingBlock({
             {formatDuration(durationMs)}
           </span>
         )}
-        {isStreaming && <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.7} />}
+        {isStreaming && (
+          <Loader2
+            className="h-3 w-3 animate-spin"
+            style={{ color: "var(--brand)" }}
+            strokeWidth={1.8}
+          />
+        )}
       </button>
       {open && (
-        <div className="mt-1.5 max-h-64 overflow-y-auto border-l border-[var(--border-default)] pl-3.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-[var(--text-muted)]">
+        <div
+          className="mt-1.5 max-h-64 overflow-y-auto border-l pl-3.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-[var(--text-muted)]"
+          style={{ borderColor: "var(--border-strong)" }}
+        >
           {thinking}
         </div>
       )}
@@ -129,11 +142,14 @@ export function MessageStream() {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Animated faded isometric voxel watermark loop on the chat background */}
+      <VoxelWatermark isStreaming={Boolean(ompState.isStreaming)} />
+
       {/* Subtle inline Todo progress strip */}
       {flatTodos.length > 0 && (
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-5 py-2">
+        <div className="relative z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/85 px-5 py-2 backdrop-blur-sm">
           <div className="mx-auto flex max-w-[760px] flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
-            <span className="tabular-nums font-mono text-[11px] text-[var(--text-muted)]">
+            <span className="tabular-nums font-mono text-[11px]" style={{ color: "var(--brand)" }}>
               {flatTodos.filter((t) => t.status === "completed").length}/{flatTodos.length} tasks
             </span>
             {flatTodos.slice(0, 4).map((t, i) => (
@@ -141,7 +157,11 @@ export function MessageStream() {
                 {t.status === "completed" ? (
                   <CheckCircle2 className="h-3 w-3 text-[var(--status-green)]" strokeWidth={1.75} />
                 ) : t.status === "in_progress" ? (
-                  <Loader2 className="h-3 w-3 animate-spin text-[var(--status-amber)]" strokeWidth={1.75} />
+                  <Loader2
+                    className="h-3 w-3 animate-spin"
+                    style={{ color: "var(--brand)" }}
+                    strokeWidth={1.75}
+                  />
                 ) : (
                   <Circle className="h-3 w-3 text-[var(--text-muted)]" strokeWidth={1.75} />
                 )}
@@ -154,15 +174,16 @@ export function MessageStream() {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-6 py-8">
+      <div className="relative z-10 flex-1 overflow-y-auto px-6 py-8">
         <div className="mx-auto max-w-[760px]">
           {entries.length === 0 && pendingUiRequests.length === 0 ? (
-            /* Serene, editorial Claude Desktop / Vercel empty state */
+            /* Sangi-omj branded serene empty state */
             <div className="flex min-h-[58vh] flex-col items-center justify-center text-center">
-              <SangiMark className="mb-4 h-7 w-7 text-[var(--text-primary)] opacity-90" />
+              <SangiVoxelLogo className="mb-3.5 h-12 w-12" animated />
 
               <h1 className="text-[22px] font-medium tracking-[-0.03em] text-[var(--text-primary)]">
-                What are we building?
+                What are we building,{" "}
+                <span style={{ color: "var(--brand)" }}>sangi</span>?
               </h1>
 
               <p className="mt-1.5 text-[13px] text-[var(--text-muted)]">
@@ -175,9 +196,8 @@ export function MessageStream() {
                 ) : null}
               </p>
 
-              {/* Single crisp action card ONLY if omp needs sign-in / model */}
               {connectionStatus === "error" && connectionError ? (
-                <div className="mt-7 w-full max-w-[440px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4 text-left">
+                <div className="mt-7 w-full max-w-[440px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/90 p-4 text-left backdrop-blur-sm">
                   <div className="text-[13px] font-medium text-[var(--text-primary)]">
                     Connect a model account to begin
                   </div>
@@ -209,7 +229,7 @@ export function MessageStream() {
                       key={item.label}
                       type="button"
                       onClick={() => void sendPrompt(item.prompt)}
-                      className="rounded-full border border-[var(--border-subtle)] bg-transparent px-3.5 py-1.5 text-[12.5px] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3.5 py-1.5 text-[12.5px] text-[var(--text-secondary)] backdrop-blur-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--brand-soft)] hover:text-[var(--text-primary)]"
                     >
                       {item.label}
                     </button>
@@ -218,13 +238,12 @@ export function MessageStream() {
               )}
             </div>
           ) : (
-            /* Single-axis editorial Claude Code thread */
             <div className="space-y-7">
               {entries.map((entry) => {
                 if (entry.kind === "user") {
                   return (
                     <div key={entry.id} className="group">
-                      <div className="rounded-xl bg-[var(--bg-user-msg)] px-4 py-3 text-[14px] leading-relaxed whitespace-pre-wrap text-[var(--text-primary)]">
+                      <div className="rounded-xl border border-[var(--brand)]/15 bg-[var(--bg-user-msg)] px-4 py-3 text-[14px] leading-relaxed whitespace-pre-wrap text-[var(--text-primary)] backdrop-blur-xs">
                         {entry.images && entry.images.length > 0 && (
                           <div className="mb-2.5 flex flex-wrap gap-2">
                             {entry.images.map((img, i) => (
@@ -272,10 +291,10 @@ export function MessageStream() {
                   return (
                     <div
                       key={entry.id}
-                      className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]"
+                      className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]/95 backdrop-blur-xs"
                     >
                       <div className="flex items-center gap-1.5 border-b border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[11px] text-[var(--text-muted)]">
-                        <Terminal className="h-3 w-3" strokeWidth={1.65} />
+                        <Terminal className="h-3 w-3" style={{ color: "var(--brand)" }} strokeWidth={1.7} />
                         <span>{entry.command || "output"}</span>
                       </div>
                       <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap p-3.5 font-mono text-[12px] leading-relaxed text-[var(--text-secondary)]">
@@ -296,7 +315,7 @@ export function MessageStream() {
                             ? "var(--status-red)"
                             : entry.level === "warn"
                               ? "var(--status-amber)"
-                              : "var(--border-default)",
+                              : "var(--brand)",
                       }}
                     >
                       {entry.text}
@@ -304,7 +323,7 @@ export function MessageStream() {
                   );
                 }
 
-                // Assistant turn — pure editorial output, zero repetitive chrome
+                // Assistant turn
                 return (
                   <div key={entry.id} className="group pl-0.5">
                     {entry.thinking && (
@@ -332,8 +351,8 @@ export function MessageStream() {
                       entry.toolCalls.length === 0 &&
                       !entry.thinking && (
                         <div className="flex items-center gap-2 py-1 text-[13px] text-[var(--text-muted)]">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--text-secondary)]" />
-                          <span>Working…</span>
+                          <SangiVoxelLogo className="h-4 w-4" animated />
+                          <span>Thinking…</span>
                         </div>
                       )
                     )}
@@ -376,7 +395,6 @@ export function MessageStream() {
                 );
               })}
 
-              {/* Interactive rpc-ui approval / ask cards */}
               {pendingUiRequests.map((req) => (
                 <ExtensionUiCard
                   key={req.id}

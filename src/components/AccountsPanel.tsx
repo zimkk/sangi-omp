@@ -29,6 +29,10 @@ import {
   subscribePtyEvents,
   writeModelsYml,
 } from "../lib/tauri";
+import {
+  SANGI_TERM_THEME_DARK,
+  SANGI_TERM_THEME_LIGHT,
+} from "./TerminalDrawer";
 import type { LocalLlmServerInfo, ProvidersStatusResult } from "../types/omp";
 
 const SUBSCRIPTION_PROVIDERS = [
@@ -90,14 +94,13 @@ function EmbeddedLoginTerminal({
 
     const term = new XTerm({
       cursorBlink: true,
+      cursorStyle: "bar",
+      cursorWidth: 2,
       fontSize: 12,
-      lineHeight: 1.4,
+      lineHeight: 1.45,
       fontFamily:
         '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-      theme:
-        theme === "dark"
-          ? { background: "#000000", foreground: "#ededed", cursor: "#ffffff" }
-          : { background: "#fafafa", foreground: "#171717", cursor: "#171717" },
+      theme: theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);

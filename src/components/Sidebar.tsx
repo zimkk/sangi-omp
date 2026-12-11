@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { baseName, formatRelativeTime } from "../lib/format";
-import { SangiMark } from "./TitleBar";
+import { SangiVoxelLogo } from "./SangiLogo";
 
 export function Sidebar() {
   const {
@@ -68,21 +68,26 @@ export function Sidebar() {
   }, [pinnedSessions, query, savedSessions]);
 
   return (
-    <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] select-none">
-      {/* Minimal Brand + New Session Trigger */}
-      <div className="flex items-center justify-between px-3.5 pt-3 pb-2">
+    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] select-none">
+      {/* Branded Isometric Voxel Header */}
+      <div className="flex items-center justify-between px-3.5 pt-3 pb-2.5">
         <div className="flex items-center gap-2">
-          <SangiMark className="h-4 w-4 text-[var(--text-primary)]" />
-          <span className="text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Sangi-omj
-          </span>
+          <SangiVoxelLogo className="h-[22px] w-[22px] shrink-0" />
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[13.5px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+              Sangi
+            </span>
+            <span className="font-mono text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+              omj
+            </span>
+          </div>
         </div>
 
         <button
           type="button"
           onClick={() => void openNewTab()}
           title="New session tab (⌘T)"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--brand-soft)] hover:text-[var(--brand)]"
         >
           <SquarePen className="h-[14px] w-[14px]" strokeWidth={1.7} />
         </button>
@@ -139,7 +144,7 @@ export function Sidebar() {
                     >
                       <span className="truncate">{baseName(ws)}</span>
                     </button>
-                    {active && <Check className="h-3 w-3 shrink-0 text-[var(--text-primary)]" />}
+                    {active && <Check className="h-3 w-3 shrink-0" style={{ color: "var(--brand)" }} />}
                     {!active && workspaces.length > 1 && (
                       <button
                         type="button"
@@ -170,7 +175,7 @@ export function Sidebar() {
         )}
       </div>
 
-      {/* Subtle Session Search */}
+      {/* Subtle Thread Search */}
       <div className="px-2.5 pb-2">
         <div className="relative">
           <Search
@@ -182,12 +187,12 @@ export function Sidebar() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search threads"
-            className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition focus:bg-[var(--bg-subtle)] focus:ring-1 focus:ring-[var(--border-default)]"
+            className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition focus:bg-[var(--bg-subtle)] focus:ring-1 focus:ring-[var(--border-strong)]"
           />
         </div>
       </div>
 
-      {/* Clean Chronological Threads List */}
+      {/* Threads List */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2">
         <div className="mb-1 flex items-center justify-between px-2 pt-1">
           <span className="text-[11px] font-medium text-[var(--text-muted)]">Threads</span>
@@ -211,12 +216,18 @@ export function Sidebar() {
               return (
                 <div
                   key={sess.path}
-                  className={`group flex flex-col rounded-lg px-2 py-1.5 transition ${
+                  className={`group relative flex flex-col rounded-lg px-2 py-1.5 transition ${
                     isActive
                       ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   }`}
                 >
+                  {isActive && (
+                    <span
+                      className="pointer-events-none absolute top-2 bottom-2 left-0 w-[2px] rounded-full"
+                      style={{ backgroundColor: "var(--brand)" }}
+                    />
+                  )}
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -224,7 +235,7 @@ export function Sidebar() {
                       className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                     >
                       {isPinned && (
-                        <Pin className="h-2.5 w-2.5 shrink-0 text-[var(--text-muted)]" />
+                        <Pin className="h-2.5 w-2.5 shrink-0" style={{ color: "var(--brand)" }} />
                       )}
                       <span className="truncate text-[12.5px] leading-snug">{sess.title}</span>
                     </button>
@@ -271,7 +282,7 @@ export function Sidebar() {
         </div>
       </div>
 
-      {/* Quiet Bottom Navigation Rows (Linear / Vercel style) */}
+      {/* Bottom Utility Rows */}
       <div className="space-y-0.5 border-t border-[var(--border-subtle)] px-2 py-2">
         <button
           type="button"
@@ -286,7 +297,10 @@ export function Sidebar() {
             <span>Source Control</span>
           </span>
           {gitStatus.files.length > 0 && (
-            <span className="tabular-nums font-mono text-[11px] text-[var(--text-muted)]">
+            <span
+              className="tabular-nums font-mono text-[11px]"
+              style={{ color: "var(--brand)" }}
+            >
               {gitStatus.files.length}
             </span>
           )}
@@ -308,14 +322,14 @@ export function Sidebar() {
                 connectionStatus === "ready"
                   ? "var(--status-green)"
                   : connectionStatus === "error"
-                    ? "var(--status-amber)"
+                    ? "var(--brand)"
                     : "var(--text-muted)",
             }}
           />
         </button>
       </div>
 
-      {/* Ultra-quiet Micro Footer */}
+      {/* Micro Footer */}
       <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5">
         <span className="truncate font-mono text-[10.5px] text-[var(--text-muted)]">
           {ompDetectInfo?.version || "omp"}

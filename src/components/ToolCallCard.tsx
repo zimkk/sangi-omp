@@ -69,7 +69,8 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
       >
         {tool.status === "running" ? (
           <Loader2
-            className="h-3 w-3 shrink-0 animate-spin text-[var(--status-amber)]"
+            className="h-3 w-3 shrink-0 animate-spin"
+            style={{ color: "var(--brand)" }}
             strokeWidth={2}
           />
         ) : (

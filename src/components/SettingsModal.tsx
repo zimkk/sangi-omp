@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { CheckCircle2, RefreshCw, X, XCircle } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { ompDetect } from "../lib/tauri";
+import { SangiVoxelLogo } from "./SangiLogo";
 import type { OmpDetectResult } from "../types/omp";
 
 export function SettingsModal() {
@@ -46,13 +47,16 @@ export function SettingsModal() {
         className="w-full max-w-[540px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
-          <div>
-            <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Sangi-omj Settings
-            </h2>
-            <p className="text-[11.5px] text-[var(--text-muted)]">
-              Configure how Sangi-omj launches your local Oh My Pi (omp) harness.
-            </p>
+          <div className="flex items-center gap-2.5">
+            <SangiVoxelLogo className="h-6 w-6 shrink-0" />
+            <div>
+              <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                Sangi-omj Settings
+              </h2>
+              <p className="text-[11.5px] text-[var(--text-muted)]">
+                Configure your local Oh My Pi (omp) harness and runtime.
+              </p>
+            </div>
           </div>
           <button
             type="button"

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useApp, type ManagementTab } from "../store/useAppStore";
 import { AccountsPanel } from "./AccountsPanel";
+import { SangiVoxelLogo } from "./SangiLogo";
 import {
   createSkill,
   deleteMcpServer,
@@ -239,12 +240,15 @@ export function ManagementHub() {
       >
         {/* Left Navigation Rail */}
         <div className="flex w-52 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
-          <div className="px-2 pb-3">
-            <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-              Control Center
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)]">
-              Claude Code · OMP · AGY
+          <div className="flex items-center gap-2 px-2 pb-3">
+            <SangiVoxelLogo className="h-5 w-5 shrink-0" />
+            <div>
+              <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                Sangi Control
+              </div>
+              <div className="text-[10.5px] text-[var(--text-muted)]">
+                omp · local · git
+              </div>
             </div>
           </div>
 

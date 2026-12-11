@@ -15,15 +15,6 @@ import {
 import { useApp } from "../store/useAppStore";
 import { formatTokens } from "../lib/format";
 
-export function SangiMark({ className = "h-4 w-4" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <path d="M12 3.5L21 19.5H3L12 3.5Z" fill="currentColor" />
-      <circle cx="12" cy="14.5" r="2.1" fill="var(--bg-canvas)" />
-    </svg>
-  );
-}
-
 export function TitleBar() {
   const {
     sidebarOpen,
@@ -78,7 +69,7 @@ export function TitleBar() {
       data-tauri-drag-region
       className="relative flex h-[42px] shrink-0 select-none items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] pr-2.5"
     >
-      {/* Left: macOS traffic lights clearance + Sidebar toggle + Integrated Tabs */}
+      {/* Left: macOS traffic lights clearance + Sidebar toggle + Integrated Branded Tabs */}
       <div className="flex min-w-0 flex-1 items-center gap-1 pl-[76px]" data-tauri-drag-region>
         <button
           type="button"
@@ -95,7 +86,7 @@ export function TitleBar() {
 
         <div className="mx-1 h-3.5 w-[1px] shrink-0 bg-[var(--border-subtle)]" />
 
-        {/* Integrated Minimal Session Tabs */}
+        {/* Integrated Minimal Session Tabs with Ember active bar */}
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto py-1">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
@@ -104,12 +95,18 @@ export function TitleBar() {
             return (
               <div
                 key={tab.id}
-                className={`group flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition ${
+                className={`group relative flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition ${
                   active
-                    ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)] font-medium"
+                    ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-secondary)]"
                 }`}
               >
+                {active && (
+                  <span
+                    className="pointer-events-none absolute right-2.5 bottom-0 left-2.5 h-[1.5px] rounded-full"
+                    style={{ backgroundColor: "var(--brand)" }}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => switchTab(tab.id)}
@@ -118,7 +115,11 @@ export function TitleBar() {
                   {hasApproval ? (
                     <ShieldAlert className="h-3 w-3 shrink-0 text-[var(--status-amber)]" strokeWidth={1.8} />
                   ) : streaming ? (
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--text-primary)]" strokeWidth={1.8} />
+                    <Loader2
+                      className="h-3 w-3 shrink-0 animate-spin"
+                      style={{ color: "var(--brand)" }}
+                      strokeWidth={1.9}
+                    />
                   ) : tab.isWorktree ? (
                     <GitBranch className="h-3 w-3 shrink-0 text-[var(--status-blue)]" strokeWidth={1.7} />
                   ) : (
@@ -163,7 +164,7 @@ export function TitleBar() {
         </div>
       </div>
 
-      {/* Right: Quiet, minimal ghost action icons */}
+      {/* Right: Quiet ghost controls */}
       <div className="flex shrink-0 items-center gap-0.5 pl-2">
         {gitStatus.isGitRepo && gitStatus.branch && (
           <div className="relative flex items-center">
@@ -179,7 +180,7 @@ export function TitleBar() {
               <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
               <span className="max-w-[110px] truncate">{gitStatus.branch}</span>
               {gitStatus.files.length > 0 && (
-                <span className="tabular-nums text-[11px] text-[var(--status-amber)]">
+                <span className="tabular-nums text-[11px]" style={{ color: "var(--brand)" }}>
                   {gitStatus.files.length}
                 </span>
               )}
@@ -289,10 +290,10 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => setTerminalOpen((v) => !v)}
-          title="Toggle terminal (⌘J)"
+          title="Toggle Sangi terminal (⌘J)"
           className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
             terminalOpen
-              ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+              ? "bg-[var(--brand-soft)] text-[var(--brand)]"
               : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           }`}
         >
