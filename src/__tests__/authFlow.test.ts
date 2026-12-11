@@ -114,7 +114,7 @@ describe("LoginFlowController (OAuth anti-spam state machine)", () => {
 
   test("records non-zero exit code as failed and prevents duplicate error callbacks", () => {
     const ctrl = new LoginFlowController();
-    const run = ctrl.startLogin("google-gemini-cli");
+    const run = ctrl.startLogin("google-ai-ultra");
     expect(ctrl.claimSpawn(run.runId)).toBe(true);
 
     const res = ctrl.completeRun(run.runId, 1);

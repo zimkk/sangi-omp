@@ -585,40 +585,71 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         local_models: Vec::new(),
     });
 
-    // 3. Google Gemini CLI / Antigravity
-    let gemini_bin = find_cli_on_path("gemini").or_else(|| find_cli_on_path("agy"));
+    // 3. Google AI Ultra (Gemini OAuth)
+    let gemini_bin = find_cli_on_path("gemini");
     let gemini_signed = home
         .as_ref()
-        .map(|h| {
-            any_path_exists(&[
-                h.join(".gemini").join("oauth_creds.json"),
-                h.join(".gemini").join("antigravity"),
-            ])
-        })
+        .map(|h| any_path_exists(&[h.join(".gemini").join("oauth_creds.json")]))
         .unwrap_or(false);
     let gemini_omp = omp_map
-        .get("google-gemini-cli")
-        .or_else(|| omp_map.get("google-antigravity"))
+        .get("google-ai-ultra")
         .or_else(|| omp_map.get("google"))
+        .or_else(|| omp_map.get("google-gemini-cli"))
         .copied();
     agents.push(DetectedAgentInfo {
-        id: "gemini".to_string(),
-        name: "Google Gemini / Antigravity".to_string(),
+        id: "google-ai-ultra".to_string(),
+        name: "Google AI Ultra (Gemini)".to_string(),
         kind: "subscription".to_string(),
         installed: gemini_bin.is_some() || gemini_signed || gemini_omp.is_some(),
         signed_in_locally: gemini_signed || gemini_omp.is_some(),
         linked_in_omp: gemini_omp.is_some(),
         model_count: gemini_omp.map(|p| p.model_count).unwrap_or(0),
         default_selector: gemini_omp.and_then(|p| p.default_selector.clone()),
-        omp_login_provider: Some("google-gemini-cli".to_string()),
-        import_source: Some("agy".to_string()),
+        omp_login_provider: Some("google-ai-ultra".to_string()),
+        import_source: None,
         binary_path: gemini_bin,
         status_summary: if let Some(p) = gemini_omp {
             format!("Connected in omp · {} models ready", p.model_count)
         } else if gemini_signed {
-            "Google / Antigravity profile detected locally".to_string()
+            "Google credentials detected locally — sign in via Google OAuth".to_string()
         } else {
-            "Sign in with Google account".to_string()
+            "Sign in with Google account (no CLI required)".to_string()
+        },
+        local_base_url: None,
+        local_models: Vec::new(),
+    });
+
+    // 4. Antigravity CLI (AGY over ACP)
+    let agy_bin = find_cli_on_path("agy");
+    let agy_signed = home
+        .as_ref()
+        .map(|h| any_path_exists(&[h.join(".gemini").join("antigravity")]))
+        .unwrap_or(false);
+    let agy_omp = omp_map
+        .get("antigravity-cli")
+        .or_else(|| omp_map.get("google-antigravity"))
+        .copied();
+    agents.push(DetectedAgentInfo {
+        id: "antigravity".to_string(),
+        name: "Antigravity CLI (AGY)".to_string(),
+        kind: "subscription".to_string(),
+        installed: agy_bin.is_some() || agy_signed || agy_omp.is_some(),
+        signed_in_locally: agy_signed || agy_omp.is_some(),
+        linked_in_omp: agy_omp.is_some(),
+        model_count: agy_omp.map(|p| p.model_count).unwrap_or(0),
+        default_selector: agy_omp.and_then(|p| p.default_selector.clone()),
+        omp_login_provider: Some("antigravity-cli".to_string()),
+        import_source: Some("agy".to_string()),
+        binary_path: agy_bin.clone(),
+        status_summary: if let Some(p) = agy_omp {
+            format!("Connected in omp · {} models ready", p.model_count)
+        } else if agy_bin.is_some() {
+            "agy CLI found — click Use with Sangi and type `yes` to connect via ACP".to_string()
+        } else if agy_signed {
+            "Antigravity profile detected, but `agy` CLI is not on PATH (install `agy` CLI first)"
+                .to_string()
+        } else {
+            "Requires `agy` CLI installed & signed in (uses omp `antigravity-cli`)".to_string()
         },
         local_base_url: None,
         local_models: Vec::new(),
@@ -797,7 +828,8 @@ mod tests {
         let ids: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
         assert!(ids.contains(&"claude"));
         assert!(ids.contains(&"codex"));
-        assert!(ids.contains(&"gemini"));
+        assert!(ids.contains(&"google-ai-ultra"));
+        assert!(ids.contains(&"antigravity"));
         assert!(ids.contains(&"copilot"));
 
         let claude = agents.iter().find(|a| a.id == "claude").unwrap();
@@ -807,5 +839,12 @@ mod tests {
         let codex = agents.iter().find(|a| a.id == "codex").unwrap();
         assert_eq!(codex.omp_login_provider.as_deref(), Some("openai-codex"));
         assert_eq!(codex.import_source.as_deref(), Some("codex"));
+
+        let google = agents.iter().find(|a| a.id == "google-ai-ultra").unwrap();
+        assert_eq!(google.omp_login_provider.as_deref(), Some("google-ai-ultra"));
+
+        let agy = agents.iter().find(|a| a.id == "antigravity").unwrap();
+        assert_eq!(agy.omp_login_provider.as_deref(), Some("antigravity-cli"));
+        assert_eq!(agy.import_source.as_deref(), Some("agy"));
     }
 }
