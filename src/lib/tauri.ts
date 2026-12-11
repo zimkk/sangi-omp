@@ -434,11 +434,13 @@ export async function subscribeOmpEvents(
 
 export async function subscribePtyEvents(
   onData: (env: PtyDataEnvelope) => void,
-  onExit: (ptyId: string) => void
+  onExit: (ptyId: string, exitCode: number | null) => void
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   const u1 = await listen<PtyDataEnvelope>("pty-data", (e) => onData(e.payload));
-  const u2 = await listen<{ ptyId: string }>("pty-exit", (e) => onExit(e.payload.ptyId));
+  const u2 = await listen<{ ptyId: string; exitCode?: number | null }>("pty-exit", (e) =>
+    onExit(e.payload.ptyId, e.payload.exitCode ?? null)
+  );
   return () => {
     u1();
     u2();

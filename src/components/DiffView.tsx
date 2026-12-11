@@ -1,44 +1,11 @@
 import React, { useMemo, useState } from "react";
 import { Columns2, Rows2 } from "lucide-react";
-import { parseUnifiedDiff, type ParsedDiffLine } from "../lib/format";
+import { buildSplitRows, parseUnifiedDiff } from "../lib/format";
 
 interface DiffViewProps {
   diff: string;
   maxHeight?: string;
   showModeToggle?: boolean;
-}
-
-interface SplitRow {
-  left?: ParsedDiffLine;
-  right?: ParsedDiffLine;
-  meta?: ParsedDiffLine;
-}
-
-function buildSplitRows(lines: ParsedDiffLine[]): SplitRow[] {
-  const rows: SplitRow[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const cur = lines[i];
-    if (cur.type === "meta" || cur.type === "hunk") {
-      rows.push({ meta: cur });
-      i++;
-      continue;
-    }
-    if (cur.type === "context") {
-      rows.push({ left: cur, right: cur });
-      i++;
-      continue;
-    }
-    const dels: ParsedDiffLine[] = [];
-    const adds: ParsedDiffLine[] = [];
-    while (i < lines.length && lines[i].type === "del") dels.push(lines[i++]);
-    while (i < lines.length && lines[i].type === "add") adds.push(lines[i++]);
-    const maxLen = Math.max(dels.length, adds.length);
-    for (let k = 0; k < maxLen; k++) {
-      rows.push({ left: dels[k], right: adds[k] });
-    }
-  }
-  return rows;
 }
 
 export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: DiffViewProps) {

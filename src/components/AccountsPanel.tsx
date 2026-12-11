@@ -36,32 +36,50 @@ import {
   SANGI_TERM_THEME_DARK,
   SANGI_TERM_THEME_LIGHT,
 } from "./TerminalDrawer";
+import { LoginFlowController, type LoginRunState } from "../lib/authFlow";
 import type {
   DetectedAgentInfo,
   LocalLlmServerInfo,
   ProvidersStatusResult,
 } from "../types/omp";
 
-const LOGIN_PTY_ID = "sangi-omp-login-pty";
-
 function EmbeddedLoginTerminal({
+  runId,
   provider,
   cwd,
   ompPath,
   theme,
-  onDone,
+  controller,
+  onCompleted,
   onClose,
 }: {
+  runId: number;
   provider: string;
   cwd: string;
   ompPath?: string;
   theme: "dark" | "light";
-  onDone: () => void;
+  controller: LoginFlowController;
+  onCompleted: (succeeded: boolean, exitCode: number | null) => void;
   onClose: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [exited, setExited] = useState(false);
+  const termRef = useRef<XTerm | null>(null);
+  const onCompletedRef = useRef(onCompleted);
+  onCompletedRef.current = onCompleted;
 
+  const [exited, setExited] = useState(false);
+  const [exitCode, setExitCode] = useState<number | null>(null);
+  const ptyId = `sangi-omp-login-${runId}`;
+
+  // Update terminal theme in-place without ever respawning the login process
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme =
+        theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT;
+    }
+  }, [theme]);
+
+  // Spawn `omp login` STRICTLY ONCE per explicit `runId`
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
@@ -81,6 +99,7 @@ function EmbeddedLoginTerminal({
     term.open(el);
     fit.fit();
     term.focus();
+    termRef.current = term;
 
     let unlisten: (() => void) | undefined;
     let disposed = false;
@@ -90,44 +109,58 @@ function EmbeddedLoginTerminal({
     } else {
       subscribePtyEvents(
         (env) => {
-          if (!disposed && env.ptyId === LOGIN_PTY_ID) {
+          if (!disposed && env.ptyId === ptyId) {
             term.write(env.data);
           }
         },
-        (id) => {
-          if (!disposed && id === LOGIN_PTY_ID) {
+        (id, code) => {
+          if (!disposed && id === ptyId) {
+            const res = controller.completeRun(runId, code);
+            if (!res.firstCompletion) return;
             setExited(true);
-            term.writeln(
-              "\r\n\x1b[32m✓ omp login finished — refreshing agents & reconnecting…\x1b[0m"
-            );
-            onDone();
+            setExitCode(code);
+            if (res.succeeded) {
+              term.writeln(
+                "\r\n\x1b[32m✓ Authentication complete — refreshing Sangi-omj models…\x1b[0m"
+              );
+            } else {
+              term.writeln(
+                `\r\n\x1b[33mLogin exited with code ${code ?? "?"}. Close or try again.\x1b[0m`
+              );
+            }
+            onCompletedRef.current(res.succeeded, code);
           }
         }
       ).then((fn) => {
-        unlisten = fn;
-        if (!disposed) {
-          void ptySpawnOmpLogin(
-            LOGIN_PTY_ID,
-            cwd || ".",
-            provider === "__interactive__" ? undefined : provider,
-            ompPath,
-            term.cols,
-            term.rows
-          ).catch((err) => {
-            term.writeln(`\x1b[31mFailed to start omp login: ${String(err)}\x1b[0m`);
-          });
+        if (disposed) {
+          fn();
+          return;
         }
+        unlisten = fn;
+        if (!controller.claimSpawn(runId)) {
+          return;
+        }
+        void ptySpawnOmpLogin(
+          ptyId,
+          cwd || ".",
+          provider === "__interactive__" ? undefined : provider,
+          ompPath,
+          term.cols,
+          term.rows
+        ).catch((err) => {
+          term.writeln(`\x1b[31mFailed to start omp login: ${String(err)}\x1b[0m`);
+        });
       });
 
       term.onData((data) => {
-        void ptyWrite(LOGIN_PTY_ID, data);
+        void ptyWrite(ptyId, data);
       });
     }
 
     const ro = new ResizeObserver(() => {
       try {
         fit.fit();
-        if (isTauriRuntime()) void ptyResize(LOGIN_PTY_ID, term.cols, term.rows);
+        if (isTauriRuntime()) void ptyResize(ptyId, term.cols, term.rows);
       } catch {
         // ignore
       }
@@ -136,12 +169,15 @@ function EmbeddedLoginTerminal({
 
     return () => {
       disposed = true;
+      termRef.current = null;
       ro.disconnect();
       unlisten?.();
       term.dispose();
-      void ptyKill(LOGIN_PTY_ID);
+      void ptyKill(ptyId);
     };
-  }, [cwd, ompPath, onDone, provider, theme]);
+    // Intentionally scoped ONLY to `runId` (one explicit user click = at most one spawn)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runId]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-lg">
@@ -152,8 +188,20 @@ function EmbeddedLoginTerminal({
             omp login {provider === "__interactive__" ? "(interactive)" : provider}
           </span>
           {exited && (
-            <span className="rounded bg-[var(--status-green-bg)] px-1.5 py-0.2 text-[10px] text-[var(--status-green)]">
-              done
+            <span
+              className="rounded px-1.5 py-0.2 text-[10px]"
+              style={{
+                backgroundColor:
+                  exitCode === 0 || exitCode === null
+                    ? "var(--status-green-bg)"
+                    : "var(--status-amber-bg)",
+                color:
+                  exitCode === 0 || exitCode === null
+                    ? "var(--status-green)"
+                    : "var(--status-amber)",
+              }}
+            >
+              {exitCode === 0 || exitCode === null ? "authenticated" : `exit ${exitCode}`}
             </span>
           )}
         </div>
@@ -192,7 +240,10 @@ export function AccountsPanel() {
   const [customUrl, setCustomUrl] = useState("");
   const [customModelId, setCustomModelId] = useState("");
   const [customProviderName, setCustomProviderName] = useState("local-llm");
-  const [activeLoginProvider, setActiveLoginProvider] = useState<string | null>(null);
+  const loginControllerRef = useRef<LoginFlowController>(new LoginFlowController());
+  const [loginState, setLoginState] = useState<LoginRunState>(() =>
+    loginControllerRef.current.getState()
+  );
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // models.yml inline editor
@@ -201,13 +252,16 @@ export function AccountsPanel() {
   const [ymlContent, setYmlContent] = useState("");
   const [ymlSaved, setYmlSaved] = useState(false);
 
+  const customUrlRef = useRef(customUrl);
+  customUrlRef.current = customUrl;
+
   const refreshAll = useCallback(async () => {
     setScanning(true);
     try {
       const [agents, st, locals] = await Promise.all([
         detectInstalledAgents(settings.ompPath || undefined),
         getProvidersStatus(settings.ompPath || undefined),
-        probeLocalLlms(customUrl || undefined),
+        probeLocalLlms(customUrlRef.current || undefined),
       ]);
       setDetectedAgents(agents);
       setStatus(st);
@@ -215,17 +269,38 @@ export function AccountsPanel() {
     } finally {
       setScanning(false);
     }
-  }, [customUrl, settings.ompPath]);
+  }, [settings.ompPath]);
 
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
 
-  const handleLoginDone = useCallback(async () => {
-    await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
-    await refreshAll();
-    await reconnectOmp();
-  }, [reconnectOmp, refreshAll, settings.ompPath]);
+  const startOmpLogin = useCallback((provider: string) => {
+    setFeedback(null);
+    const next = loginControllerRef.current.startLogin(provider);
+    setLoginState(next);
+  }, []);
+
+  const closeOmpLogin = useCallback(() => {
+    const next = loginControllerRef.current.cancel();
+    setLoginState(next);
+  }, []);
+
+  const handleLoginCompleted = useCallback(
+    async (succeeded: boolean, exitCode: number | null) => {
+      if (succeeded) {
+        setFeedback("Signed in successfully — refreshing model catalog and reconnecting omp…");
+        await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
+        await refreshAll();
+        await reconnectOmp();
+        setLoginState(loginControllerRef.current.reset());
+        setFeedback("✓ Account authenticated and connected to Sangi-omj.");
+      } else {
+        setFeedback(`OAuth login exited (code ${exitCode ?? "?"}). You can retry anytime.`);
+      }
+    },
+    [reconnectOmp, refreshAll, settings.ompPath]
+  );
 
   const handleUseAgent = async (agent: DetectedAgentInfo) => {
     setFeedback(null);
@@ -262,7 +337,7 @@ export function AccountsPanel() {
     }
 
     if (agent.ompLoginProvider) {
-      setActiveLoginProvider(agent.ompLoginProvider);
+      startOmpLogin(agent.ompLoginProvider);
     }
   };
 
@@ -349,7 +424,7 @@ export function AccountsPanel() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveLoginProvider("__interactive__")}
+            onClick={() => startOmpLogin("__interactive__")}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
           >
             <LogIn className="h-3 w-3" />
@@ -358,15 +433,18 @@ export function AccountsPanel() {
         </div>
       </div>
 
-      {/* Live interactive OAuth Login PTY Terminal */}
-      {activeLoginProvider && (
+      {/* Live interactive OAuth Login PTY Terminal (single-spawn guarded by runId) */}
+      {loginState.status === "running" && loginState.provider && (
         <EmbeddedLoginTerminal
-          provider={activeLoginProvider}
+          key={loginState.runId}
+          runId={loginState.runId}
+          provider={loginState.provider}
           cwd={activeWorkspace}
           ompPath={settings.ompPath || undefined}
           theme={theme}
-          onDone={() => void handleLoginDone()}
-          onClose={() => setActiveLoginProvider(null)}
+          controller={loginControllerRef.current}
+          onCompleted={(succeeded, code) => void handleLoginCompleted(succeeded, code)}
+          onClose={closeOmpLogin}
         />
       )}
 

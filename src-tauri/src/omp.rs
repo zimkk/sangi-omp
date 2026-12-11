@@ -458,3 +458,55 @@ pub async fn detect_omp(custom_path: Option<String>) -> OmpDetectResult {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn augmented_path_includes_standard_local_bin_without_duplicates() {
+        let joined = augmented_path();
+        let entries: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert!(!entries.is_empty());
+        if let Some(home) = dirs::home_dir() {
+            assert!(entries.contains(&home.join(".local").join("bin")));
+            assert!(entries.contains(&home.join(".bun").join("bin")));
+        }
+        // Verify deduplication
+        let mut unique = std::collections::HashSet::new();
+        for p in &entries {
+            assert!(unique.insert(p.clone()), "Duplicate PATH entry: {:?}", p);
+        }
+    }
+
+    #[test]
+    fn resolve_omp_binary_prefers_existing_custom_file_and_ignores_missing() {
+        let tmp = std::env::temp_dir().join(format!("sangi_omp_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let fake_bin = tmp.join("fake_omp");
+        fs::write(&fake_bin, "#!/bin/sh\necho omp/test\n").unwrap();
+
+        let resolved = resolve_omp_binary(Some(fake_bin.to_str().unwrap()));
+        assert_eq!(resolved, Some(fake_bin.clone()));
+
+        let missing = tmp.join("definitely_does_not_exist_9999");
+        let fallback = resolve_omp_binary(Some(missing.to_str().unwrap()));
+        assert_ne!(fallback, Some(missing));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn omp_manager_handles_missing_instance_gracefully() {
+        let mgr = OmpManager::default();
+        assert!(mgr.list_running().await.is_empty());
+        assert!(mgr.stop("non-existent-tab").await.is_ok());
+
+        let err = mgr
+            .send_rpc("non-existent-tab", serde_json::json!({"type": "get_state"}))
+            .await
+            .unwrap_err();
+        assert!(err.contains("No active omp process"));
+    }
+}

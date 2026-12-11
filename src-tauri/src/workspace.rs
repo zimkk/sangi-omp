@@ -639,3 +639,127 @@ pub async fn git_recent_commits(cwd: &str, limit: usize) -> Result<Vec<GitCommit
 pub async fn git_commit_diff(cwd: &str, sha: &str) -> Result<String, String> {
     run_git(Path::new(cwd), &["show", "--stat", "--patch", sha]).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuzzy_score_ranks_exact_prefix_substring_and_subsequence() {
+        let exact = fuzzy_score("src/app.tsx", "app.tsx", "app.tsx");
+        let prefix = fuzzy_score("src/app-shell.tsx", "app-shell.tsx", "app");
+        let substr = fuzzy_score("src/my-app.tsx", "my-app.tsx", "app");
+        let path_match = fuzzy_score("src/auth/login.ts", "login.ts", "auth");
+        let subseq = fuzzy_score("src/components/composer.tsx", "composer.tsx", "cmpsr");
+        let miss = fuzzy_score("src/index.css", "index.css", "zzzz");
+
+        assert!(exact > prefix);
+        assert!(prefix > substr);
+        assert!(substr > path_match);
+        assert!(path_match > subseq);
+        assert!(subseq > 0);
+        assert_eq!(miss, -1);
+    }
+
+    #[test]
+    fn extract_number_after_parses_ahead_and_behind() {
+        let meta = "[ahead 4, behind 2]";
+        assert_eq!(extract_number_after(meta, "ahead "), Some(4));
+        assert_eq!(extract_number_after(meta, "behind "), Some(2));
+        assert_eq!(extract_number_after("[ahead 1]", "behind "), None);
+    }
+
+    #[test]
+    fn workspace_file_ops_enforce_sandbox_and_search() {
+        let tmp = std::env::temp_dir().join(format!("sangi_ws_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_str().unwrap();
+
+        write_workspace_file(cwd, "src/hello.ts", "export const hi = 1;\nexport const two = 2;\n")
+            .unwrap();
+        let read = read_workspace_file(cwd, "src/hello.ts").unwrap();
+        assert_eq!(read.line_count, 2);
+        assert!(!read.truncated);
+        assert!(read.content.contains("export const hi = 1;"));
+
+        let matches = search_workspace_files(cwd, "hello", 10).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].relative_path, "src/hello.ts");
+
+        // Security: parent-dir traversal must fail on both write and read
+        assert!(write_workspace_file(cwd, "../escape.txt", "nope").is_err());
+        assert!(read_workspace_file(cwd, "../escape.txt").is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn git_lifecycle_status_stage_commit_branch_diff_and_worktree() {
+        let tmp = std::env::temp_dir().join(format!("sangi_git_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_str().unwrap();
+
+        // Init repo with local identity
+        run_git(&tmp, &["init", "-b", "main"]).await.unwrap();
+        run_git(&tmp, &["config", "user.name", "Sangi Tester"]).await.unwrap();
+        run_git(&tmp, &["config", "user.email", "sangi@test.local"]).await.unwrap();
+
+        // Untracked file -> stage -> commit
+        write_workspace_file(cwd, "README.md", "# Hello Sangi\n").unwrap();
+        let st1 = get_git_status(cwd).await;
+        assert!(st1.is_git_repo);
+        assert_eq!(st1.branch.as_deref(), Some("main"));
+        assert_eq!(st1.files.len(), 1);
+        assert_eq!(st1.files[0].status, "untracked");
+
+        git_stage_file(cwd, "README.md").await.unwrap();
+        let st2 = get_git_status(cwd).await;
+        assert!(st2.files[0].staged);
+
+        git_unstage_file(cwd, "README.md").await.unwrap();
+        git_stage_all(cwd).await.unwrap();
+        git_commit(cwd, "initial commit").await.unwrap();
+
+        let commits = git_recent_commits(cwd, 5).await.unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "initial commit");
+
+        let commit_patch = git_commit_diff(cwd, &commits[0].sha).await.unwrap();
+        assert!(commit_patch.contains("Hello Sangi"));
+
+        // Modify file -> check diff -> discard
+        write_workspace_file(cwd, "README.md", "# Hello Sangi\nLine 2\n").unwrap();
+        let diff = get_git_diff(cwd, Some("README.md".to_string())).await.unwrap();
+        assert!(diff.contains("+Line 2"));
+
+        git_discard_file(cwd, "README.md", false).await.unwrap();
+        let st_clean = get_git_status(cwd).await;
+        assert!(st_clean.files.is_empty());
+
+        // Branch create & list
+        git_checkout_branch(cwd, "feat/test-branch", true).await.unwrap();
+        let branches = git_list_branches(cwd).await.unwrap();
+        assert!(branches.iter().any(|b| b.name == "feat/test-branch" && b.current));
+        git_checkout_branch(cwd, "main", false).await.unwrap();
+
+        // Worktree create, list & remove
+        let wt_dir = tmp.parent().unwrap().join(format!("sangi_wt_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&wt_dir);
+        let created = git_create_worktree(
+            cwd,
+            "wt/parallel",
+            Some(wt_dir.to_str().unwrap().to_string()),
+        )
+        .await
+        .unwrap();
+        assert!(PathBuf::from(&created).exists());
+        let wts = git_list_worktrees(cwd).await.unwrap();
+        assert!(wts.len() >= 2);
+        git_remove_worktree(cwd, &created, true).await.unwrap();
+
+        let _ = fs::remove_dir_all(&wt_dir);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

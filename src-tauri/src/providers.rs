@@ -402,8 +402,9 @@ pub fn write_models_yml(content: &str) -> Result<String, String> {
     Ok(path.to_string_lossy().to_string())
 }
 
-pub fn register_local_provider_in_models_yml(
-    reg: LocalProviderRegistration,
+pub fn upsert_local_provider_yaml(
+    existing: &str,
+    reg: &LocalProviderRegistration,
 ) -> Result<String, String> {
     let provider_id: String = reg
         .provider_id
@@ -420,7 +421,16 @@ pub fn register_local_provider_in_models_yml(
     if provider_id.is_empty() {
         return Err("Provider ID cannot be empty".to_string());
     }
-    if reg.models.is_empty() {
+    if reg.base_url.trim().is_empty() {
+        return Err("Base URL cannot be empty".to_string());
+    }
+    let clean_models: Vec<&str> = reg
+        .models
+        .iter()
+        .map(|m| m.trim())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if clean_models.is_empty() {
         return Err("Select or enter at least one model ID".to_string());
     }
 
@@ -432,7 +442,6 @@ pub fn register_local_provider_in_models_yml(
         reg.api_key.trim().to_string()
     };
 
-    let (_, existing) = read_models_yml()?;
     let marker_start = format!("  # BEGIN SANGI-OMJ {}", provider_id);
     let marker_end = format!("  # END SANGI-OMJ {}", provider_id);
 
@@ -444,11 +453,7 @@ pub fn register_local_provider_in_models_yml(
     block.push_str("    api: openai-completions\n");
     block.push_str(&format!("    apiKey: {}\n", api_key));
     block.push_str("    models:\n");
-    for model_id in &reg.models {
-        let m = model_id.trim();
-        if m.is_empty() {
-            continue;
-        }
+    for m in clean_models {
         block.push_str(&format!("      - id: \"{}\"\n", m.replace('"', "\\\"")));
         block.push_str(&format!("        name: \"{} (Local)\"\n", m.replace('"', "\\\"")));
         block.push_str(&format!("        contextWindow: {}\n", ctx));
@@ -458,12 +463,11 @@ pub fn register_local_provider_in_models_yml(
     block.push('\n');
 
     let mut base = if existing.contains("providers:") {
-        existing
+        existing.to_string()
     } else {
         format!("providers:\n{}", existing)
     };
 
-    // Replace existing Sangi-omj managed block for this provider if present
     if let (Some(s_idx), Some(e_idx)) = (base.find(&marker_start), base.find(&marker_end)) {
         let after_end = e_idx + marker_end.len();
         let after_nl = if base[after_end..].starts_with('\n') {
@@ -479,7 +483,15 @@ pub fn register_local_provider_in_models_yml(
         base.push_str(&block);
     }
 
-    write_models_yml(&base)
+    Ok(base)
+}
+
+pub fn register_local_provider_in_models_yml(
+    reg: LocalProviderRegistration,
+) -> Result<String, String> {
+    let (_, existing) = read_models_yml()?;
+    let updated = upsert_local_provider_yaml(&existing, &reg)?;
+    write_models_yml(&updated)
 }
 
 fn any_path_exists(paths: &[PathBuf]) -> bool {
@@ -689,4 +701,111 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
     }
 
     agents
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_models_handles_openai_and_ollama_schemas() {
+        let openai = json!({"data": [{"id": "qwen2.5-coder"}, {"id": "deepseek-r1"}]});
+        assert_eq!(parse_models_from_json(&openai), vec!["qwen2.5-coder", "deepseek-r1"]);
+
+        let ollama = json!({"models": [{"name": "llama3.3:latest"}, {"model": "phi4"}]});
+        assert_eq!(parse_models_from_json(&ollama), vec!["llama3.3:latest", "phi4"]);
+    }
+
+    #[test]
+    fn parse_http_host_port_normalizes_local_urls() {
+        assert_eq!(
+            parse_http_host_port("http://127.0.0.1:11434"),
+            Some(("127.0.0.1".to_string(), 11434, "http://127.0.0.1:11434/v1".to_string()))
+        );
+        assert_eq!(
+            parse_http_host_port("http://localhost:1234/v1"),
+            Some(("localhost".to_string(), 1234, "http://localhost:1234/v1".to_string()))
+        );
+    }
+
+    #[test]
+    fn upsert_local_provider_yaml_is_idempotent_and_preserves_other_providers() {
+        let reg1 = LocalProviderRegistration {
+            provider_id: "ollama-local".to_string(),
+            base_url: "http://127.0.0.1:11434/v1".to_string(),
+            api_key: "local".to_string(),
+            models: vec!["qwen2.5-coder".to_string()],
+            context_window: Some(32768),
+            max_tokens: Some(4096),
+        };
+        let yml1 = upsert_local_provider_yaml("providers:\n", &reg1).unwrap();
+        assert!(yml1.contains("ollama-local:"));
+        assert!(yml1.contains("qwen2.5-coder"));
+
+        // Update same provider — must replace block, not duplicate
+        let reg1_updated = LocalProviderRegistration {
+            models: vec!["llama3.3".to_string()],
+            ..reg1
+        };
+        let yml2 = upsert_local_provider_yaml(&yml1, &reg1_updated).unwrap();
+        assert_eq!(yml2.matches("# BEGIN SANGI-OMJ ollama-local").count(), 1);
+        assert!(!yml2.contains("qwen2.5-coder"));
+        assert!(yml2.contains("llama3.3"));
+
+        // Add a second provider — first provider must remain intact
+        let reg2 = LocalProviderRegistration {
+            provider_id: "lmstudio-local".to_string(),
+            base_url: "http://127.0.0.1:1234/v1".to_string(),
+            api_key: "".to_string(),
+            models: vec!["mistral-small".to_string()],
+            context_window: None,
+            max_tokens: None,
+        };
+        let yml3 = upsert_local_provider_yaml(&yml2, &reg2).unwrap();
+        assert!(yml3.contains("ollama-local:"));
+        assert!(yml3.contains("lmstudio-local:"));
+        assert!(yml3.contains("mistral-small"));
+    }
+
+    #[test]
+    fn upsert_local_provider_yaml_rejects_invalid_inputs() {
+        let empty_id = LocalProviderRegistration {
+            provider_id: "   ".to_string(),
+            base_url: "http://127.0.0.1:11434/v1".to_string(),
+            api_key: "local".to_string(),
+            models: vec!["llama3".to_string()],
+            context_window: None,
+            max_tokens: None,
+        };
+        assert!(upsert_local_provider_yaml("providers:\n", &empty_id).is_err());
+
+        let empty_models = LocalProviderRegistration {
+            provider_id: "ollama-local".to_string(),
+            base_url: "http://127.0.0.1:11434/v1".to_string(),
+            api_key: "local".to_string(),
+            models: vec!["  ".to_string()],
+            context_window: None,
+            max_tokens: None,
+        };
+        assert!(upsert_local_provider_yaml("providers:\n", &empty_models).is_err());
+    }
+
+    #[tokio::test]
+    async fn detect_installed_agents_returns_core_agent_catalog() {
+        let agents = detect_installed_agents(Some("/nonexistent/omp-binary".to_string())).await;
+        let ids: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+        assert!(ids.contains(&"claude"));
+        assert!(ids.contains(&"codex"));
+        assert!(ids.contains(&"gemini"));
+        assert!(ids.contains(&"copilot"));
+
+        let claude = agents.iter().find(|a| a.id == "claude").unwrap();
+        assert_eq!(claude.omp_login_provider.as_deref(), Some("anthropic"));
+        assert_eq!(claude.import_source.as_deref(), Some("claude"));
+
+        let codex = agents.iter().find(|a| a.id == "codex").unwrap();
+        assert_eq!(codex.omp_login_provider.as_deref(), Some("openai-codex"));
+        assert_eq!(codex.import_source.as_deref(), Some("codex"));
+    }
 }

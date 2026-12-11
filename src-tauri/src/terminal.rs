@@ -17,6 +17,7 @@ pub struct PtyDataPayload {
 #[serde(rename_all = "camelCase")]
 pub struct PtyExitPayload {
     pub pty_id: String,
+    pub exit_code: Option<u32>,
 }
 
 struct PtyInstance {
@@ -125,8 +126,14 @@ impl TerminalManager {
                     Err(_) => break,
                 }
             }
-            let _ = child.wait();
-            let _ = app_clone.emit("pty-exit", PtyExitPayload { pty_id: id_clone });
+            let exit_code = child.wait().ok().map(|status| status.exit_code());
+            let _ = app_clone.emit(
+                "pty-exit",
+                PtyExitPayload {
+                    pty_id: id_clone,
+                    exit_code,
+                },
+            );
         });
 
         Ok(())
@@ -197,5 +204,24 @@ fn default_shell() -> String {
     #[cfg(not(windows))]
     {
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_manager_errors_cleanly_for_missing_pty() {
+        let mgr = TerminalManager::default();
+        assert!(mgr.write("missing", "ls\n").is_err());
+        assert!(mgr.resize("missing", 80, 24).is_err());
+        assert!(mgr.kill("missing").is_ok());
+        mgr.kill_all();
+    }
+
+    #[test]
+    fn default_shell_returns_non_empty_executable() {
+        assert!(!default_shell().trim().is_empty());
     }
 }

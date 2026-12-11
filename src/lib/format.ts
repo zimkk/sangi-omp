@@ -42,6 +42,39 @@ export interface ParsedDiffLine {
   text: string;
 }
 
+export interface SplitDiffRow {
+  left?: ParsedDiffLine;
+  right?: ParsedDiffLine;
+  meta?: ParsedDiffLine;
+}
+
+export function buildSplitRows(lines: ParsedDiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const cur = lines[i];
+    if (cur.type === "meta" || cur.type === "hunk") {
+      rows.push({ meta: cur });
+      i++;
+      continue;
+    }
+    if (cur.type === "context") {
+      rows.push({ left: cur, right: cur });
+      i++;
+      continue;
+    }
+    const dels: ParsedDiffLine[] = [];
+    const adds: ParsedDiffLine[] = [];
+    while (i < lines.length && lines[i].type === "del") dels.push(lines[i++]);
+    while (i < lines.length && lines[i].type === "add") adds.push(lines[i++]);
+    const maxLen = Math.max(dels.length, adds.length);
+    for (let k = 0; k < maxLen; k++) {
+      rows.push({ left: dels[k], right: adds[k] });
+    }
+  }
+  return rows;
+}
+
 export function parseUnifiedDiff(diffText: string): ParsedDiffLine[] {
   const lines = diffText.split(/\r?\n/);
   const result: ParsedDiffLine[] = [];

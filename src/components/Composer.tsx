@@ -14,6 +14,11 @@ import {
 import { useApp } from "../store/useAppStore";
 import { searchWorkspaceFiles } from "../lib/tauri";
 import { formatTokens } from "../lib/format";
+import {
+  detectAtMentionQuery,
+  detectSlashQuery,
+  shouldSubmitComposerKey,
+} from "../lib/ompProtocol";
 import type {
   ImageAttachment,
   ModelInfo,
@@ -113,13 +118,7 @@ export function Composer() {
     setWorkflowPopoverOpen(false);
   };
 
-  const slashQuery = useMemo(() => {
-    if (!composerDraft.startsWith("/")) return null;
-    if (composerDraft.includes("\n")) return null;
-    const spaceIdx = composerDraft.indexOf(" ");
-    if (spaceIdx > 0) return null;
-    return composerDraft.slice(1).toLowerCase();
-  }, [composerDraft]);
+  const slashQuery = useMemo(() => detectSlashQuery(composerDraft), [composerDraft]);
 
   const matchingCommands = useMemo(() => {
     if (slashQuery === null) return [];
@@ -133,9 +132,9 @@ export function Composer() {
   }, [commandsList, slashQuery]);
 
   useEffect(() => {
-    const m = composerDraft.match(/(?:^|\s)@([A-Za-z0-9_./\\-]*)$/);
-    if (m) {
-      setAtQuery(m[1]);
+    const q = detectAtMentionQuery(composerDraft);
+    if (q !== null) {
+      setAtQuery(q);
       setSelectedIndex(0);
     } else {
       setAtQuery(null);
@@ -258,9 +257,13 @@ export function Composer() {
       }
     }
 
-    const wantsSend = settings.sendWithCmdEnter
-      ? e.key === "Enter" && (e.metaKey || e.ctrlKey)
-      : e.key === "Enter" && !e.shiftKey;
+    const wantsSend = shouldSubmitComposerKey(
+      e.key,
+      e.shiftKey,
+      e.metaKey,
+      e.ctrlKey,
+      settings.sendWithCmdEnter
+    );
 
     if (wantsSend) {
       e.preventDefault();

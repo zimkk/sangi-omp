@@ -238,3 +238,75 @@ pub fn export_text_file(target_path: &str, content: &str) -> Result<(), String> 
     fs::write(&path, content).map_err(|e| format!("Failed writing export file: {}", e))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extract_text_supports_string_and_block_arrays() {
+        let s = json!("First line\nSecond line");
+        assert_eq!(extract_text_from_content(Some(&s)), Some("First line".to_string()));
+
+        let blocks = json!([
+            {"type": "image", "data": "abc"},
+            {"type": "text", "text": "  Refactor auth controller\nmore details"}
+        ]);
+        assert_eq!(
+            extract_text_from_content(Some(&blocks)),
+            Some("Refactor auth controller".to_string())
+        );
+
+        let empty = json!("   ");
+        assert_eq!(extract_text_from_content(Some(&empty)), None);
+    }
+
+    #[test]
+    fn summarize_session_file_extracts_metadata_rename_and_counts() {
+        let tmp = std::env::temp_dir().join(format!("sangi_sess_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let file = tmp.join("2026_test.jsonl");
+        let lines = [
+            json!({"type": "session", "id": "sess-abc-123", "cwd": "/tmp/demo-repo"}).to_string(),
+            json!({"type": "model_change", "modelId": "claude-opus-5-5"}).to_string(),
+            json!({"type": "message", "message": {"role": "user", "content": "Fix auth spam bug"}}).to_string(),
+            json!({"type": "message", "message": {"role": "assistant", "model": "claude-sonnet-4-6", "content": "Fixed!"}}).to_string(),
+            json!({"type": "rename", "title": "Auth Loop Fix"}).to_string(),
+        ]
+        .join("\n");
+        fs::write(&file, lines).unwrap();
+
+        let summary = summarize_session_file(&file).expect("summary should parse");
+        assert_eq!(summary.id, "sess-abc-123");
+        assert_eq!(summary.cwd.as_deref(), Some("/tmp/demo-repo"));
+        assert_eq!(summary.title, "Auth Loop Fix");
+        assert_eq!(summary.message_count, 2);
+        assert_eq!(summary.model.as_deref(), Some("claude-sonnet-4-6"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn delete_saved_session_blocks_files_outside_sessions_root() {
+        let tmp = std::env::temp_dir().join(format!("sangi_del_guard_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let outside = tmp.join("important.jsonl");
+        fs::write(&outside, "{}\n").unwrap();
+
+        let res = delete_saved_session(outside.to_str().unwrap());
+        assert!(res.is_err());
+        assert!(outside.exists(), "file outside sessions root must not be deleted");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn export_text_file_writes_nested_markdown() {
+        let tmp = std::env::temp_dir().join(format!("sangi_export_test_{}", std::process::id()));
+        let target = tmp.join("nested").join("session.md");
+        export_text_file(target.to_str().unwrap(), "# Sangi Transcript\n").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "# Sangi Transcript\n");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

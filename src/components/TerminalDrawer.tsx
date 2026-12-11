@@ -12,63 +12,15 @@ import {
   subscribePtyEvents,
 } from "../lib/tauri";
 import { baseName } from "../lib/format";
+import { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT } from "../lib/brandThemes";
 import { SangiVoxelLogo } from "./SangiLogo";
+
+export { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT };
 
 interface TermTab {
   id: string;
   label: string;
 }
-
-/** Curated Sangi-omj Obsidian & Ember terminal palettes */
-export const SANGI_TERM_THEME_DARK = {
-  background: "#09080c",
-  foreground: "#f0ece6",
-  cursor: "#e86f4a",
-  cursorAccent: "#09080c",
-  selectionBackground: "rgba(232, 111, 74, 0.28)",
-  selectionForeground: "#ffffff",
-  black: "#18161d",
-  brightBlack: "#6d6662",
-  red: "#f26d6d",
-  brightRed: "#ff8c8c",
-  green: "#62d992",
-  brightGreen: "#89ebb0",
-  yellow: "#f2be5c",
-  brightYellow: "#ffd480",
-  blue: "#7ab5ff",
-  brightBlue: "#a3ccff",
-  magenta: "#d69aff",
-  brightMagenta: "#e7bfff",
-  cyan: "#6ad9d2",
-  brightCyan: "#96ede7",
-  white: "#e5e0d8",
-  brightWhite: "#faf8f5",
-};
-
-export const SANGI_TERM_THEME_LIGHT = {
-  background: "#f6f4ef",
-  foreground: "#1c1917",
-  cursor: "#d95b34",
-  cursorAccent: "#f6f4ef",
-  selectionBackground: "rgba(217, 91, 52, 0.18)",
-  selectionForeground: "#1c1917",
-  black: "#1c1917",
-  brightBlack: "#78716c",
-  red: "#c93b3b",
-  brightRed: "#dc2626",
-  green: "#15803d",
-  brightGreen: "#16a34a",
-  yellow: "#b45309",
-  brightYellow: "#d97706",
-  blue: "#1d4ed8",
-  brightBlue: "#2563eb",
-  magenta: "#7e22ce",
-  brightMagenta: "#9333ea",
-  cyan: "#0e7490",
-  brightCyan: "#0891b2",
-  white: "#e7e5e4",
-  brightWhite: "#fafaf9",
-};
 
 function SingleTerminalInstance({
   ptyId,

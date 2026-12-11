@@ -488,3 +488,116 @@ pub fn list_workspace_artifacts(cwd: &str) -> Vec<ArtifactDoc> {
     docs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     docs
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_server_crud_stdio_http_and_delete() {
+        let tmp = std::env::temp_dir().join(format!("sangi_mcp_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_str().unwrap();
+
+        let mut env = HashMap::new();
+        env.insert("DEMO_TOKEN".to_string(), "xyz".to_string());
+
+        save_mcp_server(
+            cwd,
+            McpServerUpsert {
+                name: "fs-server".to_string(),
+                scope: "project".to_string(),
+                transport: "stdio".to_string(),
+                command: Some("npx".to_string()),
+                args: vec!["-y".to_string(), "demo-mcp".to_string()],
+                url: None,
+                env,
+                enabled: true,
+            },
+        )
+        .unwrap();
+
+        save_mcp_server(
+            cwd,
+            McpServerUpsert {
+                name: "remote-sse".to_string(),
+                scope: "project".to_string(),
+                transport: "http".to_string(),
+                command: None,
+                args: vec![],
+                url: Some("https://mcp.example.com/sse".to_string()),
+                env: HashMap::new(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+
+        let project_only: Vec<_> = list_mcp_servers(cwd)
+            .into_iter()
+            .filter(|s| s.scope == "project")
+            .collect();
+        assert_eq!(project_only.len(), 2);
+
+        let fs_srv = project_only.iter().find(|s| s.name == "fs-server").unwrap();
+        assert_eq!(fs_srv.transport, "stdio");
+        assert_eq!(fs_srv.command.as_deref(), Some("npx"));
+        assert!(fs_srv.enabled);
+        assert!(fs_srv.env_keys.contains(&"DEMO_TOKEN".to_string()));
+
+        let http_srv = project_only.iter().find(|s| s.name == "remote-sse").unwrap();
+        assert_eq!(http_srv.transport, "http");
+        assert!(!http_srv.enabled);
+
+        delete_mcp_server(cwd, "project", "fs-server").unwrap();
+        let after: Vec<_> = list_mcp_servers(cwd)
+            .into_iter()
+            .filter(|s| s.scope == "project")
+            .collect();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].name, "remote-sse");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn skills_frontmatter_instructions_and_artifacts_discovery() {
+        let tmp = std::env::temp_dir().join(format!("sangi_skill_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_str().unwrap();
+
+        let created_path = create_skill(
+            cwd,
+            "project",
+            "Code Review Pro",
+            "Strict diff review rules",
+            "# Steps\n1. Check types",
+        )
+        .unwrap();
+        assert!(PathBuf::from(&created_path).is_file());
+
+        let found: Vec<_> = list_skills(cwd)
+            .into_iter()
+            .filter(|s| s.scope == "project")
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "code-review-pro");
+        assert_eq!(found[0].description, "Strict diff review rules");
+
+        fs::write(tmp.join("AGENTS.md"), "# Repo Rules\n").unwrap();
+        fs::write(tmp.join("PLAN.md"), "# Plan\n").unwrap();
+        fs::create_dir_all(tmp.join(".omp").join("artifacts")).unwrap();
+        fs::write(tmp.join(".omp").join("artifacts").join("design.md"), "# Design\n").unwrap();
+
+        let docs = list_instruction_docs(cwd);
+        assert!(docs.iter().any(|d| d.name == "AGENTS.md" && d.exists));
+        assert!(docs.iter().any(|d| d.name == "CLAUDE.md" && !d.exists));
+
+        let artifacts = list_workspace_artifacts(cwd);
+        assert!(artifacts.iter().any(|a| a.relative_path == "PLAN.md"));
+        assert!(artifacts.iter().any(|a| a.relative_path == ".omp/artifacts/design.md"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
