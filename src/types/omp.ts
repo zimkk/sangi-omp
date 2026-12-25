@@ -31,6 +31,38 @@ export interface OmpStartOptions {
   approvalMode?: "always-ask" | "always-ask-cached" | "write" | "yolo";
   importFrom?: "claude" | "codex" | "agy";
   extraEnv?: Record<string, string>;
+  addDirs?: string[];
+  maxCost?: number;
+  /** Contents of an omp config overlay for this session only. */
+  configOverlay?: string;
+  /** Agents this session's lead can start, on top of omp's own. */
+  agents?: SessionAgent[];
+  /** Added to the lead's system prompt. */
+  teamBrief?: string;
+  /** Starts without the user's omp extensions. */
+  noExtensions?: boolean;
+}
+
+/** An omp agent definition: `content` is its Markdown file. */
+export interface SessionAgent {
+  name: string;
+  content: string;
+}
+
+/** An agent the user set up for the lead to give work to. */
+export interface TeamMember {
+  id: string;
+  name: string;
+  /** What it is good at. The lead reads this to decide who gets a job. */
+  role: string;
+  /** "provider/model" */
+  model: string;
+  /** Empty follows omp. */
+  thinking: string;
+  /** Can read and run commands, but not edit files. */
+  readOnly: boolean;
+  /** How it should work, for itself only. */
+  instructions: string;
 }
 
 export type PermissionMode = "ask" | "plan" | "auto_edits" | "yolo";
@@ -143,6 +175,8 @@ export interface OmpSessionState {
   fastModeEnabled?: boolean;
   slowModeEnabled?: boolean;
   messageCount?: number;
+  /** Whether omp offers the lead its tool for starting agents; undefined while unknown. */
+  canStartAgents?: boolean;
 }
 
 export interface SessionStats {
@@ -338,6 +372,7 @@ export interface ToolCallItem {
   status: "running" | "success" | "error";
   output: string;
   diff?: string;
+  images?: Array<{ name: string; dataUrl: string }>;
   startedAt: number;
   finishedAt?: number;
 }
@@ -404,11 +439,131 @@ export interface RpcLogEntry {
   raw: string;
 }
 
+/** The providers' own command-line programs, which can run an agent instead of omp. */
+export type LocalKind = "agy" | "claude" | "codex";
+
+/** An agent that a session's main agent started, on its own model. */
+export interface Subagent {
+  id: string;
+  agent: string;
+  description?: string;
+  assignment?: string;
+  /** omp's own word: running, pending, completed, failed, aborted… */
+  status: string;
+  model?: string;
+  /** The model that was asked for, when omp fell back to another one. */
+  askedModel?: string;
+  /** What it is doing now. */
+  activity?: string;
+  toolCount: number;
+  tokens: number;
+  cost: number;
+  /** Of its earlier runs, when it was started more than once. */
+  earlier?: { tokens: number; cost: number };
+  durationMs?: number;
+  /** Waiting for its provider, for example because of a rate limit. */
+  retry?: { attempt: number; maxAttempts: number; until: number; message: string };
+  error?: string;
+  /** The `task` call that started it, and its place in that call. */
+  toolCallId?: string;
+  index?: number;
+  startedAt: number;
+  endedAt?: number;
+  /** Set when its provider's own program runs it, with what it takes to go on with it. */
+  local?: LocalRun;
+}
+
+export interface LocalRun {
+  kind: LocalKind;
+  /** The program's own ID of the conversation. */
+  sessionId?: string;
+  effort?: string;
+  readOnly: boolean;
+  /** The agent it took over from, because omp could not run that one. */
+  replaces?: string;
+}
+
+/** What the agent whose chat is open is writing right now. */
+export interface LiveAgent {
+  id: string;
+  /** Its unfinished message, as omp sends it. */
+  message: Record<string, unknown> | null;
+  /** Goes up whenever the agent's transcript has something new. */
+  version: number;
+}
+
+/** One subagent's part of a plan drawn in the flow designer. */
+export interface FlowStep {
+  id: string;
+  name: string;
+  task: string;
+  /** ID of the team member that does it. */
+  member?: string;
+  /** "provider/model"; without a member or a model omp chooses. */
+  model?: string;
+  x?: number;
+  y?: number;
+}
+
+export interface FlowPlan {
+  goal: string;
+  /** "provider/model" of the agent in charge; empty is the default for new sessions. */
+  lead?: string;
+  steps: FlowStep[];
+  /** `to` runs after `from`. */
+  edges: Array<{ from: string; to: string }>;
+}
+
+/** What a worktree session changed since its branch left the main checkout. */
+export interface WorktreeReview {
+  path: string;
+  branch: string | null;
+  mainPath: string;
+  mainBranch: string | null;
+  files: GitFileChange[];
+}
+
+export interface WorktreeMergeResult {
+  merged: boolean;
+  conflicts: string[];
+}
+
+export interface ProjectInstructions {
+  /** Relative to the project, with forward slashes. */
+  path: string;
+  content: string;
+  exists: boolean;
+}
+
 export interface SessionTab {
   id: string; // also used as omp instanceId
   title: string;
   cwd: string;
   isWorktree?: boolean;
+  /** Folders this session works in besides `cwd`. */
+  extraDirs: string[];
+  subagents: Subagent[];
+  liveAgent?: LiveAgent;
+  /** The lead has ended its turn and goes on once an agent reports back. */
+  awaitingAgents?: boolean;
+  /** The main checkout when `cwd` is in a git worktree, else `cwd`. */
+  projectRoot?: string;
+  /** Branch the worktree of this session will start from; the checked out one by default. */
+  worktreeBase?: string;
+  /** omp was started with the project's memory. */
+  memory?: boolean;
+  /** Set for a session in a linked worktree. */
+  review: WorktreeReview | null;
+  /** Sessions with the same group are attempts at one task. */
+  group?: string;
+  /** Finished a run the user has not looked at yet. */
+  unread?: boolean;
+  /** The plan this session was started to run. */
+  flow?: FlowPlan;
+  /** Models its subagents may use besides those of the team. */
+  extraModels?: string[];
+  /** The team this session was started with. */
+  team: TeamMember[];
   connectionStatus: "disconnected" | "connecting" | "ready" | "error";
   connectionError: string | null;
   ompState: OmpSessionState;
@@ -441,6 +596,18 @@ export interface AppSettings {
   profile: string;
   /** "provider/model" new sessions start on; empty leaves the choice to omp. */
   defaultModel: string;
+  /** Agents every new session's lead can give work to. */
+  team: TeamMember[];
+  /** Lets agents start agents of their own. */
+  nestedAgents: boolean;
+  /** Loads the user's omp extensions; some of them switch agents off. */
+  ompExtensions: boolean;
+  /** Subagents that may work at once in a session; 0 leaves it to omp. */
+  maxAgents: number;
+  /** USD a session may spend, subagents included; 0 is no limit. */
+  maxCost: number;
+  /** Alerts when a session in the background finishes or needs an answer. */
+  notifications: boolean;
   autoCheckUpdates: boolean;
   smolModel: string;
   slowModel: string;

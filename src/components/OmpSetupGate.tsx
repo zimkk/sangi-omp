@@ -83,7 +83,7 @@ export function OmpSetupGate() {
                 ? "Compatible Oh My Pi (omp) Recommended"
                 : "Setting up Oh My Pi (omp)"}
           </h2>
-          <p className="mt-1.5 max-w-[420px] text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+          <p className="mt-1.5 max-w-[420px] text-body leading-relaxed text-[var(--text-secondary)]">
             {status === "installed"
               ? `Verified ${installedVersion || "omp"} — launching your Sangi-omp workspace…`
               : isUpgrade
@@ -94,7 +94,7 @@ export function OmpSetupGate() {
 
         {/* Live Installer Progress Console */}
         <div className="mx-6 mb-5 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-code)]">
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 font-mono text-[11px] text-[var(--text-muted)]">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 font-mono text-caption text-[var(--text-muted)]">
             <span className="inline-flex items-center gap-1.5">
               <Terminal className="h-3 w-3" style={{ color: "var(--brand)" }} />
               <span>omp prerequisite installer</span>
@@ -119,7 +119,7 @@ export function OmpSetupGate() {
             )}
           </div>
 
-          <div className="max-h-44 min-h-[104px] overflow-y-auto p-3 font-mono text-[11px] leading-relaxed">
+          <div className="max-h-44 min-h-[104px] overflow-y-auto p-3 font-mono text-caption leading-relaxed">
             {logs.length === 0 ? (
               <div className="text-[var(--text-muted)]">
                 {isUpgrade
@@ -147,7 +147,7 @@ export function OmpSetupGate() {
         </div>
 
         {errorMsg && (
-          <div className="mx-6 mb-4 rounded-lg border border-[var(--status-red)]/30 bg-[var(--status-red-bg)] px-3 py-2 text-[11.5px] text-[var(--status-red)]">
+          <div className="mx-6 mb-4 rounded-lg border border-[var(--status-red)]/30 bg-[var(--status-red-bg)] px-3 py-2 text-caption text-[var(--status-red)]">
             {errorMsg}
           </div>
         )}
@@ -160,7 +160,7 @@ export function OmpSetupGate() {
               setDismissed(true);
               openSettings("harness");
             }}
-            className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1.5 text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             <Settings className="h-3.5 w-3.5" />
             Configure custom binary path
@@ -171,7 +171,7 @@ export function OmpSetupGate() {
               <button
                 type="button"
                 onClick={() => setDismissed(true)}
-                className="rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                className="rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
               >
                 Skip for now
               </button>
@@ -181,7 +181,7 @@ export function OmpSetupGate() {
               <button
                 type="button"
                 onClick={() => void runInstall(false, true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-body font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
                 <Download className="h-3.5 w-3.5" />
                 Update omp
@@ -192,7 +192,7 @@ export function OmpSetupGate() {
               <button
                 type="button"
                 onClick={() => void runInstall(false, isUpgrade)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-body font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Retry Auto-Install

@@ -34,7 +34,7 @@
 
 - **100% Real `omp` Backend** — Spawns real `omp --mode rpc-ui` processes over NDJSON stdio per tab. No API wrapper, no proxy, no credential duplication — your tokens stay inside `omp`'s encrypted credential vault.
 - **Native Rust Performance** — Built on Tauri v2, Tokio async I/O, `portable-pty`, and `ignore` — tiny memory footprint and instant startup across **macOS, Windows, and Linux**.
-- **Signature Obsidian & Ember Craft** — Original 30° isometric voxel identity, optional harmonic floating chat watermark, 5 live brand accents (`Ember`, `Amber`, `Jade`, `Cobalt`, `Mono`), and Alabaster Light / Obsidian Dark / System themes.
+- **Signature Obsidian & Ember Craft** — Original 30° isometric voxel identity, optional animated start-screen watermark, 5 live brand accents (`Ember`, `Amber`, `Jade`, `Cobalt`, `Mono`), and Alabaster Light / Obsidian Dark / System themes.
 
 ---
 
@@ -42,12 +42,20 @@
 
 | Category | Capabilities |
 | :--- | :--- |
-| **Parallel `omp` Agent Tabs** | Run multiple concurrent `omp --mode rpc-ui` sessions (`⌘T`) across repositories or isolated **Git Worktrees** (`+ Worktree`) with live streaming indicators, tool call diffs, thinking timers, and per-turn **Checkpoints & Rewind**. |
+| **Parallel `omp` Agent Tabs** | Run multiple concurrent `omp --mode rpc-ui` sessions (`⌘T`) across repositories or isolated **Git Worktrees** (**Worktree** under the prompt) with live streaming indicators, tool call diffs, thinking timers, and per-turn **Checkpoints & Rewind**. |
 | **Multi-Provider OAuth & Local LLMs** | Auto-detects installed & signed-in agents on your machine. Use **Claude Pro/Max**, **OpenAI Codex / ChatGPT**, **Google AI Ultra**, **Antigravity CLI (`agy`)**, **GitHub Copilot**, and **Local LLMs** (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**, custom OpenAI-compatible servers) **simultaneously** — switch models mid-chat or assign `--smol`, `--slow`, and `--plan` roles. |
 | **VS Code–Grade Git Source Control** | Built-in **Git Inspector (`⌘I`)** with Staged vs. Unstaged diffs, per-file & batch Stage/Unstage/Discard, Branch Switcher & Creator, Pull/Push, Stash/Pop, Commit Box (`⌘Enter`) + AI Commit (`/commit`), Recent Commit History diffs, and **Unified / Side-by-Side Split Diff** views. |
 | **Native `sangi://shell` Terminal** | Cross-platform Rust `portable-pty` + `xterm.js` multi-tab terminal drawer (`⌘J`) with curated Obsidian & Ember ANSI palettes, live in-place font/cursor customization (never kills your running shell), and one-click **Send to Sangi** to pipe terminal errors straight to the agent. |
 | **Safety & Permission Modes** | Cycle **`Ask` → `Plan` → `Auto-edits` → `Bypass`** (`⇧Tab`) to decide what runs without asking: `Ask` confirms every tool that needs approval, `Plan` uses `omp`'s native plan mode, and `Auto-edits` accepts file edits inside the workspace only. Includes image paste/drag-and-drop (`⌘V`), `@file` fuzzy mentions, `/` live `omp` slash commands, `!bash` inline execution, and `⌥Enter` follow-up queuing. |
 | **Model Picker** | Search every model your providers offer, with recent models first, provider groups, context windows, and `omp` role tags. Star a model to start new sessions on it. |
+| **Resizable Layout** | Drag the edges of the sidebar, inspector, and terminal, zoom the whole interface (`⌘+` / `⌘-`), and choose the chat width. Your layout is remembered. |
+| **Board & Model Comparison** | See all sessions by status (`⌘⇧O`) and answer their requests in one place. Run one task on up to four models in separate **Git Worktrees**, compare changes and cost, then review, merge, or discard each one. Warns when two sessions change the same file. |
+| **Live Flow Designer** | Draw a plan as connected steps, give each to an agent or a model, choose who leads, and watch the agents work through it in real time. Drag, zoom, message or stop any agent, and add steps while it runs. |
+| **Limits & Alerts** | Cap what a session may spend and how many agents run at once, and get notified when a background session finishes or needs you. |
+| **Agent Teams** | Any model leads, and hands work to a **Team** you set up: Claude writes the code while Codex reviews it and another agent checks a video, all at once. Every agent has its own live chat: read it, write to it, or stop it, and see its model, tokens, and cost. |
+| **Agents in Their Own Programs** | Agents on Antigravity models run in Google's `agy`. When `omp` cannot run another agent, the lead can start it in its provider's own CLI instead (`codex` or `claude`, when installed and signed in). They look and work like every other agent: live chat, messages, approvals, stop, and a label that says where they run. |
+| **Projects & Memory** | Pick the folder, branch, and **Worktree** right under the prompt. Each project keeps its own instructions and an optional memory that omp gives to every new session, worktrees included, and that you can edit. |
+| **Session Folders & Workspaces** | Group threads into folders by dragging them, and let one session work in several folders at once. |
 | **In-App Updates** | Shows when a new version of Sangi-omp or the `omp` CLI is available, with an **Update** button for each. |
 | **MCP, Skills & Rules Manager** | Unified **Settings (`⌘,`)** with project/user/Claude MCP server CRUD & `/mcp reload`, inline `AGENTS.md` & `CLAUDE.md` editor, `SKILL.md` browser & generator, reusable prompt workflows, and session import (`--from-claude`, `--from-codex`, `--from-agy`). |
 
@@ -153,13 +161,13 @@ bun run tauri:build
 ### Run Unit & Live `omp` Integration Tests
 
 ```bash
-# TypeScript frontend tests (57 tests)
+# TypeScript frontend tests (179 tests)
 bun test
 
 # Typecheck + production bundle
 bun run build
 
-# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test (29 tests)
+# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test (50 tests)
 cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
 
@@ -174,7 +182,7 @@ Open **Settings (`⌘,`) → Accounts & Models** to auto-detect your installed a
 | **Claude (Anthropic)** | `omp login anthropic` | Uses your Claude Pro / Max subscription or `ANTHROPIC_API_KEY` |
 | **OpenAI Codex / ChatGPT** | `omp login openai-codex` | Uses ChatGPT Plus / Pro subscription |
 | **Google AI Ultra (Gemini)** | `omp login google-ai-ultra` | Direct Google browser OAuth — no extra CLI required |
-| **Antigravity CLI (`agy`)** | `omp login antigravity-cli` | Connects via `agy` CLI over ACP |
+| **Antigravity CLI (`agy`)** | Install `agy` and sign in to it | Gives the agents of your team Gemini models, run in Google's own program. Not for the lead: Google [does not allow](https://antigravity.google/docs/faq) its sign-in in other programs, so `omp` is refused |
 | **GitHub Copilot** | `omp login github-copilot` | Supports github.com and GitHub Enterprise |
 | **Local LLMs** | Auto-probed & registered in `~/.omp/agent/models.yml` | Ollama (`:11434`), LM Studio (`:1234`), llama.cpp (`:8080`), vLLM (`:8000`), or any custom OpenAI-compatible URL |
 
@@ -192,8 +200,10 @@ Open **Settings (`⌘,`) → Accounts & Models** to auto-detect your installed a
 | `⌘T` / `⌘W` | New parallel `omp` tab / Close active tab |
 | `⌘N` | Fresh session in active tab |
 | `⌘B` | Toggle left sidebar |
-| `⌘I` | Toggle right inspector (Git Changes, Plan & Artifacts, Files, Session & RPC Log) |
+| `⌘⇧O` | Open the board of all sessions, or go back to chat |
+| `⌘I` | Toggle right inspector (Git Changes, Plan & Artifacts, Files, Agents, Session & RPC Log) |
 | `⌘J` | Toggle integrated `sangi://shell` terminal |
+| `⌘+` / `⌘-` / `⌘0` | Zoom the interface in / out / reset |
 | `⇧Tab` | Cycle permission mode (`Ask` → `Plan` → `Auto-edits` → `Bypass`) |
 | `⌥Enter` | Queue follow-up prompt while streaming |
 | `Esc` | Abort active generation |

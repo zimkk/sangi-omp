@@ -1,10 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
+import type { LocalEvent, LocalStartOptions } from "./localAgents";
+import type { LocalProgram } from "./localTools";
+import type { PastAgent } from "./subagents";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   ArtifactDoc,
   DetectedAgentInfo,
   FileContentResult,
+  LocalKind,
   GitBranchInfo,
   GitCommitSummary,
   GitStatusResult,
@@ -19,8 +30,12 @@ import type {
   OmpStartOptions,
   ProvidersStatusResult,
   SavedSessionSummary,
+  SessionAgent,
   SkillInfo,
   WorkspaceFileEntry,
+  WorktreeMergeResult,
+  WorktreeReview,
+  ProjectInstructions,
 } from "../types/omp";
 
 export function isTauriRuntime(): boolean {
@@ -99,9 +114,24 @@ export async function ompStartSession(options: OmpStartOptions): Promise<OmpDete
   return invoke<OmpDetectResult>("omp_start_session", { options });
 }
 
+/** Stops what an earlier load of the page left running: its sessions are out of reach now. */
+export async function ompStopAll(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const running = await invoke<Array<[id: string, cwd: string]>>("omp_list_running");
+  await Promise.all((running ?? []).map(([instanceId]) => ompStopSession(instanceId)));
+  const agents = await invoke<string[]>("local_agent_list");
+  await Promise.all((agents ?? []).map(localAgentStop));
+}
+
 export async function ompStopSession(instanceId: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("omp_stop_session", { instanceId });
+}
+
+/** Changes the agents a running session can start from now on. */
+export async function ompUpdateAgents(instanceId: string, agents: SessionAgent[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("omp_update_agents", { instanceId, agents });
 }
 
 export async function ompSendRpc(
@@ -110,6 +140,60 @@ export async function ompSendRpc(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("omp_send_rpc", { instanceId, payload });
+}
+
+/** The agents a saved session started. */
+export async function listSessionAgents(sessionFile: string): Promise<PastAgent[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<PastAgent[]>("session_agents", { sessionFile });
+}
+
+/** The records of one of them, in omp's own format. */
+export async function readSessionAgent(sessionFile: string, agentId: string): Promise<unknown[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<unknown[]>("session_agent_messages", { sessionFile, agentId });
+}
+
+/** The providers' own programs on this computer. Quick, unlike their status. */
+export async function listLocalPrograms(): Promise<LocalKind[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<LocalKind[]>("local_agent_programs");
+}
+
+export async function localProgramStatus(kind: LocalKind): Promise<LocalProgram> {
+  return invoke<LocalProgram>("local_agent_status", { kind });
+}
+
+export async function localAgentStart(options: LocalStartOptions): Promise<void> {
+  return invoke("local_agent_start", { options });
+}
+
+export async function localAgentSend(runId: string, message: Record<string, unknown>): Promise<void> {
+  return invoke("local_agent_send", { runId, message });
+}
+
+export async function localAgentStop(runId: string): Promise<void> {
+  return invoke("local_agent_stop", { runId });
+}
+
+/** Keeps the chat of an agent with its session. */
+export async function localAgentSave(
+  sessionFile: string,
+  agentId: string,
+  records: Array<Record<string, unknown>>
+): Promise<void> {
+  return invoke("local_agent_save", { sessionFile, agentId, records });
+}
+
+export async function subscribeLocalAgents(onEvent: (event: LocalEvent) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<LocalEvent>("local-agent-event", (e) => onEvent(e.payload));
+}
+
+/** Lets the user pick files; resolves to their full paths. */
+export async function pickFiles(name: string, extensions: string[]): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return (await openDialog({ multiple: true, filters: [{ name, extensions }] })) ?? [];
 }
 
 export async function listSavedSessions(
@@ -223,14 +307,55 @@ export async function gitListWorktrees(cwd: string): Promise<GitWorktreeInfo[]> 
 export async function gitCreateWorktree(
   cwd: string,
   branchName: string,
-  customDir?: string
+  base?: string
 ): Promise<string> {
   if (!isTauriRuntime()) return cwd;
   return invoke<string>("workspace_git_create_worktree", {
     cwd,
     branchName,
-    customDir: customDir ?? null,
+    customDir: null,
+    base: base ?? null,
   });
+}
+
+/** The main checkout when `cwd` is in a git worktree, else `cwd` itself. */
+export async function getProjectRoot(cwd: string): Promise<string> {
+  if (!isTauriRuntime()) return cwd;
+  return (await invoke<string | null>("project_root", { cwd })) || cwd;
+}
+
+/** The instructions file omp reads in a project, or where a new one belongs. */
+export async function getProjectInstructions(cwd: string): Promise<ProjectInstructions> {
+  if (!isTauriRuntime()) return { path: "AGENTS.md", content: "", exists: false };
+  return invoke<ProjectInstructions>("project_instructions", { cwd });
+}
+
+/** What omp remembers about a project, newest first. */
+export async function getProjectMemory(cwd: string, profile?: string): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("project_memory", { cwd, profile: profile || null });
+}
+
+/** Changes one memory: without `next` it is removed, without `old` one is added. */
+export async function updateProjectMemory(
+  cwd: string,
+  profile: string | undefined,
+  old: string | null,
+  next: string | null
+): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("project_memory_update", { cwd, profile: profile || null, old, new: next });
+}
+
+/** Lends the project's memory to a worktree, or collects what was learned there. */
+export async function shareProjectMemory(
+  project: string,
+  worktree: string,
+  profile: string | undefined,
+  collect: boolean
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("project_memory_share", { project, worktree, profile: profile || null, collect });
 }
 
 export async function gitRemoveWorktree(
@@ -240,6 +365,36 @@ export async function gitRemoveWorktree(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("workspace_git_remove_worktree", { cwd, worktreePath, force });
+}
+
+/** What a worktree changed, or null when `cwd` is not in a linked worktree. */
+export async function getWorktreeReview(cwd: string): Promise<WorktreeReview | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<WorktreeReview | null>("workspace_worktree_review", { cwd });
+}
+
+export async function getWorktreeDiff(cwd: string): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("workspace_worktree_diff", { cwd });
+}
+
+export async function mergeWorktree(cwd: string, message: string): Promise<WorktreeMergeResult> {
+  return invoke<WorktreeMergeResult>("workspace_worktree_merge", { cwd, message });
+}
+
+/** Deletes a worktree and its branch; `force` also when its work is not merged. */
+export async function removeWorktree(cwd: string, force: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("workspace_worktree_remove", { cwd, force });
+}
+
+/** Shows a system notification and flags the app in the taskbar or dock. */
+export async function notifyUser(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const flag = getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
+  const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
+  if (granted) sendNotification({ title, body });
+  await flag;
 }
 
 export async function gitUnstageAll(cwd: string): Promise<void> {
@@ -497,4 +652,10 @@ export async function subscribePtyEvents(
     u1();
     u2();
   };
+}
+
+/** Scales the whole interface; 1 is 100%. */
+export async function setWebviewZoom(scale: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWebview().setZoom(scale);
 }

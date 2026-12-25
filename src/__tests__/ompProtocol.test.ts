@@ -11,6 +11,7 @@ import {
   hydrateHistoryMessages,
   looksLikeDiff,
   parseQueuedMessages,
+  withdrawnMessages,
   parseToolApproval,
   shouldSubmitComposerKey,
 } from "../lib/ompProtocol";
@@ -245,6 +246,10 @@ describe("session history helpers", () => {
 
   test("describeStop reports failures and stops, and stays quiet otherwise", () => {
     expect(describeStop({ stopReason: "stop" })).toBeNull();
+    const refused = { stopReason: "error", errorMessage: "429 quota" };
+    expect(describeStop(refused)?.text).not.toContain("Antigravity");
+    expect(describeStop({ ...refused, provider: "antigravity-cli" })?.text).toContain("an agent of your team");
+    expect(describeStop({ ...refused, provider: "antigravity-cli", local: true })?.text).toBe("429 quota");
     expect(describeStop({ stopReason: "aborted" })?.level).not.toBe("error");
     const failed = describeStop({
       stopReason: "error",
@@ -265,6 +270,18 @@ describe("session history helpers", () => {
     expect(findBranchEntry(["old", "go", "x", "go"], 3, all)).toBe("3");
     expect(findBranchEntry(["old", "go", "x", "go"], 1, all)).toBe("1");
     expect(findBranchEntry(["old", "go", "x", "go"], 0, all)).toBeNull();
+  });
+
+  test("withdrawnMessages reads what omp gives back when it is stopped", () => {
+    const image = { type: "image", mimeType: "image/png", data: "AA" };
+    expect(
+      withdrawnMessages({ steering: [{ text: "a", images: [image, {}] }, "b"], followUp: [{ text: " " }, null, { images: [image] }] })
+    ).toEqual([
+      { text: "a", images: [image] },
+      { text: "b", images: [] },
+      { text: "", images: [image] },
+    ]);
+    expect(withdrawnMessages(undefined)).toEqual([]);
   });
 
   test("parseQueuedMessages reads both queues", () => {

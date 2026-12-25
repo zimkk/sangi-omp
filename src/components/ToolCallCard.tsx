@@ -1,7 +1,11 @@
 import React, { useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { DiffView } from "./DiffView";
+import { useApp } from "../store/useAppStore";
 import { formatDuration } from "../lib/format";
+import { agentTitle } from "../lib/localAgents";
+import { agentLine, assignments, isRunning } from "../lib/subagents";
+import { StatusDot, agentColor, modelBadge, useNow } from "./AgentsPanel";
 import type { ToolCallItem } from "../types/omp";
 
 /** omp's patches name each file on an "@@:open path" line. */
@@ -42,8 +46,23 @@ function toolSummary(name: string, args: Record<string, unknown>): { label: stri
       };
     case "debug":
       return { label: "Debug", detail: str("action") || str("command") };
-    case "task":
-      return { label: "Subagent", detail: str("description") || str("agent") || str("role") };
+    case "local_agent":
+    case "task": {
+      const agents = assignments(args);
+      return {
+        label: agents.length > 1 ? `${agents.length} agents` : "Agent",
+        detail: agents.map((a) => a.name).join(", "),
+      };
+    }
+    case "local_agent_message":
+      return {
+        label: "Message",
+        detail: `${agentTitle({ id: str("id"), local: true })}: ${str("message")}`.slice(0, 88),
+      };
+    case "local_agent_stop":
+      return { label: "Stop", detail: agentTitle({ id: str("id"), local: true }) };
+    case "wait":
+      return { label: "Waited for agents", detail: "" };
     case "todo":
       return { label: "Tasks", detail: str("action") || "Updated checklist" };
     case "ask": {
@@ -66,9 +85,63 @@ function toolSummary(name: string, args: Record<string, unknown>): { label: stri
   }
 }
 
+/** The agents of a `task` call, each with its model, its state, and a way into its chat. */
+function CallAgents({ tool }: { tool: ToolCallItem }) {
+  const { activeTab, showAgent } = useApp();
+  const mine = activeTab.subagents.filter((a) => a.toolCallId === tool.id);
+  const now = useNow(mine.some(isRunning));
+  const asked = assignments(tool.args);
+  // omp answers with the IDs it gave them, in order
+  const started = Array.from(tool.output.matchAll(/`([^`\s]+)` (?:\(job `|on )/g), (m) => m[1]);
+  return (
+    <div className="space-y-1.5">
+      {asked.map((item, i) => {
+        const agent =
+          (started.length === asked.length &&
+            activeTab.subagents.find((a) => a.id === started[i])) ||
+          // Not answered yet, or by an older omp
+          mine.find((a) => a.id.split(".").pop()!.replace(/-\d+$/, "") === item.name) ||
+          mine.find((a) => (a.index ?? 0) === i);
+        const model = agent?.model ?? item.model;
+        return (
+          <button
+            key={i}
+            type="button"
+            disabled={!agent}
+            onClick={() => agent && showAgent(activeTab.id, agent.id)}
+            className="block w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-left enabled:hover:border-[var(--border-strong)]"
+          >
+            <span className="flex items-center gap-1.5">
+              {agent && <StatusDot color={agentColor(agent)} pulse={isRunning(agent)} />}
+              <span className="truncate text-body font-medium text-[var(--text-primary)]">
+                {agent ? agentTitle(agent) : item.name}
+              </span>
+              {model && (
+                <span className="truncate font-mono text-micro text-[var(--brand)]">
+                  {modelBadge(model).name}
+                </span>
+              )}
+              {agent && (
+                <span className="ml-auto max-w-[45%] shrink-0 truncate text-caption text-[var(--text-muted)]">
+                  {agentLine(agent, now)}
+                </span>
+              )}
+            </span>
+            <span className="mt-0.5 line-clamp-2 text-caption leading-relaxed text-[var(--text-secondary)]">
+              {item.task}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
   const hasDiff = Boolean(tool.diff && tool.diff.trim());
-  const [expanded, setExpanded] = useState(hasDiff || tool.status === "error");
+  const isTask =
+    ["task", "local_agent"].includes(tool.toolName) && assignments(tool.args).length > 0;
+  const [expanded, setExpanded] = useState(hasDiff || isTask || tool.status === "error");
   const { label, detail } = toolSummary(tool.toolName, tool.args);
   // Restored history does not say how long a tool took
   const elapsed = (tool.finishedAt ?? tool.startedAt) - tool.startedAt;
@@ -79,7 +152,7 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition hover:bg-[var(--bg-surface-hover)]"
+        className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body transition hover:bg-[var(--bg-surface-hover)]"
       >
         {tool.status === "running" ? (
           <Loader2
@@ -100,14 +173,14 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
         <span className="shrink-0 font-medium text-[var(--text-primary)]">{label}</span>
 
         {detail && (
-          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--text-muted)]">
+          <span className="min-w-0 flex-1 truncate font-mono text-caption text-[var(--text-muted)]">
             {detail}
           </span>
         )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {duration && (
-            <span className="tabular-nums font-mono text-[10.5px] text-[var(--text-muted)]">
+            <span className="tabular-nums font-mono text-micro text-[var(--text-muted)]">
               {duration}
             </span>
           )}
@@ -123,15 +196,24 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
       {expanded && (
         <div className="mt-1 mb-2 ml-2.5 space-y-2 border-l border-[var(--border-subtle)] pl-3.5">
           {hasDiff && tool.diff && <DiffView diff={tool.diff} maxHeight="340px" />}
+          {isTask && <CallAgents tool={tool} />}
+          {tool.images?.map((image, i) => (
+            <img
+              key={i}
+              src={image.dataUrl}
+              alt={image.name}
+              className="max-h-72 max-w-full rounded-lg border border-[var(--border-subtle)] object-contain"
+            />
+          ))}
 
-          {tool.output && !hasDiff && (
-            <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+          {tool.output && !hasDiff && (!isTask || tool.status === "error") && (
+            <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-caption leading-relaxed text-[var(--text-secondary)]">
               {tool.output}
             </pre>
           )}
 
-          {!tool.output && !hasDiff && Object.keys(tool.args).length > 0 && (
-            <pre className="m-0 max-h-40 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2.5 font-mono text-[11px] text-[var(--text-muted)]">
+          {!tool.output && !hasDiff && !isTask && Object.keys(tool.args).length > 0 && (
+            <pre className="m-0 max-h-40 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2.5 font-mono text-caption text-[var(--text-muted)]">
               {JSON.stringify(tool.args, null, 2)}
             </pre>
           )}

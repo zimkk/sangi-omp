@@ -337,6 +337,21 @@ fn extract_number_after(haystack: &str, needle: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
+/// A unified diff for a text file git does not track yet.
+fn new_file_diff(root: &Path, path: &str) -> Option<String> {
+    let content = fs::read_to_string(root.join(path)).ok()?;
+    let mut diff = format!(
+        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n",
+        content.lines().count()
+    );
+    for line in content.lines() {
+        diff.push('+');
+        diff.push_str(line);
+        diff.push('\n');
+    }
+    Some(diff)
+}
+
 pub async fn get_git_diff(cwd: &str, file_path: Option<String>) -> Result<String, String> {
     let root = PathBuf::from(cwd);
     if !root.exists() {
@@ -356,24 +371,8 @@ pub async fn get_git_diff(cwd: &str, file_path: Option<String>) -> Result<String
                 return Ok(diff);
             }
         }
-        // Fallback: untracked new file — synthesize unified diff
-        let full = root.join(fp);
-        if full.is_file() {
-            if let Ok(content) = fs::read_to_string(&full) {
-                let lines: Vec<&str> = content.lines().collect();
-                let mut synthetic = format!(
-                    "diff --git a/{fp} b/{fp}\nnew file mode 100644\n--- /dev/null\n+++ b/{fp}\n@@ -0,0 +1,{} @@\n",
-                    lines.len()
-                );
-                for l in lines {
-                    synthetic.push('+');
-                    synthetic.push_str(l);
-                    synthetic.push('\n');
-                }
-                return Ok(synthetic);
-            }
-        }
-        return Ok(String::new());
+        // Fallback: untracked new file
+        return Ok(new_file_diff(&root, fp).unwrap_or_default());
     }
 
     // Full repo diff
@@ -505,6 +504,7 @@ pub async fn git_create_worktree(
     cwd: &str,
     branch_name: &str,
     custom_dir: Option<String>,
+    base: Option<String>,
 ) -> Result<String, String> {
     let safe_branch: String = branch_name
         .trim()
@@ -536,11 +536,16 @@ pub async fn git_create_worktree(
 
     let target_str = target_path.to_string_lossy().to_string();
     // Try creating new branch first; if branch already exists, check it out directly
-    if run_git(&root, &["worktree", "add", "-b", &safe_branch, &target_str])
-        .await
-        .is_err()
-    {
+    let mut args = vec!["worktree", "add", "-b", &safe_branch, &target_str];
+    let base = base.filter(|b| !b.trim().is_empty());
+    args.extend(base.as_deref());
+    if run_git(&root, &args).await.is_err() {
         run_git(&root, &["worktree", "add", &target_str, &safe_branch]).await?;
+    } else if let Some(base) = base.as_deref() {
+        let start = run_git(&target_path, &["rev-parse", "HEAD"]).await?;
+        for (key, value) in [("sangiStart", start.trim()), ("sangiBase", base)] {
+            run_git(&root, &["config", &format!("branch.{safe_branch}.{key}"), value]).await?;
+        }
     }
 
     Ok(target_str)
@@ -553,6 +558,216 @@ pub async fn git_remove_worktree(cwd: &str, worktree_path: &str, force: bool) ->
         vec!["worktree", "remove", worktree_path]
     };
     run_git(Path::new(cwd), &args).await?;
+    Ok(())
+}
+
+/// What a worktree session changed since its branch left the main checkout.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeReview {
+    pub path: String,
+    pub branch: Option<String>,
+    pub main_path: String,
+    pub main_branch: Option<String>,
+    pub files: Vec<GitFileChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeMergeResult {
+    pub merged: bool,
+    /// Files both sides changed; the merge was undone when there are any.
+    pub conflicts: Vec<String>,
+}
+
+struct WorktreePair {
+    root: PathBuf,
+    own: GitWorktreeInfo,
+    main: GitWorktreeInfo,
+}
+
+/// The worktree `cwd` is in and the main checkout, or None when `cwd` is not in a linked worktree.
+async fn worktree_pair(cwd: &str) -> Result<Option<WorktreePair>, String> {
+    let top = run_git(Path::new(cwd), &["rev-parse", "--show-toplevel"]).await?;
+    let root = PathBuf::from(top.trim());
+    let same = |path: &str| match (PathBuf::from(path).canonicalize(), root.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => Path::new(path) == root,
+    };
+    let mut worktrees = git_list_worktrees(cwd).await?.into_iter();
+    let Some(main) = worktrees.next() else {
+        return Ok(None);
+    };
+    if main.is_bare || same(&main.path) {
+        return Ok(None);
+    }
+    Ok(worktrees
+        .find(|w| same(&w.path))
+        .map(|own| WorktreePair { root, own, main }))
+}
+
+/// The main checkout's folder when `cwd` is in a linked worktree.
+pub async fn main_checkout(cwd: &str) -> Option<String> {
+    let pair = worktree_pair(cwd).await.ok()??;
+    // The app compares it with folders the system picker returned
+    let path = PathBuf::from(pair.main.path);
+    Some(path.components().collect::<PathBuf>().to_string_lossy().to_string())
+}
+
+/// The commit a worktree was started from, and the branch it belongs to, when the user chose one.
+async fn chosen_base(pair: &WorktreePair) -> Option<(String, String)> {
+    let branch = pair.own.branch.as_deref()?;
+    let start = run_git(&pair.root, &["config", &format!("branch.{branch}.sangiStart")]).await.ok()?;
+    let base = run_git(&pair.root, &["config", &format!("branch.{branch}.sangiBase")]).await.ok()?;
+    Some((start.trim().to_string(), base.trim().to_string()))
+}
+
+async fn worktree_base(pair: &WorktreePair) -> Result<String, String> {
+    let main_head = run_git(Path::new(&pair.main.path), &["rev-parse", "HEAD"]).await?;
+    let mut args = vec!["merge-base", "HEAD", main_head.trim()];
+    let chosen = chosen_base(pair).await;
+    // The latest commit the worktree has from either of them
+    args.extend(chosen.as_ref().map(|(start, _)| start.as_str()));
+    let base = run_git(&pair.root, &args).await?;
+    Ok(base.trim().to_string())
+}
+
+async fn untracked_files(root: &Path) -> Result<Vec<String>, String> {
+    let out = run_git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+    Ok(out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
+}
+
+pub async fn worktree_review(cwd: &str) -> Result<Option<WorktreeReview>, String> {
+    let Some(pair) = worktree_pair(cwd).await? else {
+        return Ok(None);
+    };
+    let base = worktree_base(&pair).await?;
+    let numstat = run_git(&pair.root, &["diff", "--numstat", "--no-renames", "-z", &base]).await?;
+    let mut files: Vec<GitFileChange> = numstat
+        .split('\0')
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let additions = parts.next()?.parse().unwrap_or(0);
+            let deletions = parts.next()?.parse().unwrap_or(0);
+            Some(GitFileChange {
+                path: parts.next()?.to_string(),
+                status: "modified".to_string(),
+                staged: false,
+                unstaged: false,
+                additions,
+                deletions,
+            })
+        })
+        .collect();
+    for path in untracked_files(&pair.root).await? {
+        let additions = fs::read_to_string(pair.root.join(&path))
+            .map(|text| text.lines().count())
+            .unwrap_or(0);
+        files.push(GitFileChange {
+            path,
+            status: "untracked".to_string(),
+            staged: false,
+            unstaged: true,
+            additions,
+            deletions: 0,
+        });
+    }
+    Ok(Some(WorktreeReview {
+        path: pair.own.path,
+        branch: pair.own.branch,
+        main_path: pair.main.path,
+        main_branch: pair.main.branch,
+        files,
+    }))
+}
+
+/// Everything a worktree changed since it left the main checkout, committed or not.
+pub async fn worktree_diff(cwd: &str) -> Result<String, String> {
+    let pair = worktree_pair(cwd).await?.ok_or("This folder is not a worktree")?;
+    let base = worktree_base(&pair).await?;
+    let mut diff = run_git(&pair.root, &["diff", &base]).await?;
+    for path in untracked_files(&pair.root).await? {
+        diff.push_str(&new_file_diff(&pair.root, &path).unwrap_or_default());
+    }
+    Ok(diff)
+}
+
+/// Commits what is left in the worktree and merges its branch into the main checkout.
+/// The main checkout ends up either merged or exactly as it was.
+pub async fn worktree_merge(cwd: &str, message: &str) -> Result<WorktreeMergeResult, String> {
+    let pair = worktree_pair(cwd).await?.ok_or("This folder is not a worktree")?;
+    let main = Path::new(&pair.main.path);
+    let merging = |root: PathBuf| async move {
+        run_git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.is_ok()
+    };
+    if merging(main.to_path_buf()).await {
+        return Err(format!("{} is in the middle of another merge. Finish that first.", pair.main.path));
+    }
+    if let Some((start, base)) = chosen_base(&pair).await {
+        let elsewhere = pair.main.branch.as_deref() != Some(base.as_str());
+        if elsewhere && run_git(main, &["merge-base", "--is-ancestor", &start, "HEAD"]).await.is_err() {
+            return Err(format!(
+                "This session started from {base}, and its commits are not all in {} yet. Switch {} to {base} first.",
+                pair.main.branch.as_deref().unwrap_or("the main checkout"),
+                pair.main.path,
+            ));
+        }
+    }
+    if !run_git(&pair.root, &["status", "--porcelain"]).await?.trim().is_empty() {
+        run_git(&pair.root, &["add", "-A"]).await?;
+        run_git(&pair.root, &["commit", "-m", message]).await?;
+    }
+    let head = run_git(&pair.root, &["rev-parse", "HEAD"]).await?;
+    match run_git(main, &["merge", "--no-ff", "-m", message, head.trim()]).await {
+        Ok(_) => Ok(WorktreeMergeResult { merged: true, conflicts: Vec::new() }),
+        Err(err) => {
+            // git refuses before it starts when open changes are in the way: nothing to undo then
+            if !merging(main.to_path_buf()).await {
+                return Err(if err.is_empty() { "git could not merge".to_string() } else { err });
+            }
+            let out = run_git(main, &["diff", "--name-only", "--diff-filter=U", "-z"]).await;
+            run_git(main, &["merge", "--abort"]).await?;
+            let conflicts: Vec<String> = out?
+                .split('\0')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect();
+            if conflicts.is_empty() {
+                return Err(if err.is_empty() { "git could not merge".to_string() } else { err });
+            }
+            Ok(WorktreeMergeResult { merged: false, conflicts })
+        }
+    }
+}
+
+/// Deletes a worktree and its branch. Without `force`, git keeps anything not merged yet.
+pub async fn worktree_remove(cwd: &str, force: bool) -> Result<(), String> {
+    let pair = worktree_pair(cwd).await?.ok_or("This folder is not a worktree")?;
+    let main = Path::new(&pair.main.path);
+    if !force {
+        let head = run_git(&pair.root, &["rev-parse", "HEAD"]).await?;
+        if run_git(main, &["merge-base", "--is-ancestor", head.trim(), "HEAD"]).await.is_err() {
+            return Err("This worktree has commits that are not merged yet".to_string());
+        }
+    }
+    if let Err(err) = git_remove_worktree(&pair.main.path, &pair.own.path, force).await {
+        let left = git_list_worktrees(&pair.main.path).await?;
+        if left.iter().any(|w| w.path == pair.own.path) {
+            return Err(err);
+        }
+        // git forgets a worktree even when it could not delete the folder. Windows keeps that
+        // locked while a program works in it, and for a moment after the program has ended.
+        let folder = Path::new(&pair.own.path);
+        for _ in 0..5 {
+            if fs::remove_dir_all(folder).is_ok() || !folder.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+    }
+    if let Some(branch) = pair.own.branch.as_deref() {
+        run_git(main, &["branch", if force { "-D" } else { "-d" }, "--", branch]).await?;
+    }
     Ok(())
 }
 
@@ -751,6 +966,7 @@ mod tests {
             cwd,
             "wt/parallel",
             Some(wt_dir.to_str().unwrap().to_string()),
+            None,
         )
         .await
         .unwrap();
@@ -760,6 +976,109 @@ mod tests {
         git_remove_worktree(cwd, &created, true).await.unwrap();
 
         let _ = fs::remove_dir_all(&wt_dir);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    #[tokio::test]
+    async fn worktree_review_merge_conflict_and_removal() {
+        let tmp = std::env::temp_dir().join(format!("sangi_review_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let main = tmp.join("repo");
+        fs::create_dir_all(&main).unwrap();
+        let cwd = main.to_str().unwrap();
+        run_git(&main, &["init", "-b", "main"]).await.unwrap();
+        run_git(&main, &["config", "user.name", "Sangi Tester"]).await.unwrap();
+        run_git(&main, &["config", "user.email", "sangi@test.local"]).await.unwrap();
+        run_git(&main, &["config", "core.autocrlf", "false"]).await.unwrap();
+        write_workspace_file(cwd, "a.txt", "one\n").unwrap();
+        git_stage_all(cwd).await.unwrap();
+        git_commit(cwd, "start").await.unwrap();
+        assert!(worktree_review(cwd).await.unwrap().is_none(), "the main checkout is no worktree");
+        assert!(worktree_merge(cwd, "x").await.is_err());
+        assert!(worktree_remove(cwd, true).await.is_err());
+
+        let first = git_create_worktree(cwd, "try/first", None, None).await.unwrap();
+        let second = git_create_worktree(cwd, "try/second", None, None).await.unwrap();
+
+        // Committed, uncommitted and new files all count
+        write_workspace_file(&first, "b.txt", "b\n").unwrap();
+        git_stage_all(&first).await.unwrap();
+        git_commit(&first, "add b").await.unwrap();
+        write_workspace_file(&first, "a.txt", "one\ntwo\n").unwrap();
+        write_workspace_file(&first, "new file.txt", "x\ny\n").unwrap();
+        let review = worktree_review(&first).await.unwrap().unwrap();
+        assert_eq!(review.branch.as_deref(), Some("try/first"));
+        assert_eq!(review.main_branch.as_deref(), Some("main"));
+        let mut stats: Vec<_> = review.files.iter().map(|f| (f.path.as_str(), f.additions)).collect();
+        stats.sort();
+        assert_eq!(stats, [("a.txt", 1), ("b.txt", 1), ("new file.txt", 2)]);
+        let diff = worktree_diff(&first).await.unwrap();
+        assert!(diff.contains("+two") && diff.contains("+++ b/new file.txt") && diff.contains("+b"));
+
+        // Unmerged work is only removed when forced
+        assert!(worktree_remove(&first, false).await.is_err());
+        assert!(Path::new(&first).exists());
+
+        // Later commits in the main checkout are not the worktree's changes
+        write_workspace_file(cwd, "main.txt", "m\n").unwrap();
+        git_stage_all(cwd).await.unwrap();
+        git_commit(cwd, "main moves on").await.unwrap();
+        assert_eq!(worktree_review(&first).await.unwrap().unwrap().files.len(), 3);
+
+        // Open changes in the way: refused, and kept
+        write_workspace_file(cwd, "a.txt", "mine\n").unwrap();
+        assert!(worktree_merge(&first, "First").await.is_err());
+        assert_eq!(fs::read_to_string(main.join("a.txt")).unwrap(), "mine\n");
+        git_discard_file(cwd, "a.txt", false).await.unwrap();
+
+        assert!(worktree_merge(&first, "First").await.unwrap().merged);
+        assert_eq!(fs::read_to_string(main.join("a.txt")).unwrap(), "one\ntwo\n");
+
+        // Both changed the same line: reported, and the main checkout is as it was
+        write_workspace_file(&second, "a.txt", "one\nother\n").unwrap();
+        let clash = worktree_merge(&second, "Second").await.unwrap();
+        assert!(!clash.merged);
+        assert_eq!(clash.conflicts, ["a.txt"]);
+        assert!(get_git_status(cwd).await.files.is_empty());
+        assert_eq!(fs::read_to_string(main.join("a.txt")).unwrap(), "one\ntwo\n");
+
+        worktree_remove(&first, false).await.unwrap();
+        worktree_remove(&second, true).await.unwrap();
+        assert!(!Path::new(&first).exists() && !Path::new(&second).exists());
+        let branches = git_list_branches(cwd).await.unwrap();
+        assert_eq!(branches.len(), 1);
+
+        // Started from another branch: that branch's commits are not the session's work
+        git_checkout_branch(cwd, "develop", true).await.unwrap();
+        write_workspace_file(cwd, "develop.txt", "d\n").unwrap();
+        git_stage_all(cwd).await.unwrap();
+        git_commit(cwd, "develop").await.unwrap();
+        git_checkout_branch(cwd, "main", false).await.unwrap();
+        let third = git_create_worktree(cwd, "try/third", None, Some("develop".into())).await.unwrap();
+        write_workspace_file(&third, "c.txt", "c\n").unwrap();
+        let files = worktree_review(&third).await.unwrap().unwrap().files;
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["c.txt"]);
+        assert!(worktree_merge(&third, "Third").await.unwrap_err().contains("started from develop"));
+        git_checkout_branch(cwd, "develop", false).await.unwrap();
+        // The branch itself may have been rewritten since
+        run_git(&main, &["commit", "--amend", "-m", "develop, again"]).await.unwrap();
+        assert!(worktree_merge(&third, "Third").await.unwrap().merged);
+
+        // A program that works in the folder keeps Windows from deleting it, but not from finishing
+        #[cfg(windows)]
+        {
+            let mut busy = std::process::Command::new("cmd")
+                .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+                .current_dir(&third)
+                .spawn()
+                .unwrap();
+            worktree_remove(&third, true).await.unwrap();
+            assert_eq!(git_list_branches(cwd).await.unwrap().len(), 2);
+            assert!(fs::read_dir(&third).map_or(true, |mut d| d.next().is_none()));
+            let _ = std::process::Command::new("taskkill")
+                .args(["/t", "/f", "/pid", &busy.id().to_string()])
+                .output();
+            let _ = busy.wait();
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 }

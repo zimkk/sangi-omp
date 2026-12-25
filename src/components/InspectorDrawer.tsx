@@ -49,8 +49,10 @@ import {
   searchWorkspaceFiles,
   writeWorkspaceFile,
 } from "../lib/tauri";
+import { AgentsPanel } from "./AgentsPanel";
 import { DiffView } from "./DiffView";
 import { MarkdownView } from "./MarkdownView";
+import { summarize } from "../lib/subagents";
 import { formatCost, formatRelativeTime, formatTokens } from "../lib/format";
 import type {
   ArtifactDoc,
@@ -62,6 +64,7 @@ import type {
 
 export function InspectorDrawer() {
   const {
+    tabs,
     inspectorTab,
     setInspectorTab,
     setInspectorOpen,
@@ -234,15 +237,17 @@ export function InspectorDrawer() {
     }))
   );
 
+  const runningAgents = tabs.reduce((sum, t) => sum + summarize(t.subagents).running, 0);
   const navTabs: Array<{ id: InspectorTab; label: string; badge?: number }> = [
     { id: "changes", label: "Git", badge: gitStatus.files.length || undefined },
     { id: "plan", label: "Plan" },
     { id: "files", label: "Files" },
+    { id: "agents", label: "Agents", badge: runningAgents || undefined },
     { id: "session", label: "Session" },
   ];
 
   return (
-    <aside className="flex h-full w-[420px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]">
+    <aside className="flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]">
       {/* Clean segmented tab header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
         <div className="flex items-center gap-0.5">
@@ -253,7 +258,7 @@ export function InspectorDrawer() {
                 key={t.id}
                 type="button"
                 onClick={() => setInspectorTab(t.id)}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition ${
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-body transition ${
                   active
                     ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
@@ -261,7 +266,7 @@ export function InspectorDrawer() {
               >
                 <span>{t.label}</span>
                 {t.badge !== undefined && (
-                  <span className="tabular-nums font-mono text-[10.5px] opacity-75">
+                  <span className="tabular-nums font-mono text-micro opacity-75">
                     {t.badge}
                   </span>
                 )}
@@ -331,7 +336,7 @@ export function InspectorDrawer() {
       {inspectorTab === "changes" && (
         <div className="flex min-h-0 flex-1 flex-col">
           {!gitStatus.isGitRepo ? (
-            <div className="p-8 text-center text-[12px] text-[var(--text-muted)]">
+            <div className="p-8 text-center text-body text-[var(--text-muted)]">
               This folder is not a git repository.
             </div>
           ) : (
@@ -341,20 +346,20 @@ export function InspectorDrawer() {
                 <button
                   type="button"
                   onClick={() => setBranchMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-caption text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                 >
                   <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
                   <span className="max-w-[170px] truncate">{gitStatus.branch || "HEAD"}</span>
                   <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
                 </button>
 
-                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                <div className="flex items-center gap-2 font-mono text-caption text-[var(--text-muted)]">
                   {gitStatus.ahead > 0 && <span>↑{gitStatus.ahead}</span>}
                   {gitStatus.behind > 0 && <span>↓{gitStatus.behind}</span>}
                   <button
                     type="button"
                     onClick={() => void runGitAction("Popped stash", () => gitStash(activeWorkspace, true))}
-                    className="rounded px-1.5 py-0.5 text-[10.5px] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    className="rounded px-1.5 py-0.5 text-micro hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   >
                     Pop stash
                   </button>
@@ -382,11 +387,11 @@ export function InspectorDrawer() {
                         value={newBranchInput}
                         onChange={(e) => setNewBranchInput(e.target.value)}
                         placeholder="Create branch…"
-                        className="flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)] outline-none"
+                        className="flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2 py-1 font-mono text-caption text-[var(--text-primary)] outline-none"
                       />
                       <button
                         type="submit"
-                        className="rounded-md bg-[var(--accent-bg)] px-2 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
+                        className="rounded-md bg-[var(--accent-bg)] px-2 py-1 text-caption font-medium text-[var(--accent-fg)]"
                       >
                         New
                       </button>
@@ -404,7 +409,7 @@ export function InspectorDrawer() {
                               );
                             }
                           }}
-                          className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-[11.5px] ${
+                          className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-caption ${
                             br.current
                               ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                               : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -432,14 +437,14 @@ export function InspectorDrawer() {
                     }
                   }}
                   placeholder={`Commit message (${shortcut("⌘Enter")})`}
-                  className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--border-strong)]"
+                  className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--border-strong)]"
                 />
                 <div className="mt-1.5 flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={gitBusy || !commitMessage.trim() || stagedFiles.length === 0}
                     onClick={() => void handleCommit()}
-                    className="flex-1 rounded-lg bg-[var(--accent-bg)] py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-35"
+                    className="flex-1 rounded-lg bg-[var(--accent-bg)] py-1.5 text-caption font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-35"
                   >
                     Commit ({stagedFiles.length})
                   </button>
@@ -447,14 +452,14 @@ export function InspectorDrawer() {
                     type="button"
                     onClick={() => void sendPrompt("/commit")}
                     title="Generate & commit with omp (/commit)"
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-caption text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   >
                     <Sparkles className="h-3 w-3" strokeWidth={1.65} />
                     AI Commit
                   </button>
                 </div>
                 {gitFeedback && (
-                  <div className="mt-1.5 truncate font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  <div className="mt-1.5 truncate font-mono text-micro text-[var(--text-secondary)]">
                     {gitFeedback}
                   </div>
                 )}
@@ -463,7 +468,7 @@ export function InspectorDrawer() {
               {/* Staged & Unstaged lists + Commits */}
               <div className="max-h-56 shrink-0 space-y-2 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
                 {gitStatus.files.length === 0 ? (
-                  <div className="py-3 text-center text-[11.5px] text-[var(--text-muted)]">
+                  <div className="py-3 text-center text-caption text-[var(--text-muted)]">
                     Working tree clean
                   </div>
                 ) : (
@@ -471,7 +476,7 @@ export function InspectorDrawer() {
                     {stagedFiles.length > 0 && (
                       <div>
                         <div className="mb-1 flex items-center justify-between px-1.5">
-                          <span className="text-[10.5px] font-medium text-[var(--status-green)]">
+                          <span className="text-micro font-medium text-[var(--status-green)]">
                             Staged ({stagedFiles.length})
                           </span>
                           <button
@@ -492,7 +497,7 @@ export function InspectorDrawer() {
                           return (
                             <div
                               key={`staged-${f.path}`}
-                              className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-[11.5px] ${
+                              className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-caption ${
                                 active
                                   ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -521,7 +526,7 @@ export function InspectorDrawer() {
                                   <Minus className="h-3 w-3" />
                                 </button>
                                 <span
-                                  className="text-[10px] font-semibold uppercase"
+                                  className="text-micro font-semibold uppercase"
                                   style={{ color: "var(--status-green)" }}
                                 >
                                   {f.status.charAt(0)}
@@ -535,14 +540,14 @@ export function InspectorDrawer() {
 
                     <div>
                       <div className="mb-1 flex items-center justify-between px-1.5">
-                        <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
+                        <span className="text-micro font-medium text-[var(--text-muted)]">
                           Changes ({unstagedFiles.length})
                         </span>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => setSelectedDiffTarget({ kind: "all" })}
-                            className="rounded px-1.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                            className="rounded px-1.5 text-micro text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                           >
                             All
                           </button>
@@ -571,7 +576,7 @@ export function InspectorDrawer() {
                         return (
                           <div
                             key={`unstaged-${f.path}`}
-                            className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-[11.5px] ${
+                            className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-caption ${
                               active
                                 ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -614,7 +619,7 @@ export function InspectorDrawer() {
                                 <Plus className="h-3 w-3" />
                               </button>
                               <span
-                                className="text-[10px] font-semibold uppercase"
+                                className="text-micro font-semibold uppercase"
                                 style={{ color }}
                               >
                                 {f.status === "untracked" ? "U" : f.status.charAt(0)}
@@ -632,7 +637,7 @@ export function InspectorDrawer() {
                     <button
                       type="button"
                       onClick={() => setCommitsOpen((v) => !v)}
-                      className="flex w-full items-center gap-1.5 px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      className="flex w-full items-center gap-1.5 px-1.5 py-0.5 text-micro font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                       <ChevronRight
                         className={`h-3 w-3 transition-transform ${commitsOpen ? "rotate-90" : ""}`}
@@ -660,12 +665,12 @@ export function InspectorDrawer() {
                               }`}
                             >
                               <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[10.5px] text-[var(--status-blue)]">
+                                <span className="font-mono text-micro text-[var(--status-blue)]">
                                   {c.sha}
                                 </span>
-                                <span className="truncate text-[11.5px]">{c.subject}</span>
+                                <span className="truncate text-caption">{c.subject}</span>
                               </div>
-                              <div className="text-[10px] text-[var(--text-muted)]">
+                              <div className="text-micro text-[var(--text-muted)]">
                                 {c.author} · {c.relativeTime}
                               </div>
                             </button>
@@ -690,7 +695,7 @@ export function InspectorDrawer() {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {flatTodos.length > 0 && (
             <div className="max-h-44 shrink-0 overflow-y-auto border-b border-[var(--border-subtle)] p-3">
-              <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+              <div className="mb-2 flex items-center justify-between text-caption font-medium text-[var(--text-muted)]">
                 <span>Checklist</span>
                 <span className="tabular-nums font-mono">
                   {flatTodos.filter((t) => t.status === "completed").length}/{flatTodos.length}
@@ -698,7 +703,7 @@ export function InspectorDrawer() {
               </div>
               <div className="space-y-1.5">
                 {flatTodos.map((t, idx) => (
-                  <div key={idx} className="flex items-start gap-2 text-[12px]">
+                  <div key={idx} className="flex items-start gap-2 text-body">
                     {t.status === "completed" ? (
                       <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--status-green)]" />
                     ) : t.status === "in_progress" ? (
@@ -733,7 +738,7 @@ export function InspectorDrawer() {
                       setSelectedArtifact(doc);
                       setEditingArtifact(false);
                     }}
-                    className={`shrink-0 rounded-md px-2 py-1 font-mono text-[11px] transition ${
+                    className={`shrink-0 rounded-md px-2 py-1 font-mono text-caption transition ${
                       active
                         ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -757,7 +762,7 @@ export function InspectorDrawer() {
             {selectedArtifact ? (
               <div className="flex h-full flex-col">
                 <div className="mb-2.5 flex items-center justify-between">
-                  <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <span className="text-body font-medium text-[var(--text-primary)]">
                     {selectedArtifact.title}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -773,7 +778,7 @@ export function InspectorDrawer() {
                           setEditingArtifact(false);
                           await loadArtifacts();
                         }}
-                        className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
+                        className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2 py-1 text-caption font-medium text-[var(--accent-fg)]"
                       >
                         <Save className="h-3 w-3" />
                         Save
@@ -785,7 +790,7 @@ export function InspectorDrawer() {
                           setArtifactDraft(selectedArtifact.content);
                           setEditingArtifact(true);
                         }}
-                        className="rounded-md px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                        className="rounded-md px-2 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                       >
                         Edit
                       </button>
@@ -799,7 +804,7 @@ export function InspectorDrawer() {
                           `Proceed and implement the plan in @${selectedArtifact.relativePath}. Verify all changes before finishing.`
                         );
                       }}
-                      className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                      className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-caption font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
                     >
                       <Play className="h-3 w-3" />
                       Approve & Run
@@ -811,7 +816,7 @@ export function InspectorDrawer() {
                   <textarea
                     value={artifactDraft}
                     onChange={(e) => setArtifactDraft(e.target.value)}
-                    className="min-h-0 flex-1 w-full resize-none rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-3 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+                    className="min-h-0 flex-1 w-full resize-none rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-3 font-mono text-body text-[var(--text-primary)] outline-none"
                   />
                 ) : (
                   <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
@@ -820,7 +825,7 @@ export function InspectorDrawer() {
                 )}
               </div>
             ) : (
-              <div className="py-14 text-center text-[12px] text-[var(--text-muted)]">
+              <div className="py-14 text-center text-body text-[var(--text-muted)]">
                 No PLAN.md or saved artifacts yet.
               </div>
             )}
@@ -839,7 +844,7 @@ export function InspectorDrawer() {
                 value={fileQuery}
                 onChange={(e) => setFileQuery(e.target.value)}
                 placeholder="Search workspace files"
-                className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--border-default)]"
+                className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-body text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--border-default)]"
               />
             </div>
           </div>
@@ -850,7 +855,7 @@ export function InspectorDrawer() {
               return (
                 <div
                   key={file.relativePath}
-                  className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-[11.5px] ${
+                  className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 font-mono text-caption ${
                     active
                       ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -880,11 +885,11 @@ export function InspectorDrawer() {
           <div className="min-h-0 flex-1 overflow-auto p-2.5">
             {previewFile ? (
               <div className="flex h-full flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]">
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-muted)]">
+                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-muted)]">
                   <span className="truncate">{previewFile.relativePath}</span>
                   <span className="shrink-0 tabular-nums">{previewFile.lineCount}L</span>
                 </div>
-                <pre className="m-0 flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-[1.55]">
+                <pre className="m-0 flex-1 overflow-auto p-3 font-mono text-caption leading-[1.55]">
                   <code
                     className="hljs"
                     dangerouslySetInnerHTML={{ __html: highlightedPreview }}
@@ -892,7 +897,7 @@ export function InspectorDrawer() {
                 </pre>
               </div>
             ) : (
-              <div className="py-12 text-center text-[12px] text-[var(--text-muted)]">
+              <div className="py-12 text-center text-body text-[var(--text-muted)]">
                 Select a file to preview
               </div>
             )}
@@ -901,32 +906,34 @@ export function InspectorDrawer() {
       )}
 
       {/* 4. SESSION TELEMETRY, COMPACTION & CHECKPOINTS */}
+      {inspectorTab === "agents" && <AgentsPanel />}
+
       {inspectorTab === "session" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
-              <div className="text-[11px] text-[var(--text-muted)]">Tokens</div>
-              <div className="mt-0.5 tabular-nums font-mono text-[14px] font-medium text-[var(--text-primary)]">
+              <div className="text-caption text-[var(--text-muted)]">Tokens</div>
+              <div className="mt-0.5 tabular-nums font-mono text-lead font-medium text-[var(--text-primary)]">
                 {formatTokens(sessionStats?.tokens.total)}
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 font-mono text-micro text-[var(--text-muted)]">
                 in {formatTokens(sessionStats?.tokens.input)} · out{" "}
                 {formatTokens(sessionStats?.tokens.output)}
               </div>
             </div>
 
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
-              <div className="text-[11px] text-[var(--text-muted)]">Cost</div>
-              <div className="mt-0.5 tabular-nums font-mono text-[14px] font-medium text-[var(--text-primary)]">
+              <div className="text-caption text-[var(--text-muted)]">Cost</div>
+              <div className="mt-0.5 tabular-nums font-mono text-lead font-medium text-[var(--text-primary)]">
                 {formatCost(sessionStats?.cost)}
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              <div className="mt-0.5 font-mono text-micro text-[var(--text-muted)]">
                 cache {formatTokens(sessionStats?.tokens.cacheRead)}
               </div>
             </div>
 
             <div className="col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-caption">
                 <span className="text-[var(--text-muted)]">Context</span>
                 <span className="tabular-nums font-mono text-[var(--text-primary)]">
                   {formatTokens(sessionStats?.contextUsage?.tokens)} /{" "}
@@ -954,7 +961,7 @@ export function InspectorDrawer() {
                     key={c.cmd}
                     type="button"
                     onClick={() => void sendPrompt(c.cmd)}
-                    className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   >
                     {c.label}
                   </button>
@@ -965,7 +972,7 @@ export function InspectorDrawer() {
 
           {checkpoints.length > 0 && (
             <div className="mt-3">
-              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <div className="mb-1 flex items-center gap-1.5 text-caption font-medium text-[var(--text-muted)]">
                 <History className="h-3 w-3" />
                 <span>Checkpoints ({checkpoints.length})</span>
               </div>
@@ -973,7 +980,7 @@ export function InspectorDrawer() {
                 {checkpoints.map((cp) => (
                   <div
                     key={cp.id}
-                    className="flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] hover:bg-[var(--bg-surface-hover)]"
+                    className="flex items-center justify-between gap-2 rounded px-2 py-1 text-caption hover:bg-[var(--bg-surface-hover)]"
                   >
                     <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
                       <span className="mr-1.5 font-mono text-[var(--text-muted)]">
@@ -985,7 +992,7 @@ export function InspectorDrawer() {
                       type="button"
                       onClick={() => void rewindToCheckpoint(cp.id)}
                       title={`Rewind (${formatRelativeTime(cp.timestamp)})`}
-                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-active)] hover:text-[var(--text-primary)]"
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-surface-active)] hover:text-[var(--text-primary)]"
                     >
                       <RotateCcw className="h-2.5 w-2.5" />
                       Rewind
@@ -997,20 +1004,20 @@ export function InspectorDrawer() {
           )}
 
           <div className="mt-3 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+            <span className="text-caption font-medium text-[var(--text-muted)]">
               RPC wire log
             </span>
             <button
               type="button"
               onClick={clearRpcLog}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-caption text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
             >
               <Trash2 className="h-3 w-3" />
               Clear
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2 font-mono text-[10.5px]">
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-2 font-mono text-micro">
             {rpcLog.length === 0 ? (
               <div className="py-6 text-center text-[var(--text-muted)]">No frames yet</div>
             ) : (
@@ -1018,7 +1025,7 @@ export function InspectorDrawer() {
                 <details key={item.id} className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-surface-hover)]">
                   <summary className="flex cursor-pointer items-center gap-2">
                     <span
-                      className="w-6 shrink-0 text-[9.5px] uppercase"
+                      className="w-6 shrink-0 text-micro uppercase"
                       style={{
                         color:
                           item.direction === "out"
@@ -1032,7 +1039,7 @@ export function InspectorDrawer() {
                     </span>
                     <span className="truncate text-[var(--text-secondary)]">{item.summary}</span>
                   </summary>
-                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-[10px] text-[var(--text-muted)]">
+                  <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-micro text-[var(--text-muted)]">
                     {item.raw}
                   </pre>
                 </details>

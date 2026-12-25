@@ -1,3 +1,5 @@
+use crate::frames::FrameJoiner;
+use crate::session_files::{self, SessionAgent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -52,6 +54,17 @@ pub struct OmpStartOptions {
     pub import_from: Option<String>,
     pub approval_mode: Option<String>,
     pub extra_env: Option<HashMap<String, String>>,
+    pub add_dirs: Option<Vec<String>>,
+    /// USD after which omp stops sending requests for this session, subagents included.
+    pub max_cost: Option<f64>,
+    /// Contents of an omp config overlay for this session only.
+    pub config_overlay: Option<String>,
+    /// Agents this session's lead can start, on top of omp's own.
+    pub agents: Option<Vec<SessionAgent>>,
+    /// Added to the lead's system prompt.
+    pub team_brief: Option<String>,
+    /// Starts without the user's omp extensions.
+    pub no_extensions: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,16 +176,39 @@ pub fn build_omp_args(opts: &OmpStartOptions) -> Vec<String> {
             _ => {}
         }
     }
+    if let Some(max_cost) = opts.max_cost.filter(|c| c.is_finite() && *c > 0.0) {
+        args.push("--max-cost".to_string());
+        args.push(max_cost.to_string());
+    }
+    if opts.no_extensions.unwrap_or(false) {
+        args.push("--no-extensions".to_string());
+    }
+    for dir in opts.add_dirs.iter().flatten() {
+        // omp refuses to start on a folder that is gone
+        if PathBuf::from(dir).is_dir() {
+            args.push("--add-dir".to_string());
+            args.push(dir.clone());
+        }
+    }
 
     args
+}
+
+/// omp would start in some other folder and work there, so a missing one is an error.
+fn check_session_folder(cwd: &str) -> Result<(), String> {
+    if cwd.trim().is_empty() || PathBuf::from(cwd).is_dir() {
+        return Ok(());
+    }
+    Err(format!("This session's folder no longer exists: {cwd}"))
 }
 
 impl OmpManager {
     pub async fn stop_all(&self) {
         let mut guard = self.processes.lock().await;
-        for (_, proc_handle) in guard.drain() {
+        for (instance_id, proc_handle) in guard.drain() {
             let mut child = proc_handle.child.lock().await;
             let _ = child.kill().await;
+            session_files::remove(&instance_id);
         }
     }
 
@@ -185,6 +221,7 @@ impl OmpManager {
             let mut child = proc_handle.child.lock().await;
             let _ = child.kill().await;
         }
+        session_files::remove(instance_id);
         Ok(())
     }
 
@@ -195,12 +232,25 @@ impl OmpManager {
     ) -> Result<OmpDetectResult, String> {
         // Stop any existing process under this instance_id first
         self.stop(&opts.instance_id).await?;
+        check_session_folder(&opts.cwd)?;
 
         let binary = resolve_omp_binary(opts.omp_path.as_deref())
             .ok_or_else(|| "Could not locate `omp` binary. Install Oh My Pi or configure its path in Settings.".to_string())?;
 
         let mut cmd = Command::new(&binary);
         cmd.args(build_omp_args(&opts));
+        let own_dir = crate::agent_dir(opts.profile.as_deref());
+        cmd.args(
+            session_files::write(
+                &opts.instance_id,
+                Path::new(&opts.cwd),
+                own_dir.as_deref(),
+                opts.config_overlay.as_deref(),
+                opts.agents.as_deref().unwrap_or_default(),
+                opts.team_brief.as_deref(),
+            )
+            .map_err(|e| format!("Could not write the session's settings: {}", e))?,
+        );
 
         let cwd_path = PathBuf::from(&opts.cwd);
         if cwd_path.exists() {
@@ -268,7 +318,7 @@ impl OmpManager {
         let procs_stdout = self.processes.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
-            let mut chunk_buffers: HashMap<String, Vec<Option<String>>> = HashMap::new();
+            let mut frames = FrameJoiner::default();
 
             while let Ok(Some(line)) = reader.next_line().await {
                 let is_current = {
@@ -287,49 +337,21 @@ impl OmpManager {
                     continue;
                 }
                 match serde_json::from_str::<Value>(trimmed) {
-                    Ok(val) => {
-                        // Support omp protocol chunked frames if encountered
-                        if val.get("type").and_then(|v| v.as_str()) == Some("frame_chunk") {
-                            if let (Some(fid), Some(idx), Some(total), Some(data)) = (
-                                val.get("frameId").and_then(|v| v.as_str()),
-                                val.get("index").and_then(|v| v.as_u64()),
-                                val.get("total").and_then(|v| v.as_u64()),
-                                val.get("data").and_then(|v| v.as_str()),
-                            ) {
-                                let entry = chunk_buffers
-                                    .entry(fid.to_string())
-                                    .or_insert_with(|| vec![None; total as usize]);
-                                if (idx as usize) < entry.len() {
-                                    entry[idx as usize] = Some(data.to_string());
-                                }
-                                if entry.iter().all(|c| c.is_some()) {
-                                    let assembled: String = entry
-                                        .iter()
-                                        .filter_map(|c| c.as_deref())
-                                        .collect();
-                                    chunk_buffers.remove(fid);
-                                    if let Ok(full_val) = serde_json::from_str::<Value>(&assembled) {
-                                        let _ = app_stdout.emit(
-                                            "omp-event",
-                                            OmpEventPayload {
-                                                instance_id: instance_stdout.clone(),
-                                                event: full_val,
-                                            },
-                                        );
-                                    }
-                                }
-                                continue;
-                            }
+                    Ok(val) => match frames.push(val) {
+                        Ok(None) => {}
+                        Ok(Some(event)) => {
+                            let _ = app_stdout.emit(
+                                "omp-event",
+                                OmpEventPayload { instance_id: instance_stdout.clone(), event },
+                            );
                         }
-
-                        let _ = app_stdout.emit(
-                            "omp-event",
-                            OmpEventPayload {
-                                instance_id: instance_stdout.clone(),
-                                event: val,
-                            },
-                        );
-                    }
+                        Err(line) => {
+                            let _ = app_stdout.emit(
+                                "omp-stderr",
+                                OmpStderrPayload { instance_id: instance_stdout.clone(), line },
+                            );
+                        }
+                    },
                     Err(_) => {
                         // Non-JSON diagnostic line (e.g. "No default model selected...")
                         let _ = app_stdout.emit(
@@ -454,6 +476,51 @@ impl OmpManager {
     }
 }
 
+/// The folders a login shell adds to the PATH, such as those of nvm or volta. An app opened from
+/// the Dock or a menu does not have them. Waits for the shell the first time, a few seconds at most.
+#[cfg(unix)]
+static LOGIN_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+pub fn login_path() {
+    use std::io::{BufRead, IsTerminal};
+    LOGIN_PATH.get_or_init(|| {
+        // Started from a terminal, the app has it already
+        if std::io::stdin().is_terminal() {
+            return None;
+        }
+        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
+        let mut child = std::process::Command::new(shell)
+            .args(["-ilc", r#"printf '\n__SANGI_PATH__%s\n' "$PATH""#])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdout = child.stdout.take()?;
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // What a startup file left running can hold the output open, so its end is not waited for
+            let mut lines = std::io::BufReader::new(stdout).split(b'\n').map_while(Result::ok);
+            let _ = done.send(lines.find_map(|l| marked_path(&String::from_utf8_lossy(&l))));
+        });
+        let path = wait.recv_timeout(std::time::Duration::from_secs(4)).ok();
+        let _ = child.kill();
+        let _ = child.wait();
+        path?
+    });
+}
+
+#[cfg(not(unix))]
+pub fn login_path() {}
+
+/// Startup files can print text of their own, so only the marked line counts.
+#[cfg(any(unix, test))]
+fn marked_path(output: &str) -> Option<String> {
+    let path = output.lines().rev().find_map(|l| l.strip_prefix("__SANGI_PATH__"))?.trim();
+    (!path.is_empty()).then(|| path.to_string())
+}
+
 pub fn augmented_path() -> String {
     let mut parts: Vec<PathBuf> = Vec::new();
     if let Some(home) = dirs::home_dir() {
@@ -485,6 +552,14 @@ pub fn augmented_path() -> String {
 
     if let Some(existing) = std::env::var_os("PATH") {
         for p in std::env::split_paths(&existing) {
+            if !parts.contains(&p) {
+                parts.push(p);
+            }
+        }
+    }
+    #[cfg(unix)]
+    if let Some(Some(login)) = LOGIN_PATH.get() {
+        for p in std::env::split_paths(login) {
             if !parts.contains(&p) {
                 parts.push(p);
             }
@@ -763,6 +838,14 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn reads_the_path_of_a_login_shell() {
+        let printed = "Welcome!\n__SANGI_PATH__/home/me/.nvm/bin:/usr/bin\nbye\n";
+        assert_eq!(marked_path(printed).as_deref(), Some("/home/me/.nvm/bin:/usr/bin"));
+        assert_eq!(marked_path("Welcome!\n__SANGI_PATH__\n"), None);
+        assert_eq!(marked_path(""), None);
+    }
+
+    #[test]
     fn augmented_path_includes_standard_local_bin_without_duplicates() {
         let joined = augmented_path();
         let entries: Vec<PathBuf> = std::env::split_paths(&joined).collect();
@@ -829,6 +912,12 @@ mod tests {
             import_from: Some("claude".to_string()),
             approval_mode: Some("always-ask".to_string()),
             extra_env: None,
+            add_dirs: None,
+            max_cost: Some(2.5),
+            config_overlay: None,
+            agents: None,
+            team_brief: None,
+            no_extensions: Some(true),
         };
         let args = build_omp_args(&opts);
         assert_eq!(&args[0..2], &["--mode", "rpc-ui"]);
@@ -843,9 +932,36 @@ mod tests {
         assert!(args.contains(&"--no-lsp".to_string()));
         assert!(args.contains(&"--no-pty".to_string()));
         assert!(args.contains(&"--offline".to_string()));
+        assert!(args.contains(&"--no-extensions".to_string()));
         assert!(args.windows(2).any(|w| w == ["--profile", "work"]));
+        assert!(args.windows(2).any(|w| w == ["--max-cost", "2.5"]));
         assert!(args.contains(&"--from-claude".to_string()));
         assert!(args.windows(2).any(|w| w == ["--approval-mode", "always-ask"]));
+    }
+
+    #[test]
+    fn build_omp_args_adds_only_folders_that_exist() {
+        let tmp = std::env::temp_dir().to_string_lossy().to_string();
+        let opts: OmpStartOptions = serde_json::from_value(serde_json::json!({
+            "instanceId": "tab-1",
+            "cwd": "",
+            "addDirs": [tmp.clone(), "/no/such/folder/sangi"],
+            "maxCost": 0.0,
+        }))
+        .unwrap();
+        let args = build_omp_args(&opts);
+        assert!(args.windows(2).any(|w| w == ["--add-dir", tmp.as_str()]));
+        assert_eq!(args.iter().filter(|a| *a == "--add-dir").count(), 1);
+        assert!(!args.contains(&"--max-cost".to_string()), "0 means no limit");
+    }
+
+    #[test]
+    fn a_missing_session_folder_is_an_error() {
+        let tmp = std::env::temp_dir();
+        assert!(check_session_folder("").is_ok());
+        assert!(check_session_folder(&tmp.to_string_lossy()).is_ok());
+        let gone = tmp.join("sangi-no-such-folder").to_string_lossy().to_string();
+        assert!(check_session_folder(&gone).unwrap_err().contains(&gone));
     }
 
     #[test]

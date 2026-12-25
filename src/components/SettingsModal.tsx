@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Blocks,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -33,6 +34,8 @@ import { modelSelector, providerLabel } from "../lib/modelPicker";
 import { shortcut } from "../lib/platform";
 import { SangiVoxelLogo } from "./SangiLogo";
 import { AccountsPanel } from "./AccountsPanel";
+import { ProjectSettingsPanel } from "./ProjectSettings";
+import { LayoutSettings } from "./LayoutSettings";
 import { UpdatesPanel } from "./Updates";
 import { useUpdates } from "../store/useUpdates";
 import { ToolsExtensionsPanel } from "./WorkspaceSettingsPanels";
@@ -63,10 +66,17 @@ const NAV_ITEMS: NavItem[] = [
     icon: Sliders,
   },
   {
+    id: "project",
+    group: "Workspace",
+    label: "Project",
+    keywords: "project folder instructions agents.md claude.md memory remember lessons worktree isolation",
+    icon: BookOpen,
+  },
+  {
     id: "appearance",
     group: "Workspace",
     label: "Appearance",
-    keywords: "theme dark light system accent ember color voxel watermark font size density",
+    keywords: "theme dark light system accent ember color voxel watermark font size density layout resize zoom scale width sidebar inspector panels reset",
     icon: Palette,
   },
   {
@@ -115,7 +125,7 @@ const ACCENTS: Array<{ id: BrandAccent; label: string; hex: string }> = [
 ];
 
 const PERMISSION_MODES: Array<{ id: PermissionMode; label: string; desc: string }> = [
-  { id: "ask", label: "Ask", desc: "Confirm before edits and shell commands" },
+  { id: "ask", label: "Ask", desc: "Confirm before edits, shell commands, and starting agents" },
   { id: "plan", label: "Plan", desc: "Read-only exploration until you approve" },
   { id: "auto_edits", label: "Auto-edits", desc: "Accept file edits in the workspace; confirm the rest" },
   { id: "yolo", label: "Bypass", desc: "Run every tool without asking" },
@@ -129,18 +139,24 @@ const SHORTCUTS = [
   { keys: [MOD_KEY, ","], desc: "Settings" },
   { keys: [MOD_KEY, "M"], desc: "Accounts & Models" },
   { keys: [MOD_KEY, "B"], desc: "Toggle sidebar" },
-  { keys: [MOD_KEY, "I"], desc: "Toggle inspector (Git / Plan / Files)" },
+  { keys: [MOD_KEY, "I"], desc: "Toggle inspector (Git / Plan / Files / Agents)" },
   { keys: [MOD_KEY, "J"], desc: "Toggle terminal" },
+  { keys: [MOD_KEY, SHIFT_KEY, "O"], desc: "Board of all sessions" },
   { keys: [MOD_KEY, "T"], desc: "New tab" },
+  { keys: [MOD_KEY, "+"], desc: "Zoom in" },
+  { keys: [MOD_KEY, "-"], desc: "Zoom out" },
+  { keys: [MOD_KEY, "0"], desc: "Reset zoom" },
   { keys: [SHIFT_KEY, "Tab"], desc: "Cycle permission mode" },
   { keys: ["Esc"], desc: "Stop generation" },
 ];
 
-function ToggleSwitch({
+export function ToggleSwitch({
+  label,
   checked,
   disabled,
   onChange,
 }: {
+  label?: string;
   checked: boolean;
   disabled?: boolean;
   onChange: (next: boolean) => void;
@@ -149,6 +165,7 @@ function ToggleSwitch({
     <button
       type="button"
       role="switch"
+      aria-label={label}
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
@@ -166,7 +183,7 @@ function ToggleSwitch({
   );
 }
 
-function SettingCard({
+export function SettingCard({
   title,
   description,
   children,
@@ -180,10 +197,10 @@ function SettingCard({
       {(title || description) && (
         <div className="border-b border-[var(--border-subtle)] px-4 py-3">
           {title && (
-            <div className="text-[13px] font-medium text-[var(--text-primary)]">{title}</div>
+            <div className="text-body font-medium text-[var(--text-primary)]">{title}</div>
           )}
           {description && (
-            <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">{description}</div>
+            <div className="mt-0.5 text-caption text-[var(--text-muted)]">{description}</div>
           )}
         </div>
       )}
@@ -192,7 +209,41 @@ function SettingCard({
   );
 }
 
-function SettingRow({
+/** A number of 0 or more, applied when the field is left or Enter is pressed. */
+function NumberField({
+  label,
+  value,
+  step,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  step: number;
+  max: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <input
+      key={value}
+      type="number"
+      aria-label={label}
+      min={0}
+      max={max}
+      step={step}
+      defaultValue={value}
+      onBlur={(e) => {
+        const next = Math.min(max, Math.max(0, Number(e.target.value) || 0));
+        e.target.value = String(next);
+        if (next !== value) onChange(next);
+      }}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className="w-20 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2 py-1 text-right font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+    />
+  );
+}
+
+export function SettingRow({
   title,
   description,
   control,
@@ -210,9 +261,9 @@ function SettingRow({
       }`}
     >
       <div className="min-w-0">
-        <div className="text-[12.5px] font-medium text-[var(--text-primary)]">{title}</div>
+        <div className="text-body font-medium text-[var(--text-primary)]">{title}</div>
         {description && (
-          <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          <div className="mt-0.5 text-caption leading-relaxed text-[var(--text-muted)]">
             {description}
           </div>
         )}
@@ -370,7 +421,7 @@ export function SettingsModal() {
         <aside className="flex w-[220px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] p-3 select-none">
           <div className="flex items-center gap-2 px-2 pt-1 pb-3">
             <SangiVoxelLogo className="h-5 w-5 shrink-0" />
-            <span className="text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+            <span className="text-lead font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
               Settings
             </span>
           </div>
@@ -385,7 +436,7 @@ export function SettingsModal() {
               value={navSearch}
               onChange={(e) => setNavSearch(e.target.value)}
               placeholder="Filter settings"
-              className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:ring-1 focus:ring-[var(--border-strong)]"
+              className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-body text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:ring-1 focus:ring-[var(--border-strong)]"
             />
           </div>
 
@@ -398,25 +449,19 @@ export function SettingsModal() {
               return (
                 <React.Fragment key={item.id}>
                   {showGroup && (
-                    <div className="mt-3.5 px-2.5 py-1 text-[10.5px] font-medium text-[var(--text-muted)] first:mt-0">
+                    <div className="mt-3.5 px-2.5 py-1 text-micro font-medium text-[var(--text-muted)] first:mt-0">
                       {item.group}
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={() => setSection(item.id)}
-                    className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
+                    className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-body transition ${
                       active
                         ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {active && (
-                      <span
-                        className="absolute top-2 bottom-2 left-0 w-[2px] rounded-full"
-                        style={{ backgroundColor: "var(--brand)" }}
-                      />
-                    )}
                     <Icon className="h-[14px] w-[14px] shrink-0" strokeWidth={1.65} />
                     <span className="truncate">{item.label}</span>
                   </button>
@@ -425,7 +470,7 @@ export function SettingsModal() {
             })}
           </nav>
 
-          <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
+          <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-micro text-[var(--text-muted)]">
             <div className="text-[var(--text-secondary)]">Sangi-omp v{appUpdateState.current}</div>
             <div className="truncate opacity-85">
               by{" "}
@@ -470,10 +515,10 @@ export function SettingsModal() {
                   type="button"
                   disabled={reconnecting}
                   onClick={() => void handleApplyReconnect()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-caption font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3 w-3 ${reconnecting ? "animate-spin" : ""}`} />
-                  {reconnecting ? "Restarting…" : "Apply & Restart omp"}
+                  {reconnecting ? "Restarting…" : "Restart session to apply"}
                 </button>
               )}
               <button
@@ -488,6 +533,10 @@ export function SettingsModal() {
 
           <div className="flex-1 overflow-y-auto px-6 py-5">
             <div className="mx-auto max-w-[640px] space-y-5">
+              {section === "project" && (
+                <ProjectSettingsPanel onRestartNeeded={() => setNeedsReconnect(true)} />
+              )}
+
               {/* 1. GENERAL */}
               {section === "general" && (
                 <>
@@ -499,7 +548,7 @@ export function SettingsModal() {
                       title="Permission mode"
                       description={activePermDesc}
                       control={
-                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11.5px]">
+                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-caption">
                           {PERMISSION_MODES.map((m) => (
                             <button
                               key={m.id}
@@ -518,6 +567,16 @@ export function SettingsModal() {
                             </button>
                           ))}
                         </div>
+                      }
+                    />
+                    <SettingRow
+                      title="Alerts"
+                      description="Notify me when a session in the background finishes or needs an answer."
+                      control={
+                        <ToggleSwitch
+                          checked={settings.notifications}
+                          onChange={(v) => patchSetting("notifications", v)}
+                        />
                       }
                     />
                     <SettingRow
@@ -543,7 +602,7 @@ export function SettingsModal() {
                               void selectThinkingLevel(lvl);
                             }
                           }}
-                          className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+                          className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
                         >
                           <option value="">Provider default</option>
                           <option value="auto">auto</option>
@@ -559,6 +618,45 @@ export function SettingsModal() {
                     />
                   </SettingCard>
 
+                  <SettingCard title="Limits">
+                    <SettingRow
+                      title="Spending limit per session"
+                      description="In USD, subagents included. omp stops before the next request once it is reached. 0 is no limit."
+                      control={
+                        <NumberField
+                          label="Spending limit per session in USD"
+                          value={settings.maxCost}
+                          step={0.5}
+                          max={10000}
+                          onChange={(v) => patchSetting("maxCost", v, true)}
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="Agents at once"
+                      description="How many subagents a session may run at the same time. 0 leaves it to omp, or 6 with a team or a plan."
+                      control={
+                        <NumberField
+                          label="Subagents at once"
+                          value={settings.maxAgents}
+                          step={1}
+                          max={32}
+                          onChange={(v) => patchSetting("maxAgents", Math.round(v), true)}
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="Agents may start agents"
+                      description="Lets the agents of your team split up their own work, one level deep. Agents that may not edit files never do."
+                      control={
+                        <ToggleSwitch
+                          checked={settings.nestedAgents}
+                          onChange={(on) => patchSetting("nestedAgents", on, true)}
+                        />
+                      }
+                    />
+                  </SettingCard>
+
                   <SettingCard title="Session & Approvals">
                     <SettingRow
                       title="Export active session"
@@ -569,7 +667,7 @@ export function SettingsModal() {
                         <button
                           type="button"
                           onClick={() => void handleExport()}
-                          className="rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                          className="rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-body font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                         >
                           Export .md
                         </button>
@@ -585,7 +683,7 @@ export function SettingsModal() {
                             setSettingsOpen(false);
                             void sendPrompt("/forget-approvals");
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-body font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                         >
                           <RotateCcw className="h-3 w-3" />
                           Reset
@@ -601,7 +699,7 @@ export function SettingsModal() {
                       onClick={() => setShortcutsOpen((v) => !v)}
                       className="flex w-full items-center justify-between px-4 py-3 text-left transition hover:bg-[var(--bg-surface-hover)]"
                     >
-                      <span className="inline-flex items-center gap-2 text-[12.5px] font-medium text-[var(--text-primary)]">
+                      <span className="inline-flex items-center gap-2 text-body font-medium text-[var(--text-primary)]">
                         <Keyboard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                         Keyboard shortcuts
                       </span>
@@ -616,14 +714,14 @@ export function SettingsModal() {
                         {SHORTCUTS.map((sc) => (
                           <div
                             key={sc.desc}
-                            className="flex items-center justify-between text-[11.5px]"
+                            className="flex items-center justify-between text-caption"
                           >
                             <span className="text-[var(--text-secondary)]">{sc.desc}</span>
                             <span className="flex items-center gap-0.5">
                               {sc.keys.map((k) => (
                                 <kbd
                                   key={k}
-                                  className="min-w-[20px] rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-1 py-0.2 text-center font-mono text-[10.5px] text-[var(--text-primary)]"
+                                  className="min-w-[20px] rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-1 py-0.2 text-center font-mono text-micro text-[var(--text-primary)]"
                                 >
                                   {k}
                                 </kbd>
@@ -709,7 +807,7 @@ export function SettingsModal() {
                                 />
                               </div>
                             </div>
-                            <div className="flex items-center justify-between px-0.5 text-[12px] font-medium text-[var(--text-primary)]">
+                            <div className="flex items-center justify-between px-0.5 text-body font-medium text-[var(--text-primary)]">
                               <span className="flex items-center gap-1.5">
                                 <Icon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                                 {opt.label}
@@ -724,6 +822,8 @@ export function SettingsModal() {
                     </div>
                   </SettingCard>
 
+                  <LayoutSettings />
+
                   <SettingCard title="Brand Accent & Voxel Watermark">
                     <div className="flex flex-wrap items-center gap-2 px-4 py-3.5">
                       {ACCENTS.map((acc) => {
@@ -733,7 +833,7 @@ export function SettingsModal() {
                             key={acc.id}
                             type="button"
                             onClick={() => patchSetting("brandAccent", acc.id)}
-                            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition ${
+                            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-body font-medium transition ${
                               active
                                 ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--text-primary)]"
                                 : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-default)]"
@@ -750,7 +850,7 @@ export function SettingsModal() {
                     </div>
                     <SettingRow
                       title="Show voxel background watermark"
-                      description="Faded isometric Sangi-omp logo behind chat."
+                      description="Faded isometric Sangi-omp logo on the empty start screen."
                       control={
                         <ToggleSwitch
                           checked={settings.watermarkEnabled}
@@ -781,7 +881,7 @@ export function SettingsModal() {
                               type="button"
                               disabled={!settings.watermarkEnabled}
                               onClick={() => patchSetting("watermarkIntensity", lvl)}
-                              className={`rounded-md px-2.5 py-1 text-[11.5px] capitalize transition disabled:cursor-not-allowed ${
+                              className={`rounded-md px-2.5 py-1 text-caption capitalize transition disabled:cursor-not-allowed ${
                                 settings.watermarkIntensity === lvl
                                   ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -799,7 +899,7 @@ export function SettingsModal() {
                     <SettingRow
                       title="Chat text size"
                       control={
-                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 font-mono text-[11px]">
+                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 font-mono text-caption">
                           {[13, 14.5, 15.5, 16.5].map((sz) => (
                             <button
                               key={sz}
@@ -820,7 +920,7 @@ export function SettingsModal() {
                     <SettingRow
                       title="Conversation density"
                       control={
-                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11.5px]">
+                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-caption">
                           {(["comfortable", "compact"] as const).map((d) => (
                             <button
                               key={d}
@@ -851,7 +951,7 @@ export function SettingsModal() {
                   <SettingRow
                     title="Cursor style"
                     control={
-                      <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11.5px]">
+                      <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-caption">
                         {(["bar", "block", "underline"] as const).map((style) => (
                           <button
                             key={style}
@@ -882,7 +982,7 @@ export function SettingsModal() {
                     title="Font size"
                     description={`Geist Mono at ${settings.terminalFontSize}px`}
                     control={
-                      <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 font-mono text-[11px]">
+                      <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 font-mono text-caption">
                         {[11.5, 12.5, 13.5, 14.5].map((sz) => (
                           <button
                             key={sz}
@@ -936,7 +1036,7 @@ export function SettingsModal() {
                         <select
                           value={settings.defaultModel}
                           onChange={(e) => patchSetting("defaultModel", e.target.value)}
-                          className="max-w-[240px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+                          className="max-w-[240px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
                         >
                           <option value="">omp's own default</option>
                           {settings.defaultModel &&
@@ -959,7 +1059,7 @@ export function SettingsModal() {
                     />
                     <div className="grid grid-cols-2 gap-3 p-4">
                       <div>
-                        <label className="mb-1 block font-mono text-[11px] text-[var(--text-muted)]">
+                        <label className="mb-1 block font-mono text-caption text-[var(--text-muted)]">
                           --smol (fast)
                         </label>
                         <input
@@ -968,11 +1068,11 @@ export function SettingsModal() {
                           value={settings.smolModel}
                           onChange={(e) => patchSetting("smolModel", e.target.value, true)}
                           placeholder="e.g. haiku, gemini-flash"
-                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block font-mono text-[11px] text-[var(--text-muted)]">
+                        <label className="mb-1 block font-mono text-caption text-[var(--text-muted)]">
                           --slow (reasoning)
                         </label>
                         <input
@@ -981,11 +1081,11 @@ export function SettingsModal() {
                           value={settings.slowModel}
                           onChange={(e) => patchSetting("slowModel", e.target.value, true)}
                           placeholder="e.g. opus, o3"
-                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block font-mono text-[11px] text-[var(--text-muted)]">
+                        <label className="mb-1 block font-mono text-caption text-[var(--text-muted)]">
                           --plan (architecture)
                         </label>
                         <input
@@ -994,11 +1094,11 @@ export function SettingsModal() {
                           value={settings.planModel}
                           onChange={(e) => patchSetting("planModel", e.target.value, true)}
                           placeholder="e.g. opus, sonnet"
-                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block font-mono text-[11px] text-[var(--text-muted)]">
+                        <label className="mb-1 block font-mono text-caption text-[var(--text-muted)]">
                           --preset
                         </label>
                         <input
@@ -1006,7 +1106,7 @@ export function SettingsModal() {
                           value={settings.preset}
                           onChange={(e) => patchSetting("preset", e.target.value, true)}
                           placeholder="saved preset name"
-                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
                         />
                       </div>
                     </div>
@@ -1045,7 +1145,7 @@ export function SettingsModal() {
                   >
                     <div className="space-y-3 p-4">
                       <div>
-                        <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                        <label className="mb-1.5 block text-body font-medium text-[var(--text-primary)]">
                           Binary path{" "}
                           <span className="font-normal text-[var(--text-muted)]">
                             (blank = auto-detect)
@@ -1057,12 +1157,12 @@ export function SettingsModal() {
                             value={settings.ompPath}
                             onChange={(e) => patchSetting("ompPath", e.target.value, true)}
                             placeholder="~/.local/bin/omp or PATH"
-                            className="flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                            className="flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
                           />
                           <button
                             type="button"
                             onClick={() => void handleDetectOmp()}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1.5 text-body font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${probing ? "animate-spin" : ""}`} />
                             Verify
@@ -1071,7 +1171,7 @@ export function SettingsModal() {
                             type="button"
                             disabled={installingOmp}
                             onClick={() => void handleInstallOrUpdateOmp()}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-body font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" />
                             {installingOmp ? "Installing…" : probe?.found ? "Check for updates" : "Install omp"}
@@ -1079,13 +1179,13 @@ export function SettingsModal() {
                         </div>
 
                         {installMsg && (
-                          <div className="mt-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                          <div className="mt-2 font-mono text-caption text-[var(--text-secondary)]">
                             {installMsg}
                           </div>
                         )}
 
                         {probe && (
-                          <div className="mt-2 flex items-center gap-1.5 font-mono text-[11px]">
+                          <div className="mt-2 flex items-center gap-1.5 font-mono text-caption">
                             {probe.found ? (
                               <>
                                 <CheckCircle2 className="h-3.5 w-3.5 text-[var(--status-green)]" />
@@ -1104,7 +1204,7 @@ export function SettingsModal() {
                       </div>
 
                       <div>
-                        <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-primary)]">
+                        <label className="mb-1.5 block text-body font-medium text-[var(--text-primary)]">
                           Isolated profile (`--profile`)
                         </label>
                         <input
@@ -1112,7 +1212,7 @@ export function SettingsModal() {
                           value={settings.profile}
                           onChange={(e) => patchSetting("profile", e.target.value, true)}
                           placeholder="default (~/.omp/agent)"
-                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
                         />
                       </div>
                     </div>
@@ -1126,6 +1226,16 @@ export function SettingsModal() {
                         <ToggleSwitch
                           checked={!settings.noLsp}
                           onChange={(enabled) => patchSetting("noLsp", !enabled, true)}
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="omp Extensions"
+                      description="Load the extensions installed in omp. Some of them switch agents off."
+                      control={
+                        <ToggleSwitch
+                          checked={settings.ompExtensions}
+                          onChange={(on) => patchSetting("ompExtensions", on, true)}
                         />
                       }
                     />
@@ -1157,7 +1267,7 @@ export function SettingsModal() {
                   >
                     <div className="space-y-2.5 p-4">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11.5px] text-[var(--text-muted)]">
+                        <span className="text-caption text-[var(--text-muted)]">
                           {envRows.length} variable{envRows.length === 1 ? "" : "s"}
                         </span>
                         <div className="flex items-center gap-1.5">
@@ -1165,7 +1275,7 @@ export function SettingsModal() {
                             <button
                               type="button"
                               onClick={() => setShowSecrets((v) => !v)}
-                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                             >
                               {showSecrets ? (
                                 <EyeOff className="h-3 w-3" />
@@ -1178,7 +1288,7 @@ export function SettingsModal() {
                           <button
                             type="button"
                             onClick={() => syncEnvRows([...envRows, { key: "", value: "" }])}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] px-2.5 py-1 text-caption font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                           >
                             <Plus className="h-3 w-3" />
                             Add
@@ -1187,7 +1297,7 @@ export function SettingsModal() {
                       </div>
 
                       {envRows.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-[var(--border-subtle)] py-3.5 text-center text-[11.5px] text-[var(--text-muted)]">
+                        <div className="rounded-lg border border-dashed border-[var(--border-subtle)] py-3.5 text-center text-caption text-[var(--text-muted)]">
                           No overrides — uses your omp OAuth vault and shell environment.
                         </div>
                       ) : (
@@ -1204,7 +1314,7 @@ export function SettingsModal() {
                                   syncEnvRows(next);
                                 }}
                                 placeholder="ENV_KEY"
-                                className="w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+                                className="w-44 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
                               />
                               <input
                                 type={showSecrets ? "text" : "password"}
@@ -1216,7 +1326,7 @@ export function SettingsModal() {
                                   syncEnvRows(next);
                                 }}
                                 placeholder="value"
-                                className="flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+                                className="flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
                               />
                               <button
                                 type="button"

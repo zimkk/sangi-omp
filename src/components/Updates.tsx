@@ -10,7 +10,7 @@ const NAMES: Record<UpdateTarget, string> = { app: "Sangi-omp", omp: "omp CLI" }
 const PAGES: Record<UpdateTarget, string> = { app: RELEASES_PAGE, omp: OMP_RELEASES_PAGE };
 
 const PRIMARY =
-  "inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60";
+  "inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-caption font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60";
 
 function UpdateButton({ target }: { target: UpdateTarget }) {
   const updates = useUpdates();
@@ -43,7 +43,7 @@ export function UpdateNotice() {
   if (updates.notices.length === 0) return null;
   return (
     <div role="status" className="mx-2 mb-2 space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-2.5">
-      <div className="flex items-center gap-1.5 text-[11.5px] font-medium" style={{ color: "var(--brand)" }}>
+      <div className="flex items-center gap-1.5 text-caption font-medium" style={{ color: "var(--brand)" }}>
         <ArrowUpCircle className="h-3.5 w-3.5" strokeWidth={1.8} />
         Update available
       </div>
@@ -53,10 +53,10 @@ export function UpdateNotice() {
           <div key={target}>
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1 leading-tight">
-                <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                <div className="truncate text-body font-medium text-[var(--text-primary)]">
                   {NAMES[target]}
                 </div>
-                <div className="truncate font-mono text-[10.5px] text-[var(--text-muted)]">
+                <div className="truncate font-mono text-micro text-[var(--text-muted)]">
                   {phase === "restart" ? "Ready to restart" : `${current ?? "?"} → ${available}`}
                 </div>
               </div>
@@ -76,7 +76,7 @@ export function UpdateNotice() {
             {(error || (phase === "updating" && message)) && (
               <div
                 title={error ?? message ?? undefined}
-                className={`mt-1 line-clamp-3 text-[10.5px] break-words ${
+                className={`mt-1 line-clamp-3 text-micro break-words ${
                   error ? "text-[var(--status-red)]" : "text-[var(--text-muted)]"
                 }`}
               >
@@ -99,7 +99,7 @@ export function UpdatePill() {
     <button
       type="button"
       onClick={() => openSettings("updates")}
-      className="mr-1 inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap"
+      className="mr-1 inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-caption font-medium whitespace-nowrap"
       style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
     >
       <ArrowUpCircle className="h-3 w-3" strokeWidth={2} />
@@ -131,14 +131,14 @@ export function UpdatesPanel() {
             className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] px-4 py-3"
           >
             <div className="min-w-0">
-              <div className="flex items-baseline gap-2 text-[13px] font-medium text-[var(--text-primary)]">
+              <div className="flex items-baseline gap-2 text-body font-medium text-[var(--text-primary)]">
                 {NAMES[target]}
-                <span className="font-mono text-[11px] font-normal text-[var(--text-muted)]">
+                <span className="font-mono text-caption font-normal text-[var(--text-muted)]">
                   {current ?? "not installed"}
                 </span>
               </div>
               <div
-                className={`mt-0.5 text-[11.5px] break-words ${
+                className={`mt-0.5 text-caption break-words ${
                   error
                     ? "text-[var(--status-red)]"
                     : available
@@ -153,7 +153,7 @@ export function UpdatesPanel() {
               <button
                 type="button"
                 onClick={() => void openExternalUrl(PAGES[target]).catch(() => {})}
-                className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="inline-flex items-center gap-1 text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 Releases
                 <ExternalLink className="h-3 w-3" strokeWidth={1.7} />
@@ -164,7 +164,7 @@ export function UpdatesPanel() {
         );
       })}
       <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-        <span className="text-[11.5px] text-[var(--text-muted)]">
+        <span className="text-caption text-[var(--text-muted)]">
           {updates.lastChecked
             ? `Last checked ${formatRelativeTime(updates.lastChecked)}`
             : "Not checked since the app started"}
@@ -173,7 +173,7 @@ export function UpdatesPanel() {
           type="button"
           disabled={checking || updating}
           onClick={() => void updates.checkNow()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-body font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
         >
           <RefreshCw className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
           Check now

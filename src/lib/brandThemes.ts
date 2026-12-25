@@ -1,4 +1,5 @@
 import type { AppSettings } from "../types/omp";
+import { parseTeam } from "./team";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ompPath: "",
@@ -7,6 +8,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   offline: false,
   profile: "",
   defaultModel: "",
+  team: [],
+  nestedAgents: false,
+  ompExtensions: true,
+  maxAgents: 0,
+  maxCost: 0,
+  notifications: true,
   autoCheckUpdates: true,
   smolModel: "",
   slowModel: "",
@@ -37,6 +44,13 @@ export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): 
   return {
     ...DEFAULT_SETTINGS,
     ...raw,
+    team: parseTeam(raw.team),
+    maxAgents:
+      typeof raw.maxAgents === "number" && Number.isFinite(raw.maxAgents)
+        ? Math.min(32, Math.max(0, Math.round(raw.maxAgents)))
+        : 0,
+    maxCost:
+      typeof raw.maxCost === "number" && Number.isFinite(raw.maxCost) ? Math.max(0, raw.maxCost) : 0,
     chatFontSize:
       typeof raw.chatFontSize === "number" && Number.isFinite(raw.chatFontSize)
         ? Math.min(20, Math.max(11, raw.chatFontSize))

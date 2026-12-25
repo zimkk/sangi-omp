@@ -27,7 +27,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
     <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]">
       {showModeToggle && (
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1">
-          <span className="tabular-nums font-mono text-[10.5px]">
+          <span className="tabular-nums font-mono text-micro">
             {addCount > 0 && (
               <span className="mr-2" style={{ color: "var(--diff-add-fg)" }}>
                 +{addCount}
@@ -41,7 +41,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
             <button
               type="button"
               onClick={() => setMode("unified")}
-              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition ${
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-micro transition ${
                 mode === "unified"
                   ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -53,7 +53,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
             <button
               type="button"
               onClick={() => setMode("split")}
-              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition ${
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-micro transition ${
                 mode === "split"
                   ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -66,7 +66,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
         </div>
       )}
 
-      <div style={{ maxHeight }} className="overflow-auto font-mono text-[11.5px] leading-[1.58]">
+      <div style={{ maxHeight }} className="overflow-auto font-mono text-caption leading-[1.58]">
         {mode === "unified" ? (
           <table className="w-full border-collapse">
             <tbody>
@@ -77,7 +77,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                       key={idx}
                       className="border-b border-[var(--border-subtle)]/50 bg-[var(--bg-subtle)]"
                     >
-                      <td colSpan={3} className="px-2.5 py-0.5 text-[10.5px] text-[var(--text-muted)]">
+                      <td colSpan={3} className="px-2.5 py-0.5 text-micro text-[var(--text-muted)]">
                         {line.text}
                       </td>
                     </tr>
@@ -88,7 +88,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                     <tr key={idx} style={{ backgroundColor: "var(--diff-hunk-bg)" }}>
                       <td
                         colSpan={3}
-                        className="px-2.5 py-1 text-[10.5px]"
+                        className="px-2.5 py-1 text-micro"
                         style={{ color: "var(--diff-hunk-fg)" }}
                       >
                         {line.text}
@@ -112,13 +112,13 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                     }}
                   >
                     <td
-                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-[10.5px] text-[var(--text-muted)]"
+                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-micro text-[var(--text-muted)]"
                       style={{ backgroundColor: isDel ? "var(--diff-del-gutter)" : undefined }}
                     >
                       {line.oldLine ?? ""}
                     </td>
                     <td
-                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-[10.5px] text-[var(--text-muted)]"
+                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-micro text-[var(--text-muted)]"
                       style={{ backgroundColor: isAdd ? "var(--diff-add-gutter)" : undefined }}
                     >
                       {line.newLine ?? ""}
@@ -158,7 +158,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                     >
                       <td
                         colSpan={4}
-                        className="px-2.5 py-0.5 text-[10.5px]"
+                        className="px-2.5 py-0.5 text-micro"
                         style={{
                           color: isHunk ? "var(--diff-hunk-fg)" : "var(--text-muted)",
                         }}
@@ -173,7 +173,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                 return (
                   <tr key={idx}>
                     <td
-                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-[10px] text-[var(--text-muted)]"
+                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-micro text-[var(--text-muted)]"
                       style={{ backgroundColor: isDel ? "var(--diff-del-gutter)" : undefined }}
                     >
                       {row.left?.oldLine ?? ""}
@@ -188,7 +188,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                       {row.left?.text ?? ""}
                     </td>
                     <td
-                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-[10px] text-[var(--text-muted)]"
+                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-micro text-[var(--text-muted)]"
                       style={{ backgroundColor: isAdd ? "var(--diff-add-gutter)" : undefined }}
                     >
                       {row.right?.newLine ?? ""}

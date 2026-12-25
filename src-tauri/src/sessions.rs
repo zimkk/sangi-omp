@@ -227,7 +227,13 @@ pub fn delete_saved_session(path_str: &str) -> Result<(), String> {
     }
 
     fs::remove_file(&target).map_err(|e| format!("Failed deleting session: {}", e))?;
-    Ok(())
+    // The chats and files of its agents are in a folder of the same name
+    match fs::remove_dir_all(target.with_extension("")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("The session is deleted, but not all files of its agents: {e}"))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub fn export_text_file(target_path: &str, content: &str) -> Result<(), String> {

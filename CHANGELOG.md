@@ -4,6 +4,62 @@ All notable changes to **Sangi-omp** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.3.0] - 2026-12-25
+
+### Added
+- **Folder, branch, and worktree under the prompt**: choose where a session works before you send. Switch, find, or create a branch, or tick **Worktree** to give the session its own copy, starting from any branch. The choice is remembered per project.
+- **Project settings** (**Project** under the prompt, or Settings → Project): edit the instructions file omp reads in the project, or ask omp to write it.
+- **Project memory**: turn it on for a project and omp gives its notes to every new session there, worktrees included. Add, edit, or forget notes yourself. Off by default, uses omp's own local memory, and does not summarise old sessions.
+- **Project filter** for threads. Sessions in a worktree count as their project.
+- **Board** (`⌘⇧O`): every session by status (Needs you, Working, Ready for review, Idle). Approve or answer requests right on it.
+- **Compare models**: start one task on up to four models, each in its own git worktree, and see their changes and cost side by side.
+- **Review and merge** for worktree sessions: read the diff, ask the agent for changes, merge into your branch, or discard. A merge with conflicts is undone and the files are listed.
+- **Flow designer**: draw a plan as steps, give each to an agent from your team or to a model, choose who leads, and run it. The same picture then follows the agents live, and steps can be added while it runs.
+- **Overlap warnings** when two sessions change the same file.
+- **Alerts** when a session in the background finishes or needs an answer (Settings → General).
+- **Limits**: a spending limit per session and how many subagents run at once (Settings → General).
+- **Team**: set up the agents a session's lead can give work to, each with a name, a job, its own model from any provider you are signed in to, its own effort (or the lead's), and its own instructions. Any model can lead, and agents from different providers work at the same time. Starts with a coder, a QA manager, and a video checker. It is passed to omp for Sangi-omp sessions only; your omp config is not changed.
+- **Agents in their provider's own program**: agents on Antigravity models (Gemini) run in Google's `agy`, and when omp cannot run an agent, the lead can start it in `codex` or `claude` instead. Their chat, messages, approvals, stop, and saved history work like those of omp's agents, and a label says where they run. They follow the session's permission mode, also when you make it stricter while they work, and ask you before they change files outside the project. Needs the program installed and signed in.
+- **A chat for every agent**: open an agent from the bar above the prompt, its card in the chat, the Agents view, or the flow, and follow it live. Write to it while it works, stop it, or stop everything at once. An agent that has finished gets your message through the lead.
+- **Agents view** in the inspector: every open session with its status, and under each one its agents, with their model, current step, time, tokens, and cost. They are listed again when you resume a session.
+- Agent cards say when an agent waits for its provider, why it failed, and when omp used another model than the one asked for.
+- Starting agents asks you first in **Ask** and **Auto-edits**, and shows every agent, its model, and its whole task.
+- **Attach videos**: agents look at frames from the video at the times that matter, and measure the sound.
+- A notice when an omp extension has switched agents off, with a button to run without extensions (also in **Settings → Harness (omp)**).
+- **Session folders**: group threads in the sidebar by dragging them or with **Move to folder**.
+- **Extra folders per session**: a session can work in more than one folder (folder menu under the prompt → **Add another folder to this session**), and gets them back when you resume it.
+- **Resizable sections**: drag the edge of the sidebar, inspector, or terminal. Double-click an edge to restore its default size, use the arrow keys when it has focus, or drag the sidebar far to the left to hide it. The chat always keeps enough room in a small window.
+- **Interface zoom** from 80% to 150% with `Ctrl`/`⌘` and `+`, `-`, or `0`.
+- **Settings → Appearance → Layout**: zoom, chat width (default, wide, or full), and a layout reset.
+- Sizes, zoom, and whether the sidebar and inspector are open are remembered.
+
+### Changed
+- **Stopping the lead** gives messages it had not read yet back to the prompt, and keeps reports of its agents until your next message, instead of starting it again with them.
+- **Calmer interface**: one text scale, neutral message bubbles, quieter borders and shadows, the prompt in the middle of an empty session, and the accent colour kept for what matters. Small text has more contrast in both themes, and the amber, jade, and cobalt accents are readable in light mode.
+- **Antigravity** under Accounts & Models shows whether its models are ready for your agents. It no longer offers to connect the account to omp, which Google refuses, and the model picker and the error say so.
+- Menus open where there is room, work with the arrow keys, and close with `Esc`. Keyboard focus is always visible, and reduced motion is respected.
+- The title bar keeps the board, commands, terminal, and inspector. Export is in the command palette, settings are in the sidebar, and folders, branches, and worktrees are under the prompt.
+- The watermark shows on the empty start screen only.
+- Switching workspace opens a new tab when the current session has messages, instead of replacing it.
+
+### Fixed
+- On Windows, Sangi-omp no longer slows down or stops answering while a session works. The spinner in a tab kept the whole window busy.
+- Replies from omp larger than 1 MB are read instead of refused.
+- A session counts as working until all its agents have reported back, and while omp retries or compacts by itself.
+- Clicking a thread in the sidebar no longer ends the session that is working in the tab: the thread opens in a new one, and a session that is already open is shown.
+- When omp stops by itself, the session says so and offers **Reconnect**, instead of looking finished or starting. Retry opens the saved session that failed to open.
+- `Shift+Tab` and `Esc` act on the lead only while its own chat has the focus.
+- Attached images stay in the prompt when you look at another view.
+- A worktree started from another branch shows only its own changes, and is not merged into a branch that lacks its base. A folder that is still in use no longer keeps a worktree from being removed.
+- Deleting a saved session also deletes the chats of its agents.
+- Images dropped onto the composer are attached on Windows.
+- When a session cannot start, the reason is shown.
+- A session whose folder was deleted says so instead of starting in another folder.
+- Reloading the window no longer leaves the previous omp running.
+- Warnings and refusals from omp are shown in the chat, and a refused prompt no longer leaves the session looking busy.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

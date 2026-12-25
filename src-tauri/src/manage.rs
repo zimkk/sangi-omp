@@ -60,7 +60,7 @@ pub struct ArtifactDoc {
     pub content: String,
 }
 
-fn omp_agent_dir() -> Option<PathBuf> {
+pub fn omp_agent_dir() -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("PI_CODING_AGENT_DIR") {
         return Some(PathBuf::from(custom));
     }
