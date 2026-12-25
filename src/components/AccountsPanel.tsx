@@ -36,6 +36,7 @@ import {
   SANGI_TERM_THEME_DARK,
   SANGI_TERM_THEME_LIGHT,
 } from "./TerminalDrawer";
+import { preferredModelForProvider, splitSelector } from "../lib/modelPicker";
 import { LoginFlowController, type LoginRunState } from "../lib/authFlow";
 import type {
   DetectedAgentInfo,
@@ -228,8 +229,9 @@ export function AccountsPanel() {
     theme,
     reconnectOmp,
     selectModel,
+    modelRows,
+    recentModelCount,
     setSettingsOpen,
-    sendPrompt,
     importExternalSession,
   } = useApp();
 
@@ -305,8 +307,12 @@ export function AccountsPanel() {
   const handleUseAgent = async (agent: DetectedAgentInfo) => {
     setFeedback(null);
     if (agent.linkedInOmp && agent.defaultSelector) {
-      const [p, ...rest] = agent.defaultSelector.split("/");
-      await selectModel(p, rest.join("/"));
+      const provider = splitSelector(agent.defaultSelector)?.provider ?? "";
+      // omp ranks each provider's models; the detected selector is only the first one listed
+      const target = splitSelector(
+        preferredModelForProvider(provider, modelRows, recentModelCount) ?? agent.defaultSelector
+      );
+      if (target) await selectModel(target.provider, target.id);
       setSettingsOpen(false);
       return;
     }
@@ -318,21 +324,24 @@ export function AccountsPanel() {
         );
         return;
       }
-      const path = await registerLocalProvider({
-        providerId: agent.id,
-        baseUrl: agent.localBaseUrl,
-        apiKey: "local",
-        models: agent.localModels,
-        contextWindow: 65536,
-        maxTokens: 8192,
-      });
-      setFeedback(`Registered ${agent.localModels.length} model(s) from ${agent.name} in ${path}. Reconnecting omp…`);
-      await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
-      await refreshAll();
-      await reconnectOmp();
-      setTimeout(() => {
-        void selectModel(agent.id, agent.localModels[0]);
-      }, 600);
+      try {
+        const path = await registerLocalProvider({
+          providerId: agent.id,
+          baseUrl: agent.localBaseUrl,
+          apiKey: "local",
+          models: agent.localModels,
+          contextWindow: 65536,
+          maxTokens: 8192,
+        });
+        setFeedback(
+          `Registered ${agent.localModels.length} model(s) from ${agent.name} in ${path}. Reconnecting omp…`
+        );
+        await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
+        await refreshAll();
+        await reconnectOmp({ model: `${agent.id}/${agent.localModels[0]}` });
+      } catch (err) {
+        setFeedback(err instanceof Error ? err.message : String(err));
+      }
       return;
     }
 
@@ -369,14 +378,23 @@ export function AccountsPanel() {
   };
 
   const openModelsYmlEditor = async () => {
-    const [p, content] = await readModelsYml();
-    setYmlPath(p);
-    setYmlContent(content);
-    setYmlOpen(true);
+    try {
+      const [p, content] = await readModelsYml();
+      setYmlPath(p);
+      setYmlContent(content);
+      setYmlOpen(true);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const saveModelsYmlEditor = async () => {
-    await writeModelsYml(ymlContent);
+    try {
+      await writeModelsYml(ymlContent);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : String(err));
+      return;
+    }
     setYmlSaved(true);
     setTimeout(() => setYmlSaved(false), 1600);
     await refreshAll();

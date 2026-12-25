@@ -57,6 +57,32 @@ export async function ompInstallCli(
   });
 }
 
+/** The newer version omp offers on its update channel, or null when it is up to date. */
+export async function ompCheckUpdate(customPath?: string): Promise<{ available: string | null }> {
+  return invoke("omp_check_update", { customPath: customPath?.trim() || null });
+}
+
+export async function ompUpdate(customPath?: string): Promise<OmpDetectResult> {
+  return invoke("omp_update", { customPath: customPath?.trim() || null });
+}
+
+/** Installs the latest Sangi-omp. `mustQuit` means the app has to close for that to finish. */
+export async function appUpdate(): Promise<{ mustQuit: boolean }> {
+  return invoke("app_update");
+}
+
+export async function appFinishUpdate(restart: boolean): Promise<void> {
+  return invoke("app_finish_update", { restart });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  return invoke("open_external_url", { url });
+}
+
 export async function subscribeOmpInstallLogs(
   onLog: (payload: OmpInstallLogPayload) => void
 ): Promise<UnlistenFn> {

@@ -5,6 +5,14 @@ export function formatTokens(n: number | undefined | null): string {
   return String(n);
 }
 
+/** Context windows are round numbers: 272000 → "272k", 1000000 → "1M". */
+export function formatContextWindow(n: number | undefined | null): string {
+  if (!n || n <= 0) return "";
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
 export function formatCost(cost: number | undefined | null): string {
   if (!cost || cost <= 0) return "$0.00";
   if (cost < 0.01) return `$${cost.toFixed(4)}`;
@@ -80,6 +88,20 @@ export function parseUnifiedDiff(diffText: string): ParsedDiffLine[] {
   const result: ParsedDiffLine[] = [];
   let oldNum = 0;
   let newNum = 0;
+
+  // omp's edit tool numbers every line ("-2|old", "+2|new", " 3|same") and has no hunks.
+  const body = lines.filter((l) => l.length > 0);
+  const numbered = /^([ +-])\s*(\d+)\|(.*)$/;
+  if (body.some((l) => numbered.test(l)) && !body.some((l) => l.startsWith("@@"))) {
+    return body.map((line): ParsedDiffLine => {
+      const m = line.match(numbered);
+      if (!m) return { type: "hunk", text: line.trim() };
+      const num = parseInt(m[2], 10);
+      if (m[1] === "+") return { type: "add", newLine: num, text: m[3] };
+      if (m[1] === "-") return { type: "del", oldLine: num, text: m[3] };
+      return { type: "context", oldLine: num, newLine: num, text: m[3] };
+    });
+  }
 
   for (const line of lines) {
     if (

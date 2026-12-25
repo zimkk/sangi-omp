@@ -3,6 +3,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Eraser, Plus, RotateCcw, Send, X } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { shortcut } from "../lib/platform";
 import {
   isTauriRuntime,
   ptyKill,
@@ -374,7 +375,7 @@ export function TerminalDrawer() {
           <button
             type="button"
             onClick={() => setTerminalOpen(false)}
-            title="Close terminal (⌘J)"
+            title={`Close terminal (${shortcut("⌘J")})`}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.65} />

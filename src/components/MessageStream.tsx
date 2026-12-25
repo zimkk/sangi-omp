@@ -122,7 +122,17 @@ export function MessageStream() {
     settings,
   } = useApp();
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  // The run is going but no reply or tool shows it yet
+  const last = entries[entries.length - 1];
+  const isWaiting =
+    Boolean(ompState.isStreaming) &&
+    pendingUiRequests.length === 0 &&
+    !(
+      last?.kind === "assistant" &&
+      (last.isStreaming || last.toolCalls.some((tc) => tc.status === "running"))
+    );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [detectedLocalAgents, setDetectedLocalAgents] = useState<DetectedAgentInfo[]>([]);
 
@@ -140,9 +150,18 @@ export function MessageStream() {
     };
   }, [settings.ompPath, connectionStatus]);
 
+  // Follow new output only while the reader is at the bottom. Their own message, and a
+  // request that needs an answer, always scroll into view.
+  const lastEntryId = entries[entries.length - 1]?.id;
+  const lastIsUser = entries[entries.length - 1]?.kind === "user";
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [entries, pendingUiRequests]);
+    if (lastIsUser || pendingUiRequests.length > 0) followRef.current = true;
+  }, [lastEntryId, lastIsUser, pendingUiRequests.length]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && followRef.current) el.scrollTop = el.scrollHeight;
+  }, [entries, pendingUiRequests, isWaiting]);
 
   const flatTodos = todoPhases.flatMap((phase) =>
     (phase.tasks ?? []).map((t) => ({
@@ -197,7 +216,14 @@ export function MessageStream() {
         </div>
       )}
 
-      <div className="relative z-10 flex-1 overflow-y-auto px-6 py-8">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="relative z-10 flex-1 overflow-y-auto px-6 py-8"
+      >
         <div className="mx-auto max-w-[760px]">
           {entries.length === 0 && pendingUiRequests.length === 0 ? (
             /* Sangi-omp branded serene empty state */
@@ -255,6 +281,7 @@ export function MessageStream() {
                     <button
                       key={item.label}
                       type="button"
+                      disabled={connectionStatus !== "ready"}
                       onClick={() => void sendPrompt(item.prompt)}
                       className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3.5 py-1.5 text-[12.5px] text-[var(--text-secondary)] backdrop-blur-xs transition hover:border-[var(--border-strong)] hover:bg-[var(--brand-soft)] hover:text-[var(--text-primary)]"
                     >
@@ -287,7 +314,7 @@ export function MessageStream() {
                       </div>
 
                       <div className="mt-1 flex items-center gap-2 px-1 opacity-0 transition group-hover:opacity-100">
-                        {entry.checkpointId && (
+                        {entry.checkpointId && !entry.local && (
                           <button
                             type="button"
                             onClick={() => void rewindToCheckpoint(entry.checkpointId!)}
@@ -357,7 +384,9 @@ export function MessageStream() {
                       <ThinkingBlock
                         thinking={entry.thinking}
                         durationMs={entry.thinkingDurationMs}
-                        isStreaming={entry.isStreaming && !entry.text}
+                        isStreaming={
+                          entry.isStreaming && !entry.text && entry.toolCalls.length === 0
+                        }
                       />
                     )}
 
@@ -422,6 +451,13 @@ export function MessageStream() {
                 );
               })}
 
+              {isWaiting && (
+                <div className="flex items-center gap-2 py-1 pl-0.5 text-[13px] text-[var(--text-muted)]">
+                  <SangiVoxelLogo className="h-4 w-4" animated />
+                  <span>Working…</span>
+                </div>
+              )}
+
               {pendingUiRequests.map((req) => (
                 <ExtensionUiCard
                   key={req.id}
@@ -431,7 +467,7 @@ export function MessageStream() {
               ))}
             </div>
           )}
-          <div ref={bottomRef} className="h-4" />
+          <div className="h-4" />
         </div>
       </div>
     </div>

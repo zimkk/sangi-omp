@@ -4,6 +4,30 @@ All notable changes to **Sangi-omp** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-25
+
+### Added
+- **Update notices for Sangi-omp and the `omp` CLI**: the app checks for both at startup and every six hours, and shows an "Update available" card with an **Update** button for each (a title-bar pill when the sidebar is closed). **Settings → Updates** shows both versions, checks on demand, and turns automatic checks off. `omp` is updated with its own `omp update`, so its release channel is respected, and idle sessions move to the new version by themselves.
+- **New model picker**: recent models first, then every model grouped by provider, with multi-word search, arrow keys, context windows, and omp role tags. The star sets the model new sessions start on (also in **Settings → Accounts & Models**).
+- Question cards support every field of omp's `ask` forms, including your own "Other" answer and yes/no cards.
+
+### Changed
+- **Permission modes now decide on omp's real approval requests.** `Ask` used to follow omp's own default, which runs every tool without asking. `Auto-edits` accepts file edits inside the workspace only, and plans are always yours to approve.
+- `Plan` uses omp's native plan mode instead of instructions added to the prompt.
+- Follow-ups and steering use omp's own queue, including attached images.
+- `Rewind` branches the omp session at the chosen message, so the model forgets what came after it too.
+- Shortcut labels show `Ctrl`, `Alt`, and `Shift` on Windows and Linux.
+
+### Fixed
+- Model and effort always show what omp actually switched to, and a failed switch says why.
+- Reconnecting keeps the conversation, and a saved thread keeps its own model and effort.
+- API errors and stopped turns are shown in the chat instead of ending silently.
+- A message that could not be sent returns to the composer.
+- The chat no longer jumps to the bottom while you read further up.
+- Links in replies open in the browser instead of replacing the app.
+- Shortcuts such as `Ctrl+W` and `Ctrl+K` reach the shell while the terminal has focus.
+- Generated and edited thread titles appear in the sidebar, and CLIs that npm installed on Windows are detected.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added

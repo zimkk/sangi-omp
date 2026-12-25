@@ -89,16 +89,19 @@ fn models_yml_path() -> Option<PathBuf> {
 }
 
 fn find_cli_on_path(bin_base: &str) -> Option<String> {
-    let bin_name = if cfg!(windows) {
-        format!("{}.exe", bin_base)
+    // npm installs CLIs on Windows as .cmd files
+    let extensions: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
     } else {
-        bin_base.to_string()
+        &[""]
     };
     let search_path = augmented_path();
     for dir in std::env::split_paths(&search_path) {
-        let candidate = dir.join(&bin_name);
-        if candidate.is_file() {
-            return Some(candidate.to_string_lossy().to_string());
+        for ext in extensions {
+            let candidate = dir.join(format!("{bin_base}{ext}"));
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().to_string());
+            }
         }
     }
     None

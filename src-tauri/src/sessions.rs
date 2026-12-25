@@ -79,7 +79,7 @@ fn summarize_session_file(path: &Path) -> Option<SavedSessionSummary> {
                     title = Some(t.trim().to_string());
                 }
             }
-        } else if entry_type == "session_info" || entry_type == "rename" {
+        } else if matches!(entry_type, "session_info" | "rename" | "title" | "title_change") {
             if let Some(t) = val
                 .get("name")
                 .or_else(|| val.get("title"))
@@ -283,6 +283,26 @@ mod tests {
         assert_eq!(summary.title, "Auth Loop Fix");
         assert_eq!(summary.message_count, 2);
         assert_eq!(summary.model.as_deref(), Some("claude-sonnet-4-6"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn summarize_session_file_reads_omp_title_records() {
+        let tmp = std::env::temp_dir().join(format!("sangi_title_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let file = tmp.join("2026_title.jsonl");
+        let mut lines = vec![
+            json!({"type": "title", "title": "Generated title", "source": "auto"}).to_string(),
+            json!({"type": "session", "id": "sess-1", "cwd": "/tmp/repo"}).to_string(),
+            json!({"type": "message", "message": {"role": "user", "content": "hello"}}).to_string(),
+        ];
+        fs::write(&file, lines.join("\n")).unwrap();
+        assert_eq!(summarize_session_file(&file).unwrap().title, "Generated title");
+
+        lines.push(json!({"type": "title_change", "title": "Renamed by hand"}).to_string());
+        fs::write(&file, lines.join("\n")).unwrap();
+        assert_eq!(summarize_session_file(&file).unwrap().title, "Renamed by hand");
 
         let _ = fs::remove_dir_all(&tmp);
     }

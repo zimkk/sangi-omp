@@ -1,13 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import {
+  autoApprovalValue,
+  describeStop,
   detectAtMentionQuery,
   detectSlashQuery,
   extractText,
   extractThinking,
   extractToolOutputAndDiff,
+  findBranchEntry,
   hydrateHistoryMessages,
   looksLikeDiff,
-  shouldAutoApproveConfirm,
+  parseQueuedMessages,
+  parseToolApproval,
   shouldSubmitComposerKey,
 } from "../lib/ompProtocol";
 
@@ -135,17 +139,59 @@ describe("omp RPC protocol & message parsing", () => {
 });
 
 describe("permission modes & composer input helpers", () => {
-  test("shouldAutoApproveConfirm enforces Ask, Plan, Auto-edits, and Bypass (yolo)", () => {
-    expect(shouldAutoApproveConfirm("ask", "Edit file", "src/App.tsx")).toBe(false);
-    expect(shouldAutoApproveConfirm("plan", "Write file", "PLAN.md")).toBe(false);
+  const CWD = "C:\\work\\repo";
+  const approval = (title: string, extra: Record<string, unknown> = {}) => ({
+    method: "select",
+    approval: true,
+    title,
+    options: ["Approve", "Approve for this session", "Deny"],
+    ...extra,
+  });
 
-    // Auto-edits approves file edits/writes/patches but prompts for arbitrary shell commands
-    expect(shouldAutoApproveConfirm("auto_edits", "Edit file", "Modify src/main.ts")).toBe(true);
-    expect(shouldAutoApproveConfirm("auto_edits", "Create patch", "Apply diff")).toBe(true);
-    expect(shouldAutoApproveConfirm("auto_edits", "Run shell command", "rm -rf build")).toBe(false);
+  test("Ask and Plan leave every approval to the user", () => {
+    const write = approval("Allow tool: write\nPath: a.txt\nContent:\nhi");
+    expect(autoApprovalValue("ask", write, CWD)).toBeNull();
+    expect(autoApprovalValue("plan", write, CWD)).toBeNull();
+  });
 
-    // Bypass approves everything
-    expect(shouldAutoApproveConfirm("yolo", "Run shell command", "cargo test")).toBe(true);
+  test("Auto-edits accepts file edits inside the workspace and nothing else", () => {
+    const auto = (title: string, cwd = CWD) => autoApprovalValue("auto_edits", approval(title), cwd);
+    expect(auto("Allow tool: write\nPath: src/a.ts\nContent:\nhi")).toBe("Approve");
+    expect(auto("Allow tool: edit\nFile: b.txt")).toBe("Approve");
+    expect(auto("Allow tool: write\nPath: c:/work/repo/a.ts")).toBe("Approve");
+    expect(auto("Allow tool: write\nPath: /home/me/repo/a.ts", "/home/me/repo")).toBe("Approve");
+
+    expect(auto("Allow tool: write\nPath: C:\\work\\other\\a.ts")).toBeNull();
+    expect(auto("Allow tool: write\nPath: C:\\work\\repo-2\\a.ts")).toBeNull();
+    expect(auto("Allow tool: write\nPath: src/../../a.ts")).toBeNull();
+    expect(auto("Allow tool: write\nPath: ~/.ssh/config")).toBeNull();
+    expect(auto("Allow tool: write\nPath: ssh://host/etc/passwd")).toBeNull();
+    // A shell command that merely mentions a file or an edit is still a shell command
+    expect(auto("Allow tool: bash\nCommand: rm file.txt")).toBeNull();
+    // A path further down is content, not the target
+    expect(auto("Allow tool: write\nContent:\nPath: a.txt")).toBeNull();
+  });
+
+  test("Bypass accepts tools, but never a plan or another question", () => {
+    const yolo = (raw: Record<string, unknown>) => autoApprovalValue("yolo", raw, CWD);
+    expect(yolo(approval("Allow tool: bash\nCommand: bun test"))).toBe("Approve");
+    expect(
+      yolo(
+        approval('Approve plan "x" and start implementation?\n\nAllow tool: write', {
+          options: ["Approve and execute", "Refine plan"],
+        })
+      )
+    ).toBeNull();
+    expect(yolo(approval("Allow tool: bash", { approval: undefined }))).toBeNull();
+    expect(yolo(approval("Allow tool: bash", { options: ["Yes", "No"] }))).toBeNull();
+  });
+
+  test("parseToolApproval reads the tool and its target", () => {
+    expect(parseToolApproval(approval("Allow tool: bash\nCommand: ls -la"))).toEqual({
+      tool: "bash",
+      target: "ls -la",
+    });
+    expect(parseToolApproval({ method: "confirm", title: "Allow tool: bash" })).toBeNull();
   });
 
   test("detectSlashQuery triggers only on single-line leading slash commands without args", () => {
@@ -175,5 +221,59 @@ describe("permission modes & composer input helpers", () => {
     expect(shouldSubmitComposerKey("Enter", false, false, false, true)).toBe(false);
     expect(shouldSubmitComposerKey("Enter", false, true, false, true)).toBe(true);
     expect(shouldSubmitComposerKey("Enter", false, false, true, true)).toBe(true);
+  });
+});
+
+describe("session history helpers", () => {
+  test("hydrate keeps shell commands, stop reasons, and rewindable user messages", () => {
+    const entries = hydrateHistoryMessages([
+      { role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 },
+      { role: "bashExecution", command: "ls", output: "a.txt", exitCode: 1, timestamp: 2 },
+      { role: "assistant", content: [], stopReason: "aborted", timestamp: 3 },
+    ]);
+    expect(entries.map((e) => e.kind)).toEqual([
+      "user",
+      "user",
+      "command_output",
+      "system_notice",
+    ]);
+    expect(entries[0]).toMatchObject({ text: "hi" });
+    expect(entries[0].kind === "user" && Boolean(entries[0].checkpointId)).toBe(true);
+    expect(entries[1]).toMatchObject({ text: "!ls", local: true });
+    expect(entries[2]).toMatchObject({ text: "a.txt", isError: true });
+  });
+
+  test("describeStop reports failures and stops, and stays quiet otherwise", () => {
+    expect(describeStop({ stopReason: "stop" })).toBeNull();
+    expect(describeStop({ stopReason: "aborted" })?.level).not.toBe("error");
+    const failed = describeStop({
+      stopReason: "error",
+      errorMessage: '401 {"error":{"message":"invalid x-api-key"}}',
+    });
+    expect(failed?.level).toBe("error");
+    expect(failed?.text).toContain("invalid x-api-key");
+  });
+
+  test("findBranchEntry matches by position, then by text counted from the end", () => {
+    const all = [
+      { entryId: "1", text: "go" },
+      { entryId: "2", text: "expanded by omp" },
+      { entryId: "3", text: "go" },
+    ];
+    expect(findBranchEntry(["go", "/cmd", "go"], 1, all)).toBe("2");
+    // The first message was compacted away
+    expect(findBranchEntry(["old", "go", "x", "go"], 3, all)).toBe("3");
+    expect(findBranchEntry(["old", "go", "x", "go"], 1, all)).toBe("1");
+    expect(findBranchEntry(["old", "go", "x", "go"], 0, all)).toBeNull();
+  });
+
+  test("parseQueuedMessages reads both queues", () => {
+    expect(
+      parseQueuedMessages({ steering: ["a"], followUp: ["b", 3] }).map((q) => [q.text, q.queue])
+    ).toEqual([
+      ["a", "steering"],
+      ["b", "followUp"],
+    ]);
+    expect(parseQueuedMessages(undefined)).toEqual([]);
   });
 });

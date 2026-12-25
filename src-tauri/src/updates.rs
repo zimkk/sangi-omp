@@ -1,0 +1,229 @@
+//! Update checks and installs for the omp CLI and for Sangi-omp itself.
+
+use crate::omp::{
+    augmented_path, detect_omp, emit_install_log, resolve_omp_binary, run_logged, OmpDetectResult,
+};
+use serde::Serialize;
+use std::process::Stdio;
+use std::time::Duration;
+use tauri::AppHandle;
+use tokio::process::Command;
+
+#[cfg(windows)]
+const INSTALL_SCRIPT: &str = include_str!("../../scripts/install.ps1");
+#[cfg(not(windows))]
+const INSTALL_SCRIPT: &str = include_str!("../../scripts/install.sh");
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OmpUpdateCheck {
+    /// The newer version omp offers on its update channel, or none when it is up to date.
+    pub available: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateResult {
+    /// The installer was started and needs the app closed to finish.
+    pub must_quit: bool,
+}
+
+/// Reads the output of `omp update --check`. None when it holds no verdict.
+pub fn parse_omp_update_check(output: &str) -> Option<OmpUpdateCheck> {
+    const AVAILABLE: &str = "New version available:";
+    if let Some(at) = output.find(AVAILABLE) {
+        let version: String = output[at + AVAILABLE.len()..]
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+            .collect();
+        return (!version.is_empty()).then_some(OmpUpdateCheck {
+            available: Some(version),
+        });
+    }
+    output
+        .contains("Already up to date")
+        .then_some(OmpUpdateCheck { available: None })
+}
+
+fn hide_console(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+pub async fn check_omp_update(custom_path: Option<String>) -> Result<OmpUpdateCheck, String> {
+    let binary =
+        resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "omp is not installed".to_string())?;
+    let mut cmd = Command::new(&binary);
+    cmd.args(["update", "--check"])
+        .env("PATH", augmented_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    hide_console(&mut cmd);
+    let output = tokio::time::timeout(Duration::from_secs(45), cmd.output())
+        .await
+        .map_err(|_| "omp did not finish checking for updates in time".to_string())?
+        .map_err(|e| format!("Failed to run omp: {}", e))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_omp_update_check(&stdout).ok_or_else(|| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.lines().chain(stdout.lines()).find(|l| !l.trim().is_empty());
+        detail
+            .map(|l| l.trim().to_string())
+            .unwrap_or_else(|| "omp could not check for updates".to_string())
+    })
+}
+
+/// Updates omp with its own updater, which knows how this copy was installed.
+pub async fn update_omp(
+    app: AppHandle,
+    custom_path: Option<String>,
+) -> Result<OmpDetectResult, String> {
+    let binary =
+        resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "omp is not installed".to_string())?;
+    let mut cmd = Command::new(&binary);
+    cmd.arg("update").env("NO_COLOR", "1");
+    let last_line = run_logged(&app, cmd)
+        .await
+        .map_err(|e| format!("omp update failed: {}", e))?;
+    emit_install_log(&app, "info", last_line);
+    Ok(detect_omp(custom_path).await)
+}
+
+/// The Windows installer type this copy came from. Running the other type would install a
+/// second copy next to it.
+#[cfg(any(windows, test))]
+fn windows_installer_kind(
+    exe: &std::path::Path,
+    local_app_data: Option<&std::path::Path>,
+) -> &'static str {
+    match local_app_data {
+        Some(dir) if exe.starts_with(dir) => "nsis",
+        _ => "msi",
+    }
+}
+
+/// Downloads the latest Sangi-omp release and installs it with the install script that
+/// ships in this repository.
+pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = std::env::temp_dir().join(format!("sangi-omp-update-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    #[cfg(windows)]
+    let cmd = {
+        let script = dir.join("install.ps1");
+        std::fs::write(&script, INSTALL_SCRIPT).map_err(|e| e.to_string())?;
+        let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .env("SANGI_OMP_UPDATE", windows_installer_kind(&exe, local.as_deref()));
+        cmd
+    };
+
+    #[cfg(not(windows))]
+    let cmd = {
+        let script = dir.join("install.sh");
+        std::fs::write(&script, INSTALL_SCRIPT).map_err(|e| e.to_string())?;
+        let mut cmd = Command::new("sh");
+        cmd.arg(&script);
+        if cfg!(target_os = "macos") {
+            if !exe.starts_with("/Applications/Sangi-omp.app") {
+                return Err(
+                    "Sangi-omp is not running from the Applications folder. Download the new version from the release page."
+                        .to_string(),
+                );
+            }
+        } else {
+            // Only an AppImage can replace itself; a .deb belongs to the package manager
+            let image = std::env::var_os("APPIMAGE").ok_or_else(|| {
+                "This copy was installed as a package. Download the new .deb from the release page."
+                    .to_string()
+            })?;
+            cmd.env("SANGI_OMP_DEST", image);
+        }
+        cmd
+    };
+
+    let result = run_logged(&app, cmd).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    result.map_err(|e| format!("Sangi-omp update failed: {}", e))?;
+    Ok(AppUpdateResult {
+        must_quit: cfg!(windows),
+    })
+}
+
+/// Opens a web page in the user's browser.
+pub fn open_external(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Only web links can be opened".to_string());
+    }
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    cmd.arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the browser: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn parse_omp_update_check_reads_both_verdicts() {
+        let available = |s: &str| parse_omp_update_check(s).map(|c| c.available);
+        assert_eq!(
+            available("Current version: 19.8.10\n✓ Already up to date\n"),
+            Some(None)
+        );
+        assert_eq!(
+            available("Current version: 19.8.10\nNew version available: 19.9.0-canary.1\n"),
+            Some(Some("19.9.0-canary.1".to_string()))
+        );
+        assert_eq!(
+            available("New version available: 19.9.0\u{1b}[39m\n"),
+            Some(Some("19.9.0".to_string()))
+        );
+        assert_eq!(available("Failed to check for updates"), None);
+        assert_eq!(available("New version available: "), None);
+    }
+
+    #[test]
+    fn windows_installer_kind_follows_the_install_location() {
+        let local = Path::new("/users/me/local");
+        assert_eq!(
+            windows_installer_kind(Path::new("/users/me/local/Sangi-omp/a.exe"), Some(local)),
+            "nsis"
+        );
+        assert_eq!(
+            windows_installer_kind(Path::new("/program files/Sangi-omp/a.exe"), Some(local)),
+            "msi"
+        );
+        assert_eq!(windows_installer_kind(Path::new("/x/a.exe"), None), "msi");
+    }
+
+    #[test]
+    fn open_external_accepts_web_links_only() {
+        assert!(open_external("file:///etc/passwd").is_err());
+        assert!(open_external("javascript:alert(1)").is_err());
+        assert!(open_external("https://a.example/ --flag").is_err());
+    }
+}

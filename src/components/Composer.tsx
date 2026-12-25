@@ -5,15 +5,16 @@ import {
   CornerDownLeft,
   FileCode,
   ListPlus,
+  Loader2,
   Paperclip,
-  Search,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { searchWorkspaceFiles } from "../lib/tauri";
-import { formatTokens } from "../lib/format";
+import { shortcut } from "../lib/platform";
+import { ModelPicker } from "./ModelPicker";
 import {
   detectAtMentionQuery,
   detectSlashQuery,
@@ -21,7 +22,6 @@ import {
 } from "../lib/ompProtocol";
 import type {
   ImageAttachment,
-  ModelInfo,
   PermissionMode,
   SlashCommand,
   WorkspaceFileEntry,
@@ -43,10 +43,10 @@ const FALLBACK_COMMANDS: SlashCommand[] = [
 ];
 
 const MODE_META: Record<PermissionMode, { label: string; desc: string; dot: string }> = {
-  ask: { label: "Ask", desc: "Confirm before edits & shell", dot: "var(--text-muted)" },
+  ask: { label: "Ask", desc: "Confirm edits and shell commands", dot: "var(--text-muted)" },
   plan: { label: "Plan", desc: "Read-only planning before editing", dot: "var(--status-blue)" },
-  auto_edits: { label: "Auto-edits", desc: "Auto-accept file edits", dot: "var(--status-green)" },
-  yolo: { label: "Bypass", desc: "Auto-accept all tool prompts", dot: "var(--status-amber)" },
+  auto_edits: { label: "Auto-edits", desc: "Accept file edits in this workspace", dot: "var(--status-green)" },
+  yolo: { label: "Bypass", desc: "Run every tool without asking", dot: "var(--status-amber)" },
 };
 
 function readFileAsImage(file: File): Promise<ImageAttachment | null> {
@@ -72,6 +72,30 @@ function readFileAsImage(file: File): Promise<ImageAttachment | null> {
   });
 }
 
+type Popover = "model" | "effort" | "mode" | "workflows";
+
+/** A footer button's menu. Sits right above the button, which must be in a `relative` box. */
+function PopoverPanel({
+  align = "left",
+  className,
+  children,
+}: {
+  align?: "left" | "right";
+  className: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      style={{ boxShadow: "var(--shadow-popover)" }}
+      className={`absolute bottom-full z-30 mb-3 overflow-hidden rounded-xl bg-[var(--bg-elevated)] ${
+        align === "left" ? "left-0" : "right-0"
+      } ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function Composer() {
   const {
     composerDraft,
@@ -79,9 +103,8 @@ export function Composer() {
     sendPrompt,
     abortTurn,
     ompState,
-    availableModels,
+    switchingModel,
     availableCommands,
-    selectModel,
     selectThinkingLevel,
     activeWorkspace,
     connectionStatus,
@@ -95,11 +118,9 @@ export function Composer() {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
-  const [modelSearch, setModelSearch] = useState("");
-  const [effortPopoverOpen, setEffortPopoverOpen] = useState(false);
-  const [modePopoverOpen, setModePopoverOpen] = useState(false);
-  const [workflowPopoverOpen, setWorkflowPopoverOpen] = useState(false);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+  const [popover, setPopover] = useState<Popover | null>(null);
 
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -111,25 +132,58 @@ export function Composer() {
   const isStreaming = Boolean(ompState.isStreaming);
   const commandsList = availableCommands.length > 0 ? availableCommands : FALLBACK_COMMANDS;
 
-  const closeAllPopovers = () => {
-    setModelPopoverOpen(false);
-    setEffortPopoverOpen(false);
-    setModePopoverOpen(false);
-    setWorkflowPopoverOpen(false);
+  const isReady = connectionStatus === "ready";
+  const hasContent = Boolean(composerDraft.trim()) || images.length > 0;
+
+  const togglePopover = (name: Popover) => setPopover((cur) => (cur === name ? null : name));
+  const closePopover = () => {
+    setPopover(null);
+    textareaRef.current?.focus();
   };
+
+  useEffect(() => {
+    if (!popover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!footerRef.current?.contains(e.target as Node)) setPopover(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Esc closes the menu; it must not also stop the running turn
+      e.preventDefault();
+      setPopover(null);
+      textareaRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [popover]);
 
   const slashQuery = useMemo(() => detectSlashQuery(composerDraft), [composerDraft]);
 
   const matchingCommands = useMemo(() => {
     if (slashQuery === null) return [];
+    const rank = (c: SlashCommand) => {
+      const name = c.name.toLowerCase();
+      if (name === slashQuery) return 0;
+      if (name.startsWith(slashQuery)) return 1;
+      if (name.includes(slashQuery)) return 2;
+      return c.description?.toLowerCase().includes(slashQuery) ? 3 : 4;
+    };
     return commandsList
-      .filter(
-        (c) =>
-          c.name.toLowerCase().includes(slashQuery) ||
-          c.description.toLowerCase().includes(slashQuery)
-      )
-      .slice(0, 10);
+      .map((c) => ({ c, rank: rank(c) }))
+      .filter((x) => x.rank < 4)
+      .sort((a, b) => a.rank - b.rank)
+      .map((x) => x.c);
   }, [commandsList, slashQuery]);
+
+  useEffect(() => setSelectedIndex(0), [slashQuery]);
+
+  useEffect(() => {
+    suggestionsRef.current?.children[selectedIndex]?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
 
   useEffect(() => {
     const q = detectAtMentionQuery(composerDraft);
@@ -208,13 +262,17 @@ export function Composer() {
 
   const handleSubmit = async (mode: "prompt" | "steer" | "follow_up" = "prompt") => {
     const text = composerDraft.trim();
-    if (!text && images.length === 0) return;
+    if (!hasContent || !isReady) return;
     const attached = [...images];
     setComposerDraft("");
     setImages([]);
     setAtQuery(null);
-    closeAllPopovers();
-    await sendPrompt(text, mode, attached);
+    setPopover(null);
+    if (!(await sendPrompt(text, mode, attached))) {
+      // Hand the message back, unless something new was typed meanwhile
+      setComposerDraft((cur) => cur || text);
+      setImages((cur) => (cur.length > 0 ? cur : attached));
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -232,9 +290,12 @@ export function Composer() {
         setSelectedIndex((i) => (i - 1 + matchingCommands.length) % matchingCommands.length);
         return;
       }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+      const highlighted = matchingCommands[selectedIndex] ?? matchingCommands[0];
+      // A command typed out in full is sent by Enter like any other message
+      const typedInFull = highlighted.name.toLowerCase() === slashQuery;
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !typedInFull)) {
         e.preventDefault();
-        applySlashCommand(matchingCommands[selectedIndex] ?? matchingCommands[0]);
+        applySlashCommand(highlighted);
         return;
       }
     }
@@ -275,34 +336,21 @@ export function Composer() {
     }
   };
 
-  const filteredModels = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase();
-    const list = q
-      ? availableModels.filter(
-          (m) =>
-            m.id.toLowerCase().includes(q) ||
-            (m.name && m.name.toLowerCase().includes(q)) ||
-            m.provider.toLowerCase().includes(q)
-        )
-      : availableModels;
-    const grouped = new Map<string, ModelInfo[]>();
-    for (const m of list.slice(0, 60)) {
-      const group = grouped.get(m.provider) ?? [];
-      group.push(m);
-      grouped.set(m.provider, group);
-    }
-    return Array.from(grouped.entries());
-  }, [availableModels, modelSearch]);
-
   const thinkingLevels = ompState.thinkingLevels ?? [
     "off",
     "auto",
+    "minimal",
     "low",
     "medium",
     "high",
     "xhigh",
     "max",
   ];
+  const effort = ompState.configuredThinkingLevel || ompState.thinkingLevel || "auto";
+  const effortLabel =
+    effort === "auto" && ompState.thinkingLevel && ompState.thinkingLevel !== "auto"
+      ? `auto · ${ompState.thinkingLevel}`
+      : effort;
 
   const modeMeta = MODE_META[permissionMode];
 
@@ -333,12 +381,13 @@ export function Composer() {
               >
                 <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
                   <span className="mr-2 font-mono text-[10.5px] text-[var(--text-muted)]">
-                    queued
+                    {q.queue === "steering" ? "steering" : "queued"}
                   </span>
                   {q.text}
                 </span>
                 <button
                   type="button"
+                  title="Remove from queue"
                   onClick={() => removeQueuedPrompt(q.id)}
                   className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
@@ -355,7 +404,7 @@ export function Composer() {
             style={{ boxShadow: "var(--shadow-popover)" }}
             className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
           >
-            <div className="max-h-60 overflow-y-auto">
+            <div ref={suggestionsRef} className="max-h-60 overflow-y-auto">
               {matchingCommands.map((cmd, idx) => (
                 <button
                   key={cmd.name}
@@ -388,7 +437,7 @@ export function Composer() {
             style={{ boxShadow: "var(--shadow-popover)" }}
             className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
           >
-            <div className="max-h-56 overflow-y-auto">
+            <div ref={suggestionsRef} className="max-h-56 overflow-y-auto">
               {atFiles.map((file, idx) => (
                 <button
                   key={file.relativePath}
@@ -405,163 +454,6 @@ export function Composer() {
                 >
                   <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
                   <span className="truncate">{file.relativePath}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Model Popover */}
-        {modelPopoverOpen && (
-          <div
-            style={{ boxShadow: "var(--shadow-popover)" }}
-            className="absolute bottom-full left-0 z-30 mb-2 w-[340px] overflow-hidden rounded-xl bg-[var(--bg-elevated)]"
-          >
-            <div className="border-b border-[var(--border-subtle)] p-2">
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
-                  strokeWidth={1.65}
-                />
-                <input
-                  type="text"
-                  autoFocus
-                  value={modelSearch}
-                  onChange={(e) => setModelSearch(e.target.value)}
-                  placeholder="Search models…"
-                  className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none"
-                />
-              </div>
-            </div>
-            <div className="max-h-72 overflow-y-auto p-1.5">
-              {filteredModels.length === 0 ? (
-                <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-                  No models loaded yet
-                </div>
-              ) : (
-                filteredModels.map(([provider, models]) => (
-                  <div key={provider} className="mb-1.5">
-                    <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
-                      {provider}
-                    </div>
-                    {models.map((m) => {
-                      const active =
-                        ompState.model?.id === m.id && ompState.model?.provider === m.provider;
-                      return (
-                        <button
-                          key={`${m.provider}/${m.id}`}
-                          type="button"
-                          onClick={() => {
-                            void selectModel(m.provider, m.id);
-                            setModelPopoverOpen(false);
-                          }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition ${
-                            active
-                              ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
-                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          <span className="truncate">{m.name || m.id}</span>
-                          {m.contextWindow && (
-                            <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
-                              {formatTokens(m.contextWindow)}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Effort Popover */}
-        {effortPopoverOpen && (
-          <div
-            style={{ boxShadow: "var(--shadow-popover)" }}
-            className="absolute bottom-full left-36 z-30 mb-2 w-40 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
-          >
-            {thinkingLevels.map((lvl) => {
-              const active = ompState.thinkingLevel === lvl;
-              return (
-                <button
-                  key={lvl}
-                  type="button"
-                  onClick={() => {
-                    void selectThinkingLevel(lvl);
-                    setEffortPopoverOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition ${
-                    active
-                      ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                  }`}
-                >
-                  <span className="capitalize">{lvl}</span>
-                  {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-primary)]" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Mode Popover */}
-        {modePopoverOpen && (
-          <div
-            style={{ boxShadow: "var(--shadow-popover)" }}
-            className="absolute bottom-full left-56 z-30 mb-2 w-60 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
-          >
-            {(["ask", "plan", "auto_edits", "yolo"] as PermissionMode[]).map((m) => {
-              const meta = MODE_META[m];
-              const active = permissionMode === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setPermissionMode(m);
-                    setModePopoverOpen(false);
-                  }}
-                  className={`flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition ${
-                    active ? "bg-[var(--bg-surface-active)]" : "hover:bg-[var(--bg-surface-hover)]"
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dot }} />
-                    {meta.label}
-                  </span>
-                  <span className="pl-3 text-[11px] text-[var(--text-muted)]">{meta.desc}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Workflows Popover */}
-        {workflowPopoverOpen && (
-          <div
-            style={{ boxShadow: "var(--shadow-popover)" }}
-            className="absolute right-10 bottom-full z-30 mb-2 w-72 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
-          >
-            <div className="max-h-60 space-y-0.5 overflow-y-auto">
-              {workflows.map((wf) => (
-                <button
-                  key={wf.id}
-                  type="button"
-                  onClick={() => {
-                    setWorkflowPopoverOpen(false);
-                    void sendPrompt(wf.prompt);
-                  }}
-                  className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)]"
-                >
-                  <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                    {wf.name}
-                  </span>
-                  <span className="truncate text-[11px] text-[var(--text-muted)]">
-                    {wf.description}
-                  </span>
                 </button>
               ))}
             </div>
@@ -614,9 +506,11 @@ export function Composer() {
             placeholder={
               connectionStatus === "ready"
                 ? isStreaming
-                  ? "Message to steer, or ⌥Enter to queue…"
+                  ? `Message to steer, or ${shortcut("⌥Enter")} to queue…`
                   : "Ask anything…  / commands  @ files"
-                : "Connect a model account to start…"
+                : connectionStatus === "connecting"
+                  ? "Starting omp…"
+                  : "omp is not connected"
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
@@ -634,67 +528,171 @@ export function Composer() {
           />
 
           {/* Whisper-quiet borderless footer strip */}
-          <div className="flex items-center justify-between px-3 pb-2.5 pt-1">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !modelPopoverOpen;
-                  closeAllPopovers();
-                  setModelPopoverOpen(next);
-                }}
-                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <span className="max-w-[160px] truncate">
-                  {ompState.model?.name || ompState.model?.id || "Select model"}
-                </span>
-                <ChevronDown className="h-3 w-3 opacity-60" strokeWidth={1.7} />
-              </button>
+          <div ref={footerRef} className="flex items-center justify-between px-3 pb-2.5 pt-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={popover === "model"}
+                  title={
+                    ompState.model
+                      ? `Model: ${ompState.model.provider}/${ompState.model.id}`
+                      : "Select model"
+                  }
+                  onClick={() => togglePopover("model")}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <span className="max-w-[200px] truncate">
+                    {ompState.model?.name || ompState.model?.id || "Select model"}
+                  </span>
+                  {switchingModel ? (
+                    <Loader2 className="h-3 w-3 animate-spin opacity-60" strokeWidth={1.7} />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 opacity-60" strokeWidth={1.7} />
+                  )}
+                </button>
+                {popover === "model" && (
+                  <PopoverPanel className="w-[380px]">
+                    <ModelPicker onClose={closePopover} />
+                  </PopoverPanel>
+                )}
+              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !effortPopoverOpen;
-                  closeAllPopovers();
-                  setEffortPopoverOpen(next);
-                }}
-                title="Reasoning effort"
-                className="inline-flex h-7 items-center rounded-lg px-2 text-[12px] capitalize text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                {ompState.thinkingLevel || "auto"}
-              </button>
+              {thinkingLevels.length > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={!isReady}
+                    aria-haspopup="menu"
+                    aria-expanded={popover === "effort"}
+                    onClick={() => togglePopover("effort")}
+                    title="Reasoning effort"
+                    className="inline-flex h-7 items-center rounded-lg px-2 text-[12px] whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <span className="inline-block first-letter:uppercase">{effortLabel}</span>
+                  </button>
+                  {popover === "effort" && (
+                    <PopoverPanel className="w-40 p-1">
+                      {thinkingLevels.map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => {
+                            void selectThinkingLevel(lvl);
+                            closePopover();
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition ${
+                            effort === lvl
+                              ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                          }`}
+                        >
+                          <span className="capitalize">{lvl}</span>
+                          {effort === lvl && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-primary)]" />
+                          )}
+                        </button>
+                      ))}
+                    </PopoverPanel>
+                  )}
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !modePopoverOpen;
-                  closeAllPopovers();
-                  setModePopoverOpen(next);
-                }}
-                title="Permission mode (⇧Tab)"
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: modeMeta.dot }}
-                />
-                <span>{modeMeta.label}</span>
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={popover === "mode"}
+                  onClick={() => togglePopover("mode")}
+                  title={`Permission mode (${shortcut("⇧Tab")})`}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: modeMeta.dot }}
+                  />
+                  <span>{modeMeta.label}</span>
+                </button>
+                {popover === "mode" && (
+                  <PopoverPanel className="w-60 p-1">
+                    {(["ask", "plan", "auto_edits", "yolo"] as PermissionMode[]).map((m) => {
+                      const meta = MODE_META[m];
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            setPermissionMode(m);
+                            closePopover();
+                          }}
+                          className={`flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition ${
+                            permissionMode === m
+                              ? "bg-[var(--bg-surface-active)]"
+                              : "hover:bg-[var(--bg-surface-hover)]"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: meta.dot }}
+                            />
+                            {meta.label}
+                          </span>
+                          <span className="pl-3 text-[11px] text-[var(--text-muted)]">
+                            {meta.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </PopoverPanel>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !workflowPopoverOpen;
-                  closeAllPopovers();
-                  setWorkflowPopoverOpen(next);
-                }}
-                title="Workflows"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.65} />
-              </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={popover === "workflows"}
+                  onClick={() => togglePopover("workflows")}
+                  title="Workflows"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.65} />
+                </button>
+                {popover === "workflows" && (
+                  <PopoverPanel align="right" className="w-72 p-1">
+                    <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                      {workflows.length === 0 && (
+                        <div className="px-2.5 py-4 text-center text-[11.5px] text-[var(--text-muted)]">
+                          No workflows yet
+                        </div>
+                      )}
+                      {workflows.map((wf) => (
+                        <button
+                          key={wf.id}
+                          type="button"
+                          disabled={!isReady}
+                          onClick={() => {
+                            closePopover();
+                            void sendPrompt(wf.prompt);
+                          }}
+                          className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+                        >
+                          <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                            {wf.name}
+                          </span>
+                          <span className="w-full truncate text-[11px] text-[var(--text-muted)]">
+                            {wf.description}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverPanel>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -705,11 +703,11 @@ export function Composer() {
                 <Paperclip className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
 
-              {isStreaming && composerDraft.trim() && (
+              {isStreaming && hasContent && (
                 <button
                   type="button"
                   onClick={() => void handleSubmit("follow_up")}
-                  title="Queue follow-up (⌥Enter)"
+                  title={`Queue follow-up (${shortcut("⌥Enter")})`}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <ListPlus className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -720,12 +718,12 @@ export function Composer() {
                 <button
                   type="button"
                   onClick={() =>
-                    composerDraft.trim() ? void handleSubmit("steer") : void abortTurn()
+                    hasContent ? void handleSubmit("steer") : void abortTurn()
                   }
-                  title={composerDraft.trim() ? "Steer agent" : "Stop (Esc)"}
+                  title={hasContent ? "Steer agent" : "Stop (Esc)"}
                   className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
                 >
-                  {composerDraft.trim() ? (
+                  {hasContent ? (
                     <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
                   ) : (
                     <Square className="h-2.5 w-2.5 fill-current" />
@@ -734,12 +732,9 @@ export function Composer() {
               ) : (
                 <button
                   type="button"
-                  disabled={
-                    (!composerDraft.trim() && images.length === 0) ||
-                    connectionStatus !== "ready"
-                  }
+                  disabled={!hasContent || !isReady}
                   onClick={() => void handleSubmit("prompt")}
-                  title="Send (Enter)"
+                  title={`Send (${settings.sendWithCmdEnter ? shortcut("⌘Enter") : "Enter"})`}
                   className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-25"
                 >
                   <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.1} />

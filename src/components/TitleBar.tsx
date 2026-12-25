@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { UpdatePill } from "./Updates";
+import { isMacPlatform, shortcut } from "../lib/platform";
 import { formatTokens } from "../lib/format";
 
 export function TitleBar() {
@@ -70,11 +72,14 @@ export function TitleBar() {
       className="relative flex h-[42px] shrink-0 select-none items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] pr-2.5"
     >
       {/* Left: macOS traffic lights clearance + Sidebar toggle + Integrated Branded Tabs */}
-      <div className="flex min-w-0 flex-1 items-center gap-1 pl-[76px]" data-tauri-drag-region>
+      <div
+        className={`flex min-w-0 flex-1 items-center gap-1 ${isMacPlatform() ? "pl-[76px]" : "pl-2"}`}
+        data-tauri-drag-region
+      >
         <button
           type="button"
           onClick={() => setSidebarOpen((v) => !v)}
-          title="Toggle sidebar (⌘B)"
+          title={`Toggle sidebar (${shortcut("⌘B")})`}
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
             sidebarOpen
               ? "text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
@@ -143,7 +148,7 @@ export function TitleBar() {
                   <button
                     type="button"
                     onClick={() => void closeTab(tab.id)}
-                    title="Close tab (⌘W)"
+                    title={`Close tab (${shortcut("⌘W")})`}
                     className="rounded p-0.5 text-[var(--text-muted)] opacity-0 transition hover:text-[var(--text-primary)] group-hover:opacity-100"
                   >
                     <X className="h-3 w-3" strokeWidth={1.7} />
@@ -156,7 +161,7 @@ export function TitleBar() {
           <button
             type="button"
             onClick={() => void openNewTab()}
-            title="New tab (⌘T)"
+            title={`New tab (${shortcut("⌘T")})`}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -258,12 +263,14 @@ export function TitleBar() {
           </button>
         )}
 
+        <UpdatePill />
+
         <div className="mx-1 h-3.5 w-[1px] bg-[var(--border-subtle)]" />
 
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          title="Command palette (⌘K)"
+          title={`Command palette (${shortcut("⌘K")})`}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <Command className="h-[14px] w-[14px]" strokeWidth={1.65} />
@@ -272,7 +279,7 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => openSettings("accounts")}
-          title="Settings: Accounts, Local LLMs, Appearance, MCP & Skills (⌘,)"
+          title={`Settings: Accounts, Local LLMs, Appearance, MCP & Skills (${shortcut("⌘,")})`}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <SlidersHorizontal className="h-[14px] w-[14px]" strokeWidth={1.65} />
@@ -290,7 +297,7 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => setTerminalOpen((v) => !v)}
-          title="Toggle Sangi terminal (⌘J)"
+          title={`Toggle Sangi terminal (${shortcut("⌘J")})`}
           className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
             terminalOpen
               ? "bg-[var(--brand-soft)] text-[var(--brand)]"
@@ -303,7 +310,7 @@ export function TitleBar() {
         <button
           type="button"
           onClick={() => setInspectorOpen((v) => !v)}
-          title="Toggle inspector (⌘I)"
+          title={`Toggle inspector (${shortcut("⌘I")})`}
           className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
             inspectorOpen
               ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"

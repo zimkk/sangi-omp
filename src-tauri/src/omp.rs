@@ -50,6 +50,7 @@ pub struct OmpStartOptions {
     pub offline: Option<bool>,
     pub profile: Option<String>,
     pub import_from: Option<String>,
+    pub approval_mode: Option<String>,
     pub extra_env: Option<HashMap<String, String>>,
 }
 
@@ -128,6 +129,15 @@ pub fn build_omp_args(opts: &OmpStartOptions) -> Vec<String> {
         args.push("--preset".to_string());
         args.push(preset.to_string());
     }
+    // omp's own default runs every tool without asking, which would leave the app's
+    // permission modes with nothing to decide on.
+    let approval_mode = opts
+        .approval_mode
+        .as_deref()
+        .filter(|mode| matches!(*mode, "write" | "yolo"))
+        .unwrap_or("always-ask");
+    args.push("--approval-mode".to_string());
+    args.push(approval_mode.to_string());
     if let Some(thinking) = opts.thinking.as_deref().filter(|s| !s.trim().is_empty()) {
         args.push("--thinking".to_string());
         args.push(thinking.to_string());
@@ -626,20 +636,77 @@ pub async fn detect_omp(custom_path: Option<String>) -> OmpDetectResult {
     }
 }
 
+pub fn emit_install_log(app: &AppHandle, stream: &str, line: String) {
+    let _ = app.emit(
+        "omp-install-log",
+        OmpInstallLogPayload {
+            line,
+            stream: stream.to_string(),
+        },
+    );
+}
+
+/// Forwards each line a process prints to the install log and returns the last one.
+async fn forward_lines<R: tokio::io::AsyncRead + Unpin>(
+    app: AppHandle,
+    output: Option<R>,
+    stream: &'static str,
+) -> String {
+    let mut last = String::new();
+    let Some(output) = output else {
+        return last;
+    };
+    let mut reader = BufReader::new(output);
+    let mut buf = Vec::new();
+    // Read bytes: Windows tools print in the console's code page, which is rarely UTF-8
+    while matches!(reader.read_until(b'\n', &mut buf).await, Ok(n) if n > 0) {
+        let line = String::from_utf8_lossy(&buf).trim().to_string();
+        buf.clear();
+        if !line.is_empty() {
+            emit_install_log(&app, stream, line.clone());
+            last = line;
+        }
+    }
+    last
+}
+
+/// Runs an installer or updater, showing its output live. Returns the last line it printed;
+/// fails with the last error line when it exits with an error.
+pub async fn run_logged(app: &AppHandle, mut cmd: Command) -> Result<String, String> {
+    cmd.env("PATH", augmented_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| format!("could not start: {}", e))?;
+    let out_task = tokio::spawn(forward_lines(app.clone(), child.stdout.take(), "stdout"));
+    let err_task = tokio::spawn(forward_lines(app.clone(), child.stderr.take(), "stderr"));
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+    let last_out = out_task.await.unwrap_or_default();
+    let last_err = err_task.await.unwrap_or_default();
+
+    if status.success() {
+        return Ok(last_out);
+    }
+    Err([last_err, last_out]
+        .into_iter()
+        .find(|l| !l.is_empty())
+        .unwrap_or_else(|| format!("exit code {:?}", status.code())))
+}
+
 pub async fn install_omp_cli(
     app: AppHandle,
     force: bool,
     target_version: Option<String>,
 ) -> Result<OmpDetectResult, String> {
-    let emit_log = |stream: &str, line: String| {
-        let _ = app.emit(
-            "omp-install-log",
-            OmpInstallLogPayload {
-                line,
-                stream: stream.to_string(),
-            },
-        );
-    };
+    let emit_log = |stream: &str, line: String| emit_install_log(&app, stream, line);
 
     // Always check first: skip automatically if compatible omp is already installed
     let existing = detect_omp(None).await;
@@ -663,77 +730,13 @@ pub async fn install_omp_cli(
     emit_log("info", format!("$ {} {}", prog, args.join(" ")));
 
     let mut cmd = Command::new(&prog);
-    cmd.args(&args)
-        .env("PATH", augmented_path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to start omp installer (`{}`): {}", prog, e))?;
-
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    let app_out = app.clone();
-    let out_task = tokio::spawn(async move {
-        if let Some(out) = stdout {
-            let mut reader = BufReader::new(out).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    let _ = app_out.emit(
-                        "omp-install-log",
-                        OmpInstallLogPayload {
-                            line: trimmed.to_string(),
-                            stream: "stdout".to_string(),
-                        },
-                    );
-                }
-            }
-        }
-    });
-
-    let app_err = app.clone();
-    let err_task = tokio::spawn(async move {
-        if let Some(err) = stderr {
-            let mut reader = BufReader::new(err).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    let _ = app_err.emit(
-                        "omp-install-log",
-                        OmpInstallLogPayload {
-                            line: trimmed.to_string(),
-                            stream: "stderr".to_string(),
-                        },
-                    );
-                }
-            }
-        }
-    });
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("Installer process error: {}", e))?;
-    let _ = out_task.await;
-    let _ = err_task.await;
-
-    if !status.success() {
-        return Err(format!(
-            "Oh My Pi installer exited with status {:?}. Check network connectivity or install manually from https://omp.sh.",
-            status.code()
-        ));
-    }
+    cmd.args(&args);
+    run_logged(&app, cmd).await.map_err(|e| {
+        format!(
+            "Oh My Pi installer failed: {}. Check network connectivity or install manually from https://omp.sh.",
+            e
+        )
+    })?;
 
     let after = detect_omp(None).await;
     if !after.found {
@@ -824,6 +827,7 @@ mod tests {
             offline: Some(true),
             profile: Some("work".to_string()),
             import_from: Some("claude".to_string()),
+            approval_mode: Some("always-ask".to_string()),
             extra_env: None,
         };
         let args = build_omp_args(&opts);
@@ -841,6 +845,27 @@ mod tests {
         assert!(args.contains(&"--offline".to_string()));
         assert!(args.windows(2).any(|w| w == ["--profile", "work"]));
         assert!(args.contains(&"--from-claude".to_string()));
+        assert!(args.windows(2).any(|w| w == ["--approval-mode", "always-ask"]));
+    }
+
+    #[test]
+    fn build_omp_args_asks_for_approval_unless_told_otherwise() {
+        let options = |mode: Option<&str>| -> OmpStartOptions {
+            let mut value = serde_json::json!({ "instanceId": "tab-1", "cwd": "" });
+            if let Some(mode) = mode {
+                value["approvalMode"] = mode.into();
+            }
+            serde_json::from_value(value).unwrap()
+        };
+        let mode_of = |mode: Option<&str>| {
+            let args = build_omp_args(&options(mode));
+            let at = args.iter().position(|a| a == "--approval-mode").unwrap();
+            args[at + 1].clone()
+        };
+        assert_eq!(mode_of(None), "always-ask");
+        assert_eq!(mode_of(Some("not-a-mode")), "always-ask");
+        assert_eq!(mode_of(Some("write")), "write");
+        assert_eq!(mode_of(Some("yolo")), "yolo");
     }
 
     #[tokio::test]

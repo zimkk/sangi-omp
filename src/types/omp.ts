@@ -28,6 +28,7 @@ export interface OmpStartOptions {
   noPty?: boolean;
   offline?: boolean;
   profile?: string;
+  approvalMode?: "always-ask" | "always-ask-cached" | "write" | "yolo";
   importFrom?: "claude" | "codex" | "agy";
   extraEnv?: Record<string, string>;
 }
@@ -45,14 +46,14 @@ export interface ImageAttachment {
 export interface QueuedPrompt {
   id: string;
   text: string;
-  createdAt: number;
+  /** omp delivers steering messages mid-run and follow-ups once the run finishes. */
+  queue: "steering" | "followUp";
 }
 
 export interface SessionCheckpoint {
   id: string;
   turnIndex: number;
   label: string;
-  entryCount: number;
   timestamp: number;
 }
 
@@ -84,6 +85,16 @@ export interface ModelInfo {
     efforts?: string[];
     mode?: string;
   };
+}
+
+/** A row of omp's `get_model_picker`, in omp's own ranking. */
+export interface ModelPickerRow {
+  provider: string;
+  id: string;
+  name?: string;
+  roles?: Array<{ role: string; label?: string; auto?: boolean }>;
+  thinking?: string[];
+  current?: boolean;
 }
 
 export interface SlashSubcommand {
@@ -123,6 +134,8 @@ export interface OmpSessionState {
   isStreaming?: boolean;
   isCompacting?: boolean;
   sessionId?: string;
+  sessionFile?: string;
+  planModeEnabled?: boolean;
   sessionName?: string | null;
   autoCompactionEnabled?: boolean;
   queuedMessageCount?: number;
@@ -350,6 +363,10 @@ export type ChatEntry =
       text: string;
       images?: Array<{ name: string; dataUrl: string }>;
       checkpointId?: string;
+      /** Handled by the app or omp itself (`!bash`, `/model`), so never sent to the model. */
+      local?: boolean;
+      /** Shown on send; omp's own copy of the message has not arrived yet. */
+      awaitingEcho?: boolean;
       timestamp: number;
     }
   | {
@@ -397,12 +414,15 @@ export interface SessionTab {
   ompState: OmpSessionState;
   sessionStats: SessionStats | null;
   availableModels: ModelInfo[];
+  modelRows: ModelPickerRow[];
+  recentModelCount: number;
+  /** Selector of the model being switched to, until omp confirms. */
+  switchingModel: string | null;
   availableCommands: SlashCommand[];
   todoPhases: TodoPhase[];
   gitStatus: GitStatusResult;
   entries: ChatEntry[];
   pendingUiRequests: ExtensionUiRequest[];
-  checkpoints: SessionCheckpoint[];
   queuedPrompts: QueuedPrompt[];
   permissionMode: PermissionMode;
   rpcLog: RpcLogEntry[];
@@ -419,6 +439,9 @@ export interface AppSettings {
   noPty: boolean;
   offline: boolean;
   profile: string;
+  /** "provider/model" new sessions start on; empty leaves the choice to omp. */
+  defaultModel: string;
+  autoCheckUpdates: boolean;
   smolModel: string;
   slowModel: string;
   planModel: string;

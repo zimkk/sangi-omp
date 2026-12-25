@@ -3,6 +3,7 @@ mod omp;
 mod providers;
 mod sessions;
 mod terminal;
+mod updates;
 mod workspace;
 
 use manage::{
@@ -23,6 +24,9 @@ use sessions::{delete_saved_session, export_text_file, list_saved_sessions, Save
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use terminal::TerminalManager;
+use updates::{
+    check_omp_update, open_external, update_app, update_omp, AppUpdateResult, OmpUpdateCheck,
+};
 use workspace::{
     get_git_diff, get_git_status, git_checkout_branch, git_commit, git_commit_diff,
     git_create_worktree, git_discard_file, git_list_branches, git_list_worktrees, git_pull,
@@ -49,6 +53,45 @@ async fn omp_install_cli(
     target_version: Option<String>,
 ) -> Result<OmpDetectResult, String> {
     install_omp_cli(app, force.unwrap_or(false), target_version).await
+}
+
+#[tauri::command]
+async fn omp_check_update(custom_path: Option<String>) -> Result<OmpUpdateCheck, String> {
+    check_omp_update(custom_path).await
+}
+
+#[tauri::command]
+async fn omp_update(
+    app: AppHandle,
+    custom_path: Option<String>,
+) -> Result<OmpDetectResult, String> {
+    update_omp(app, custom_path).await
+}
+
+#[tauri::command]
+async fn app_update(app: AppHandle) -> Result<AppUpdateResult, String> {
+    update_app(app).await
+}
+
+/// Ends the app after an update: quits so the installer can replace it, or starts it again.
+#[tauri::command]
+async fn app_finish_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    restart: bool,
+) -> Result<(), String> {
+    state.terminal.kill_all();
+    state.omp.stop_all().await;
+    if restart {
+        app.restart();
+    }
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    open_external(&url)
 }
 
 #[tauri::command]
@@ -389,6 +432,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             omp_detect,
             omp_install_cli,
+            omp_check_update,
+            omp_update,
+            app_update,
+            app_finish_update,
+            open_external_url,
             omp_start_session,
             omp_stop_session,
             omp_send_rpc,

@@ -29,8 +29,13 @@ if ($OmpCmd) {
 # Step 2: Download & launch latest Sangi-omp MSI installer
 Write-Host "→ Fetching latest Sangi-omp release…"
 $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "Sangi-omp-Installer" }
-$Asset = $Release.assets | Where-Object { $_.name -match "\.msi$" } | Select-Object -First 1
-if (-not $Asset) {
+# Set by the app when it updates itself: "msi" or "nsis", the type it was installed with
+$UpdateKind = $env:SANGI_OMP_UPDATE
+$Asset = $null
+if ($UpdateKind -ne "nsis") {
+    $Asset = $Release.assets | Where-Object { $_.name -match "\.msi$" } | Select-Object -First 1
+}
+if (-not $Asset -and $UpdateKind -ne "msi") {
     $Asset = $Release.assets | Where-Object { $_.name -match "-setup\.exe$" } | Select-Object -First 1
 }
 if (-not $Asset) {
@@ -40,7 +45,14 @@ if (-not $Asset) {
 
 $InstallerPath = Join-Path $env:TEMP $Asset.name
 Write-Host "→ Downloading $($Asset.name)…"
+# The progress bar makes this download many times slower in Windows PowerShell
+$ProgressPreference = "SilentlyContinue"
 Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $InstallerPath
 
 Write-Host "✓ Launching Sangi-omp installer…" -ForegroundColor Green
-Start-Process -FilePath $InstallerPath -Wait
+if ($UpdateKind) {
+    # The app closes itself once this returns, so the installer can replace it
+    Start-Process -FilePath $InstallerPath
+} else {
+    Start-Process -FilePath $InstallerPath -Wait
+}
