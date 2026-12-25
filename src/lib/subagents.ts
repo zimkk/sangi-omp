@@ -198,15 +198,22 @@ export interface Assignment {
   model?: string;
 }
 
+const steps = (value: unknown) =>
+  (Array.isArray(value) ? value : [])
+    .map((step) => (typeof step === "string" ? step : text(record(step)?.task)))
+    .filter(Boolean)
+    .map((step, i) => `${i + 1}. ${step}`)
+    .join("\n");
+
 /** The agents a `task` call asks for: several under `tasks`, or a single one. */
 export function assignments(args: Record<string, unknown>): Assignment[] {
   const items = Array.isArray(args.tasks) ? args.tasks.map(record) : [args];
   return items.flatMap((item) =>
-    item && (text(item.task) || text(item.name) || text(item.agent))
+    item && (text(item.task) || steps(item.steps) || text(item.name) || text(item.agent))
       ? [
           {
             name: text(item.name) ?? text(item.agent) ?? "Agent",
-            task: text(item.task) ?? "",
+            task: [text(item.task), steps(item.steps)].filter(Boolean).join("\n\n"),
             model: text(item.model),
           },
         ]

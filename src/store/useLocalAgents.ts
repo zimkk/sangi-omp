@@ -4,7 +4,6 @@ import {
   PROGRAM_LABELS,
   agentTitle,
   approvalRequest,
-  parseReport,
   reportPrompt,
   type LocalJob,
   type LocalPlace,
@@ -52,25 +51,40 @@ export function useLocalAgents(store: Store) {
   /** The lead's tool calls that are being carried out. */
   const openCalls = useRef(new Set<unknown>());
 
+  /** Reports sent to the lead that it has not read yet. */
+  const unread = useRef(
+    new Map<string, Array<{ agentId: string; message: string; isOpen: () => boolean }>>()
+  );
+
+  const reportRead = useCallback((tabId: string, agentId: string) => {
+    const waiting = unread.current.get(tabId) ?? [];
+    const first = waiting.findIndex((r) => r.agentId === agentId);
+    unread.current.set(tabId, waiting.filter((_, i) => i !== first));
+  }, []);
+
   /** Tells the lead how an agent ended. One after the other, each while it works or while it waits. */
   const deliver = useCallback((tabId: string, agentId: string, message: string, isOpen: () => boolean) => {
     const { updateTab, addNotice, requestRpc } = latest.current;
     // Until then the session is not finished
     updateTab(tabId, (t) => (t.ompState.isStreaming ? t : { ...t, awaitingAgents: true }));
+    const report = { agentId, message, isOpen };
+    const waits = () => unread.current.get(tabId)?.includes(report) === true && isOpen();
+    unread.current.set(tabId, [...(unread.current.get(tabId) ?? []), report]);
     const sent = (deliveries.current.get(tabId) ?? Promise.resolve())
       .then(async () => {
-        if (isOpen()) await requestRpc(tabId, { type: "prompt", message, streamingBehavior: "steer" }, 0);
+        if (waits()) await requestRpc(tabId, { type: "prompt", message, streamingBehavior: "steer" }, 0);
       })
       .then(
         () => {},
         (err) => {
-          if (!isOpen()) return;
+          if (!waits()) return;
+          reportRead(tabId, agentId);
           updateTab(tabId, (t) => ({ ...t, awaitingAgents: false }));
           addNotice(tabId, `Could not pass on the report of ${agentId}: ${errorText(err)}`, "error");
         }
       );
     deliveries.current.set(tabId, sent);
-  }, []);
+  }, [reportRead]);
 
   const agents = useMemo(() => {
     const answered = (tabId: string, askId: string) =>
@@ -132,7 +146,9 @@ export function useLocalAgents(store: Store) {
         },
         askGone: answered,
         ended: (tabId, agent, end) => {
-          if (!end.quiet) deliver(tabId, agent.id, reportPrompt(agent, end), () => local.has(tabId, agent.id));
+          if (end.quiet) return;
+          const era = local.era(tabId);
+          deliver(tabId, agent.id, reportPrompt(agent, end), () => local.era(tabId) === era);
         },
         save: (tabId, agentId, records) => {
           const file = latest.current.tabsRef.current.find((t) => t.id === tabId)?.ompState.sessionFile;
@@ -150,17 +166,15 @@ export function useLocalAgents(store: Store) {
     return local;
   }, [deliver]);
 
-  /** Keeps reports the lead was stopped before reading until the next prompt. Returns the other texts. */
+  /** Keeps the reports the lead was stopped before reading until the next prompt. */
   const takeBack = useCallback(
-    (tabId: string, texts: string[]) => {
-      const reports = texts.map((text) => ({ text, agentId: parseReport(text)?.agentId }));
+    (tabId: string) => {
+      const reports = (unread.current.get(tabId) ?? []).filter((r) => r.isOpen());
+      unread.current.delete(tabId);
       agents.holdBack(
         tabId,
-        reports.flatMap(({ text, agentId }) =>
-          agentId ? [() => deliver(tabId, agentId, text, () => agents.has(tabId, agentId))] : []
-        )
+        reports.map((r) => () => deliver(tabId, r.agentId, r.message, r.isOpen))
       );
-      return reports.filter((r) => !r.agentId).map((r) => r.text);
     },
     [agents, deliver]
   );
@@ -351,6 +365,7 @@ export function useLocalAgents(store: Store) {
     onToolCall,
     cancelCall,
     takeBack,
+    reportRead,
     transcript,
     send,
   };

@@ -161,7 +161,7 @@ bun run tauri:build
 ### Run Unit & Live `omp` Integration Tests
 
 ```bash
-# TypeScript frontend tests (179 tests)
+# TypeScript frontend tests (181 tests)
 bun test
 
 # Typecheck + production bundle

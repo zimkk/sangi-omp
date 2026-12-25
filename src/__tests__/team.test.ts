@@ -272,6 +272,7 @@ describe("what agents report", () => {
     ]);
     expect(assignments({ agent: "task", task: "Go" }).length).toBe(1);
     expect(assignments({})).toEqual([]);
+    expect(assignments({ tasks: [{ name: "A", steps: ["Look", { task: "Fix" }] }] })[0].task).toBe("1. Look\n2. Fix");
   });
 });
 

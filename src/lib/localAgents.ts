@@ -587,14 +587,12 @@ class LocalAgent {
     if (this.stopping) return false;
     this.quiet = true;
     this.restarting = true;
-    const unread = [...(this.program?.unreadMessages?.() ?? [])];
     this.interrupt("Changing its permissions");
     await this.ended;
     // At once: messages that wait for the end as well go to the new run
     const again = this.restarting && this.agent.status === "aborted" && !this.gone;
     this.restarting = false;
     if (!again) return false;
-    this.unsent.push(...unread);
     this.prepare(NEW_RIGHTS, from);
     this.prompt = prompt;
     this.quiet = quiet;
@@ -616,6 +614,8 @@ class LocalAgent {
 
   private finish(status: "completed" | "failed" | "aborted", error?: string) {
     const started = this.program !== null;
+    // Its chat shows them as sent, so the next run gets them first
+    if (status !== "completed") this.unsent.push(...(this.program?.unreadMessages?.() ?? []));
     this.settle();
     const { input, output, cost } = this.usage;
     this.chat.finish(

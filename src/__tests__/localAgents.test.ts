@@ -454,6 +454,24 @@ describe("an agent in Codex", () => {
     expect(/^Not this\.\n\nThe user has just changed[^\n]*\n\nAnd this\.$/.test(text)).toBe(true);
   });
 
+  it("gets a message it was stopped before reading with the next one", async () => {
+    const t = setup();
+    t.agents.start("tab", job("QA-cli", "codex"));
+    await open(t);
+    const told = t.agents.message("tab", t.shown.get("QA-cli")!, "Leave a.ts alone.", "user");
+    await tick();
+    await t.reply("turn/steer", { turnId: "U1" });
+    await told;
+    t.agents.stop("tab", "QA-cli");
+    t.say({ method: "turn/completed", params: { threadId: "T1", turn: { status: "interrupted" } } });
+    await t.agents.message("tab", t.ends[0].agent, "Go on.", "user");
+    await tick();
+    await t.reply("initialize", {});
+    await t.reply("thread/resume", { thread: { id: "T1" } });
+    const [{ text }] = (t.calls("turn/start")[1].params as { input: Array<{ text: string }> }).input;
+    expect(text).toBe("Leave a.ts alone.\n\nGo on.");
+  });
+
   it("does not take a message that waited for its end when it is stopped once more", async () => {
     const t = setup();
     t.agents.start("tab", job("QA-cli", "codex"));
@@ -556,6 +574,19 @@ describe("an agent in Claude Code", () => {
     await tick();
     expect(t.started[1]).toMatchObject({ resume: "C1" });
     expect(/^And b\.\n\nThe user has just changed/.test(String((t.last().message.message as Raw).content))).toBe(true);
+  });
+
+  it("gets messages it was stopped before reading with the next one", async () => {
+    const t = setup();
+    t.agents.start("tab", job("Coder-cli", "claude"));
+    await tick();
+    t.say({ type: "system", subtype: "init", session_id: "C1" });
+    t.say({ type: "user", isReplay: true, message: { content: "…" } });
+    await t.agents.message("tab", t.shown.get("Coder-cli")!, "And b.", "user");
+    t.agents.stop("tab", "Coder-cli");
+    await t.agents.message("tab", t.ends[0].agent, "Go on.", "user");
+    await tick();
+    expect((t.last().message.message as Raw).content).toBe("And b.\n\nGo on.");
   });
 
   it("fails with what the program said", async () => {

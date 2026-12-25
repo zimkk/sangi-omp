@@ -456,6 +456,8 @@ export interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const joinDraft = (...texts: string[]) => texts.filter((text) => text.trim()).join("\n\n");
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const saved = localStorage.getItem(STORAGE_THEME);
@@ -727,6 +729,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     cancelCall,
     onToolCall,
     registerTools,
+    reportRead,
     takeBack,
     transcript: localTranscript,
     usablePrograms,
@@ -741,47 +744,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 1000);
     return () => clearTimeout(timer);
   }, [localAgents, modes]);
-
-  /** Stops the lead and takes back what waits in its queue, which would start it again. */
-  const stopLead = useCallback(
-    async (tabId: string) => {
-      localAgents.hold(tabId);
-      let queue: unknown;
-      try {
-        queue = await requestRpc(tabId, { type: "abort_and_restore_queue" });
-      } catch {
-        // Versions of omp without it
-        await requestRpc(tabId, { type: "abort" });
-        return;
-      }
-      const back = withdrawnMessages(queue);
-      const own = new Set(takeBack(tabId, back.map((m) => m.text)));
-      const mine = back.filter((m) => own.has(m.text));
-      if (mine.length === 0) return;
-      updateTab(tabId, (t) => ({
-        ...t,
-        entries: t.entries.filter((e) => !(e.kind === "user" && e.awaitingEcho && own.has(e.text))),
-      }));
-      if (tabId !== activeTabIdRef.current) {
-        const texts = mine.map((m) => m.text).filter(Boolean).join("\n\n");
-        addNotice(tabId, `Stopped before this was read:\n${texts || "an image"}`, "info");
-        return;
-      }
-      setComposerDraft((draft) => [...mine.map((m) => m.text), draft].filter((s) => s.trim()).join("\n\n"));
-      const images = mine.flatMap((m) => m.images);
-      setComposerImages((cur) => [
-        ...images.map(({ mimeType, data }) => ({
-          id: makeId("img"),
-          name: "image",
-          mimeType,
-          dataUrl: `data:${mimeType};base64,${data}`,
-          base64: data,
-        })),
-        ...cur,
-      ]);
-    },
-    [addNotice, localAgents, requestRpc, takeBack, updateTab]
-  );
 
   const rejectPendingRpc = useCallback((tabId: string, reason: string) => {
     for (const [id, waiting] of pendingRpc.current) {
@@ -864,6 +826,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
     },
     [requestSyncState]
+  );
+
+  /**
+   * Stops the lead and takes back what it has not read, which would start it again or be lost:
+   * agents' reports for the next prompt, and the user's messages into the composer.
+   */
+  const stopLead = useCallback(
+    async (tabId: string) => {
+      const unread = () =>
+        (tabsRef.current.find((t) => t.id === tabId)?.entries ?? []).filter(
+          (e): e is UserEntry => e.kind === "user" && !!e.awaitingEcho && !e.text.startsWith("/")
+        );
+      const before = new Set(unread().map((e) => e.id));
+      localAgents.hold(tabId);
+      let queue: unknown;
+      try {
+        queue = await requestRpc(tabId, { type: "abort_and_restore_queue" });
+      } catch {
+        // Versions of omp without it
+        await requestRpc(tabId, { type: "abort" });
+      }
+      // What omp said just before its answer has to be in the chat first
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      takeBack(tabId);
+      const queued = withdrawnMessages(queue).filter((m) => !parseReport(m.text));
+      // omp drops a prompt it was still preparing without a word
+      const dropped = unread().filter((e) => before.has(e.id));
+      const gone = new Set(dropped.map((e) => e.id));
+      updateTab(tabId, (t) => ({ ...t, entries: t.entries.filter((e) => !gone.has(e.id)) }));
+      scheduleSync(tabId);
+      const back = [
+        ...dropped
+          .filter((e) => !queued.some((m) => m.text === e.text))
+          .map((e) => ({ text: e.text, images: (e.images ?? []).map((i) => i.dataUrl) })),
+        ...queued.map((m) => ({
+          text: m.text,
+          images: m.images.map((i) => `data:${i.mimeType};base64,${i.data}`),
+        })),
+      ];
+      if (back.length === 0) return;
+      const texts = back.map((m) => m.text).filter((text) => text.trim());
+      if (tabId !== activeTabIdRef.current) {
+        addNotice(tabId, `Stopped before this was read:\n${texts.join("\n\n") || "an image"}`, "info");
+        return;
+      }
+      setComposerDraft((draft) => joinDraft(...texts, draft));
+      const images = back.flatMap((m) => m.images).map((dataUrl) => ({
+        id: makeId("img"),
+        name: "image",
+        mimeType: dataUrl.slice(5, dataUrl.indexOf(";")),
+        dataUrl,
+        base64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+      }));
+      setComposerImages((cur) => [...images, ...cur]);
+    },
+    [addNotice, localAgents, requestRpc, scheduleSync, takeBack, updateTab]
   );
 
   const refreshModels = useCallback(
@@ -1230,6 +1248,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         // A prompt omp refused never starts a run, so no agent_end follows
         if (type === "prompt_result") {
+          if (ev.status === "aborted") {
+            // Dropped before its run began, so nothing else says that it is over
+            if (ev.sessionSettled === true) updateTab(tabId, (t) => ({ ...t, awaitingAgents: false }));
+            scheduleSync(tabId);
+          }
           if (ev.status !== "error") return;
           const message = (ev.error as { message?: string } | undefined)?.message;
           updateTab(tabId, (t) => ({
@@ -1387,11 +1410,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const msg = ev.message as Record<string, unknown> | undefined;
           if (msg?.role === "user") {
             if (msg.attribution !== undefined && msg.attribution !== "user") return;
+            const [read] = hydrateHistoryMessages([msg]);
+            const report = read?.kind === "user" ? parseReport(read.text) : null;
+            if (report) reportRead(tabId, report.agentId);
             updateTab(tabId, (t) => {
-              const [echo] = hydrateHistoryMessages([msg]);
               // An agent's report can come in before what the user has just sent
               const shown =
-                echo?.kind === "user" && parseReport(echo.text)
+                report
                   ? -1
                   : t.entries.findIndex((e) => e.kind === "user" && e.awaitingEcho);
               if (shown >= 0) {
@@ -2687,8 +2712,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const stopEverything = useCallback(
     async (tabId: string) => {
       const running = (tabsRef.current.find((t) => t.id === tabId)?.subagents ?? []).filter(isRunning);
-      // Those that would report to the lead themselves stop without a word
-      const stopLocal = () => localAgents.list(tabId).forEach((a) => localAgents.stop(tabId, a.id, true));
+      // The lead hears of these with the next prompt
+      const stopLocal = () => localAgents.list(tabId).forEach((a) => localAgents.stop(tabId, a.id));
+      localAgents.hold(tabId);
       stopLocal();
       // The lead before omp's agents, or it would start replacements for those that stop
       const results = [await stopLead(tabId).catch((err) => err)];
@@ -2765,6 +2791,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [localAgents, scheduleSync, sendRawRpc, updateTab]
   );
 
+  const rewound = useRef("");
   const rewindToCheckpoint = useCallback(
     async (checkpointId: string) => {
       const tabId = activeTabIdRef.current;
@@ -2798,7 +2825,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           subagents: [],
           awaitingAgents: false,
         }));
-        setComposerDraft(sent[index].text);
+        const text = sent[index].text;
+        const { current: last } = rewound;
+        rewound.current = text;
+        // What is there stays, except the text of a rewind just before
+        setComposerDraft((draft) => joinDraft(text, draft === last ? "" : draft));
         void requestSyncState(tabId).then((file) => restorePastAgents(tabId, file));
         void refreshSessions();
       } catch (err) {

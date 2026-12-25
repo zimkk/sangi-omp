@@ -47,6 +47,13 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
     return call?.args ?? {};
   }, [request, tabs]);
   const agents = useMemo(() => (startsAgents ? assignments(args) : []), [args, startsAgents]);
+  // omp puts this before the task of each agent
+  const shared = startsAgents && typeof args.context === "string" ? args.context.trim() : "";
+  // The teammate whose model and instructions it gets can have another name than the agent
+  const as = [
+    typeof args.agent === "string" && args.agent !== agents[0]?.name && `as ${args.agent}`,
+    args.read_only === true && "read-only",
+  ].filter(Boolean);
   // To one of its agents
   const told = agentTitle({ id: String(args.id ?? "an agent"), local: true });
   const message = tool?.tool === "local_agent_message" ? String(args.message ?? "").trim() : "";
@@ -71,6 +78,16 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
         )}
       </div>
       <div className="flex flex-col gap-3 p-4">
+        {shared && (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
+            <div className="text-body font-medium text-[var(--text-primary)]">
+              {agents.length > 1 ? "For all agents" : "Background"}
+            </div>
+            <p className="mt-1 max-h-40 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+              {shared}
+            </p>
+          </div>
+        )}
         {agents.map((agent, i) => (
           <div key={i} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
             <div className="flex items-center gap-1.5">
@@ -79,6 +96,9 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
                 <span className="truncate font-mono text-micro text-[var(--brand)]">
                   {modelBadge(agent.model).name}
                 </span>
+              )}
+              {tool?.tool === "local_agent" && as.length > 0 && (
+                <span className="truncate text-caption text-[var(--text-muted)]">{as.join(", ")}</span>
               )}
             </div>
             <p className="mt-1 max-h-40 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
