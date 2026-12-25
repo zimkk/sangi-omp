@@ -46,7 +46,9 @@
 | **Multi-Provider OAuth & Local LLMs** | Auto-detects installed & signed-in agents on your machine. Use **Claude Pro/Max**, **OpenAI Codex / ChatGPT**, **Google AI Ultra**, **Antigravity CLI (`agy`)**, **GitHub Copilot**, and **Local LLMs** (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**, custom OpenAI-compatible servers) **simultaneously** — switch models mid-chat or assign `--smol`, `--slow`, and `--plan` roles. |
 | **VS Code–Grade Git Source Control** | Built-in **Git Inspector (`⌘I`)** with Staged vs. Unstaged diffs, per-file & batch Stage/Unstage/Discard, Branch Switcher & Creator, Pull/Push, Stash/Pop, Commit Box (`⌘Enter`) + AI Commit (`/commit`), Recent Commit History diffs, and **Unified / Side-by-Side Split Diff** views. |
 | **Native `sangi://shell` Terminal** | Cross-platform Rust `portable-pty` + `xterm.js` multi-tab terminal drawer (`⌘J`) with curated Obsidian & Ember ANSI palettes, live in-place font/cursor customization (never kills your running shell), and one-click **Send to Sangi** to pipe terminal errors straight to the agent. |
-| **Safety & Permission Modes** | Cycle **`Ask` → `Plan` → `Auto-edits` → `Bypass`** (`⇧Tab`) to control interactive tool confirmations. Includes image paste/drag-and-drop (`⌘V`), `@file` fuzzy mentions, `/` live `omp` slash commands, `!bash` inline execution, and `⌥Enter` follow-up queuing. |
+| **Safety & Permission Modes** | Cycle **`Ask` → `Plan` → `Auto-edits` → `Bypass`** (`⇧Tab`) to decide what runs without asking: `Ask` confirms every tool that needs approval, `Plan` uses `omp`'s native plan mode, and `Auto-edits` accepts file edits inside the workspace only. Includes image paste/drag-and-drop (`⌘V`), `@file` fuzzy mentions, `/` live `omp` slash commands, `!bash` inline execution, and `⌥Enter` follow-up queuing. |
+| **Model Picker** | Search every model your providers offer, with recent models first, provider groups, context windows, and `omp` role tags. Star a model to start new sessions on it. |
+| **In-App Updates** | Shows when a new version of Sangi-omp or the `omp` CLI is available, with an **Update** button for each. |
 | **MCP, Skills & Rules Manager** | Unified **Settings (`⌘,`)** with project/user/Claude MCP server CRUD & `/mcp reload`, inline `AGENTS.md` & `CLAUDE.md` editor, `SKILL.md` browser & generator, reusable prompt workflows, and session import (`--from-claude`, `--from-codex`, `--from-agy`). |
 
 ---
@@ -108,6 +110,17 @@ Or grab the prebuilt installer directly from **[GitHub Releases](https://github.
 
 > **macOS unsigned app note:** If you download the `.dmg` manually and Gatekeeper warns about an unidentified developer, run `xattr -cr /Applications/Sangi-omp.app` once after dragging it to `/Applications` (the one-line installer handles this automatically).
 
+### Updating
+
+Sangi-omp checks for new versions of itself and the `omp` CLI at startup and every six hours. When one is available, an **Update available** card appears in the sidebar; nothing is installed until you choose **Update**. Open **Settings → Updates** to check on demand or turn automatic checks off.
+
+- **`omp` CLI:** updated with its own `omp update`.
+- **Windows:** downloads and opens the new installer, and closes Sangi-omp.
+- **macOS (in `/Applications`) and Linux AppImage:** installs the new version, then offers a restart.
+- **Linux `.deb` / `.rpm`:** download the new package from [GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest).
+
+> Version 0.1.1 and earlier have no updater, so install 0.2.0 once using any method above.
+
 ---
 
 ## 🚀 Build from Source
@@ -140,13 +153,13 @@ bun run tauri:build
 ### Run Unit & Live `omp` Integration Tests
 
 ```bash
-# TypeScript frontend tests (27 tests, 212 assertions)
+# TypeScript frontend tests (57 tests)
 bun test
 
 # Typecheck + production bundle
 bun run build
 
-# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test (22 tests)
+# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test (29 tests)
 cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
 

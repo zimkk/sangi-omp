@@ -1,4 +1,4 @@
-import type { ChatEntry, PermissionMode, ToolCallItem } from "../types/omp";
+import type { ChatEntry, PermissionMode, QueuedPrompt, ToolCallItem } from "../types/omp";
 
 function makeId(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -37,6 +37,50 @@ export function extractThinking(content: unknown): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+/** Milliseconds omp recorded for the message's thinking blocks, if it recorded any. */
+export function extractThinkingDuration(content: unknown): number | undefined {
+  if (!Array.isArray(content)) return undefined;
+  let total = 0;
+  for (const block of content) {
+    const b = block as Record<string, unknown> | null;
+    if (b && b.type === "thinking" && typeof b.duration === "number") total += b.duration;
+  }
+  return total > 0 ? total : undefined;
+}
+
+export function extractImages(content: unknown): Array<{ name: string; dataUrl: string }> {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block, i) => {
+    const b = block as Record<string, unknown> | null;
+    if (!b || b.type !== "image" || typeof b.data !== "string") return [];
+    const mime = typeof b.mimeType === "string" ? b.mimeType : "image/png";
+    return [{ name: `image ${i + 1}`, dataUrl: `data:${mime};base64,${b.data}` }];
+  });
+}
+
+/** Turns a failed or interrupted assistant message into text for the chat, else null. */
+export function describeStop(
+  msg: Record<string, unknown>
+): { text: string; level: "info" | "error" } | null {
+  if (msg.stopReason === "aborted") return { text: "Interrupted", level: "info" };
+  if (msg.stopReason !== "error") return null;
+  const raw = typeof msg.errorMessage === "string" ? msg.errorMessage : "";
+  // Provider errors arrive as `401 {"type":"error","error":{"message":"…"}}`
+  const m = raw.match(/^(\d{3})\s+(\{[\s\S]*\})$/);
+  if (m) {
+    try {
+      const body = JSON.parse(m[2]) as { error?: { message?: unknown }; message?: unknown };
+      const inner = body.error?.message ?? body.message;
+      if (typeof inner === "string" && inner) {
+        return { text: `Model request failed (${m[1]}): ${inner}`, level: "error" };
+      }
+    } catch {
+      // fall through to the raw text
+    }
+  }
+  return { text: `Model request failed: ${raw || "unknown error"}`, level: "error" };
 }
 
 export function looksLikeDiff(text: string): boolean {
@@ -102,10 +146,38 @@ export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
     const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
 
     if (role === "user") {
+      if (msg.attribution !== undefined && msg.attribution !== "user") continue;
       const text = extractText(msg.content);
-      if (text.trim()) {
-        entries.push({ id: makeId("u"), kind: "user", text, timestamp: ts });
+      const images = extractImages(msg.content);
+      if (text.trim() || images.length > 0) {
+        entries.push({
+          id: makeId("u"),
+          kind: "user",
+          text,
+          images: images.length > 0 ? images : undefined,
+          checkpointId: makeId("cp"),
+          timestamp: ts,
+        });
       }
+    } else if (role === "bashExecution") {
+      const code = typeof msg.exitCode === "number" ? msg.exitCode : 0;
+      entries.push(
+        {
+          id: makeId("u"),
+          kind: "user",
+          text: `!${String(msg.command ?? "")}`,
+          local: true,
+          timestamp: ts,
+        },
+        {
+          id: makeId("bashout"),
+          kind: "command_output",
+          command: `bash (exit ${code})`,
+          text: String(msg.output ?? "") || "(no output)",
+          isError: code !== 0,
+          timestamp: ts,
+        }
+      );
     } else if (role === "assistant") {
       const text = extractText(msg.content);
       const thinking = extractThinking(msg.content);
@@ -131,12 +203,21 @@ export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
         }
       }
 
+      const stop = describeStop(msg);
+      if (!text && !thinking && toolCalls.length === 0) {
+        if (stop) {
+          entries.push({ id: makeId("n"), kind: "system_notice", ...stop, timestamp: ts });
+        }
+        continue;
+      }
+
       const entryIdx = entries.length;
       entries.push({
         id: makeId("a"),
         kind: "assistant",
         text,
         thinking,
+        thinkingDurationMs: extractThinkingDuration(msg.content),
         toolCalls,
         isStreaming: false,
         modelName: typeof msg.model === "string" ? msg.model : undefined,
@@ -145,6 +226,9 @@ export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
       toolCalls.forEach((tc, toolIdx) => {
         toolIndex.set(tc.id, { entryIdx, toolIdx });
       });
+      if (stop) {
+        entries.push({ id: makeId("n"), kind: "system_notice", ...stop, timestamp: ts });
+      }
     } else if (role === "toolResult" || role === "tool") {
       const tid = String(msg.toolCallId ?? msg.tool_use_id ?? "");
       const loc = toolIndex.get(tid);
@@ -165,21 +249,94 @@ export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
   return entries;
 }
 
-export function shouldAutoApproveConfirm(
+export interface ToolApproval {
+  tool: string;
+  /** Path or command omp shows under the tool name, when it shows one. */
+  target: string | null;
+}
+
+/**
+ * Reads an omp tool approval ("Allow tool: write\nPath: a.txt\nContent:\n…").
+ * Other approvals, such as accepting a plan, return null: those are the user's to answer.
+ */
+export function parseToolApproval(raw: Record<string, unknown>): ToolApproval | null {
+  if (raw.method !== "select" || raw.approval !== true || typeof raw.title !== "string") {
+    return null;
+  }
+  const [first, second = ""] = raw.title.split("\n");
+  const m = first.match(/^Allow tool: (\S+)/);
+  if (!m) return null;
+  // Only the line right under the tool name is omp's; later lines hold file content.
+  const target = second.match(/^(?:Path|File|Command): (.+)$/);
+  return { tool: m[1], target: target ? target[1].trim() : null };
+}
+
+function isInsideWorkspace(path: string, cwd: string): boolean {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const target = norm(path);
+  if (!target || target.split("/").includes("..") || /^~|^[a-z][a-z0-9+.-]+:\/\//i.test(target)) {
+    return false;
+  }
+  if (!/^(?:\/|[a-z]:)/i.test(target)) return true;
+  const root = norm(cwd);
+  if (!root) return false;
+  const windows = /^[a-z]:/i.test(root);
+  const a = windows ? target.toLowerCase() : target;
+  const b = windows ? root.toLowerCase() : root;
+  return a.startsWith(`${b}/`);
+}
+
+const FILE_EDIT_TOOLS = new Set(["write", "edit", "ast_edit"]);
+
+/**
+ * The option to answer an omp tool approval with on the user's behalf, or null to ask them.
+ * Bypass accepts every tool; Auto-edits accepts file edits inside the workspace only.
+ */
+export function autoApprovalValue(
   mode: PermissionMode,
-  title?: string,
-  message?: string
-): boolean {
-  if (mode === "yolo") return true;
-  if (mode !== "auto_edits") return false;
-  const desc = `${title ?? ""} ${message ?? ""}`.toLowerCase();
-  return (
-    desc.includes("edit") ||
-    desc.includes("write") ||
-    desc.includes("file") ||
-    desc.includes("patch") ||
-    desc.includes("create")
-  );
+  raw: Record<string, unknown>,
+  cwd: string
+): string | null {
+  if (mode !== "yolo" && mode !== "auto_edits") return null;
+  const approval = parseToolApproval(raw);
+  if (!approval) return null;
+  if (!Array.isArray(raw.options) || !raw.options.includes("Approve")) return null;
+  if (mode === "yolo") return "Approve";
+  return FILE_EDIT_TOOLS.has(approval.tool) &&
+    approval.target !== null &&
+    isInsideWorkspace(approval.target, cwd)
+    ? "Approve"
+    : null;
+}
+
+/** Queued messages as omp reports them in `queue_update` and `get_state`. */
+export function parseQueuedMessages(source: unknown): QueuedPrompt[] {
+  if (!source || typeof source !== "object") return [];
+  const q = source as Record<string, unknown>;
+  const read = (list: unknown, queue: QueuedPrompt["queue"]) =>
+    (Array.isArray(list) ? list : [])
+      .filter((t): t is string => typeof t === "string")
+      .map((text, i) => ({ id: `${queue}-${i}-${text.slice(0, 24)}`, text, queue }));
+  return [...read(q.steering, "steering"), ...read(q.followUp, "followUp")];
+}
+
+/**
+ * Finds omp's session entry for the user message being rewound to. `sent` are the texts of
+ * the chat's user messages that reached the model and `index` the one to rewind to.
+ */
+export function findBranchEntry(
+  sent: string[],
+  index: number,
+  branchMessages: Array<{ entryId: string; text: string }>
+): string | null {
+  const text = sent[index]?.trim();
+  if (text === undefined) return null;
+  // Same history on both sides: position identifies it, even when omp expanded the text.
+  if (branchMessages.length === sent.length) return branchMessages[index].entryId;
+  // Otherwise count identical messages from the end, which compaction leaves alone.
+  const later = sent.slice(index + 1).filter((t) => t.trim() === text).length;
+  const matches = branchMessages.filter((m) => m.text.trim() === text);
+  return matches[matches.length - 1 - later]?.entryId ?? null;
 }
 
 export function detectSlashQuery(draft: string): string | null {

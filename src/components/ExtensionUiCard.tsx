@@ -1,6 +1,170 @@
-import React, { useState } from "react";
-import { Check, ShieldAlert, X } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Check, MessageCircleQuestion, ShieldAlert, X } from "lucide-react";
+import { prepareAskHtml, readAskForm } from "../lib/askForm";
+import { parseToolApproval } from "../lib/ompProtocol";
+import { MarkdownView } from "./MarkdownView";
 import type { ExtensionUiRequest } from "../types/omp";
+
+const CARD =
+  "my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm";
+const PRIMARY_BUTTON =
+  "inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50";
+const SECONDARY_BUTTON =
+  "inline-flex items-center gap-1.5 rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50";
+
+interface CardProps {
+  request: ExtensionUiRequest;
+  submitting: boolean;
+  onSubmit: (payload: Record<string, unknown>) => Promise<void>;
+}
+
+/** A tool call or a plan waiting for the user's OK, with one button per answer omp takes. */
+function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
+  const tool = parseToolApproval(request.raw);
+  const [heading, ...rest] = (request.title ?? "").split("\n");
+  const body = rest.join("\n").trim();
+  const options = (request.options ?? []).map((o) => (typeof o === "string" ? o : o.value));
+
+  return (
+    <div className={CARD}>
+      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+        <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--status-amber)]" />
+        {tool ? (
+          <span>
+            Allow <code className="font-mono text-[12.5px]">{tool.tool}</code>?
+          </span>
+        ) : (
+          <span>{heading}</span>
+        )}
+      </div>
+      <div className="flex flex-col gap-3 p-4">
+        {body &&
+          (tool ? (
+            <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+              {body}
+            </pre>
+          ) : (
+            <div className="max-h-96 overflow-y-auto">
+              <MarkdownView content={body} />
+            </div>
+          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {options.map((value, i) => (
+            <button
+              key={value}
+              type="button"
+              disabled={submitting}
+              onClick={() => void onSubmit({ value })}
+              className={i === 0 ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            >
+              {value}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AskQuestion {
+  id: string;
+  question: string;
+  options: Array<{ label: string; description?: string }>;
+  multi?: boolean;
+}
+
+/** Several multiple-choice questions at once, each with room for the user's own answer. */
+function QuestionsCard({ request, submitting, onSubmit }: CardProps) {
+  const questions = (
+    Array.isArray(request.raw.questions) ? request.raw.questions : []
+  ) as AskQuestion[];
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [custom, setCustom] = useState<Record<string, string>>({});
+
+  const toggle = (q: AskQuestion, label: string) =>
+    setPicked((cur) => {
+      const mine = cur[q.id] ?? [];
+      const next = mine.includes(label)
+        ? mine.filter((l) => l !== label)
+        : q.multi
+          ? [...mine, label]
+          : [label];
+      return { ...cur, [q.id]: next };
+    });
+
+  const answers = questions.map((q) => {
+    const customInput = custom[q.id]?.trim() || undefined;
+    return {
+      id: q.id,
+      // One answer only for single-choice questions: what the user typed wins
+      selectedOptions: customInput && !q.multi ? [] : (picked[q.id] ?? []),
+      customInput,
+    };
+  });
+  const complete = answers.every((a) => a.selectedOptions.length > 0 || a.customInput);
+
+  return (
+    <div className={CARD}>
+      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+        <MessageCircleQuestion className="h-4 w-4 shrink-0" style={{ color: "var(--brand)" }} />
+        {request.title || "omp has a question"}
+      </div>
+      <div className="space-y-4 p-4">
+        {questions.map((q) => (
+          <div key={q.id} className="space-y-1.5">
+            <div className="text-[13px] font-medium text-[var(--text-primary)]">{q.question}</div>
+            {q.options.map((o) => {
+              const active = (picked[q.id] ?? []).includes(o.label) && (q.multi || !custom[q.id]?.trim());
+              return (
+                <button
+                  key={o.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggle(q, o.label)}
+                  className={`flex w-full flex-col rounded-lg border px-3 py-2 text-left transition ${
+                    active
+                      ? "border-[var(--accent-bg)] bg-[var(--bg-surface-hover)]"
+                      : "border-[var(--border-subtle)] hover:border-[var(--border-default)]"
+                  }`}
+                >
+                  <span className="text-[13px] text-[var(--text-primary)]">{o.label}</span>
+                  {o.description && (
+                    <span className="text-[11.5px] text-[var(--text-muted)]">{o.description}</span>
+                  )}
+                </button>
+              );
+            })}
+            <input
+              type="text"
+              value={custom[q.id] ?? ""}
+              onChange={(e) => setCustom((cur) => ({ ...cur, [q.id]: e.target.value }))}
+              placeholder="Other…"
+              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+            />
+          </div>
+        ))}
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void onSubmit({ cancelled: true })}
+            className={SECONDARY_BUTTON}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={submitting || !complete}
+            onClick={() => void onSubmit({ answers })}
+            className={PRIMARY_BUTTON}
+          >
+            Submit
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface ExtensionUiCardProps {
   request: ExtensionUiRequest;
@@ -25,34 +189,39 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
     }
   };
 
-  // Handle omp `ask` HTML form requests cleanly with native DOM form data extraction
+  // Kept as one object: a new one on each render would make React reset the form's answers
+  const askInnerHtml = useMemo(
+    () => (request.html ? { __html: prepareAskHtml(request.html) } : null),
+    [request.html]
+  );
+
+  if (request.raw.approval === true && request.options?.length) {
+    return <ApprovalCard request={request} submitting={submitting} onSubmit={submit} />;
+  }
+  if (request.method === "ask") {
+    return <QuestionsCard request={request} submitting={submitting} onSubmit={submit} />;
+  }
+
   const handleHtmlFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const data: Record<string, unknown> = {};
-    for (const [k, v] of formData.entries()) {
-      if (k in data) {
-        const existing = data[k];
-        data[k] = Array.isArray(existing) ? [...existing, v] : [existing, v];
-      } else {
-        data[k] = v;
-      }
-    }
-    void submit({ data, value: JSON.stringify(data) });
+    void submit({ data: readAskForm(e.currentTarget) });
   };
+
+  const isQuestion = request.method !== "confirm";
 
   return (
     <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm">
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 text-[var(--status-amber)]" />
-          <span className="text-[13px] font-medium text-[var(--text-primary)]">
-            {request.title || `Action required (${request.method})`}
+          {isQuestion ? (
+            <MessageCircleQuestion className="h-4 w-4 shrink-0" style={{ color: "var(--brand)" }} />
+          ) : (
+            <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--status-amber)]" />
+          )}
+          <span className="text-[13px] font-medium whitespace-pre-wrap text-[var(--text-primary)]">
+            {request.title || (isQuestion ? "omp has a question" : "Confirm")}
           </span>
         </div>
-        <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-          rpc-ui · {request.method}
-        </span>
       </div>
 
       <div className="space-y-3 p-4">
@@ -62,11 +231,11 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
           </p>
         )}
 
-        {request.html && (
+        {askInnerHtml && (
           <form onSubmit={handleHtmlFormSubmit} className="space-y-3">
             <div
               className="sangi-prose rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-[13px] [&_fieldset]:my-2 [&_fieldset]:rounded-md [&_fieldset]:border [&_fieldset]:border-[var(--border-subtle)] [&_fieldset]:p-2.5 [&_input[type=text]]:w-full [&_input[type=text]]:rounded [&_input[type=text]]:border [&_input[type=text]]:border-[var(--border-default)] [&_input[type=text]]:bg-[var(--bg-input)] [&_input[type=text]]:px-2.5 [&_input[type=text]]:py-1.5 [&_label]:flex [&_label]:items-center [&_label]:gap-2 [&_label]:py-1 [&_legend]:px-1 [&_legend]:text-xs [&_legend]:font-medium [&_select]:rounded [&_select]:border [&_select]:border-[var(--border-default)] [&_select]:bg-[var(--bg-input)] [&_select]:px-2 [&_select]:py-1 [&_textarea]:w-full [&_textarea]:rounded [&_textarea]:border [&_textarea]:border-[var(--border-default)] [&_textarea]:bg-[var(--bg-input)] [&_textarea]:p-2"
-              dangerouslySetInnerHTML={{ __html: request.html }}
+              dangerouslySetInnerHTML={askInnerHtml}
             />
             <div className="flex items-center justify-end gap-2">
               <button

@@ -6,6 +6,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   noPty: false,
   offline: false,
   profile: "",
+  defaultModel: "",
+  autoCheckUpdates: true,
   smolModel: "",
   slowModel: "",
   planModel: "",

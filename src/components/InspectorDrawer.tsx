@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp, type InspectorTab } from "../store/useAppStore";
+import { shortcut } from "../lib/platform";
 import {
   getGitDiff,
   gitCheckoutBranch,
@@ -318,7 +319,7 @@ export function InspectorDrawer() {
           <button
             type="button"
             onClick={() => setInspectorOpen(false)}
-            title="Close inspector (⌘I)"
+            title={`Close inspector (${shortcut("⌘I")})`}
             className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.65} />
@@ -430,7 +431,7 @@ export function InspectorDrawer() {
                       void handleCommit();
                     }
                   }}
-                  placeholder="Commit message (⌘Enter)"
+                  placeholder={`Commit message (${shortcut("⌘Enter")})`}
                   className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--border-strong)]"
                 />
                 <div className="mt-1.5 flex items-center gap-1.5">
@@ -947,7 +948,7 @@ export function InspectorDrawer() {
                   { label: "Soft", cmd: "/compact soft" },
                   { label: "Handoff", cmd: "/compact handoff" },
                   { label: "Shake", cmd: "/compact shake" },
-                  { label: "Spotlight", cmd: "/compact spotlight" },
+                  { label: "Snapcompact", cmd: "/compact snapcompact" },
                 ].map((c) => (
                   <button
                     key={c.cmd}

@@ -24,12 +24,17 @@ import {
 } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
 import { DEFAULT_SETTINGS, mergeAppSettings } from "../lib/brandThemes";
+import { modelSelector } from "../lib/modelPicker";
 import {
+  autoApprovalValue,
+  describeStop,
   extractText,
   extractThinking,
+  extractThinkingDuration,
   extractToolOutputAndDiff,
+  findBranchEntry,
   hydrateHistoryMessages,
-  shouldAutoApproveConfirm,
+  parseQueuedMessages,
 } from "../lib/ompProtocol";
 import type {
   AppSettings,
@@ -38,6 +43,7 @@ import type {
   GitStatusResult,
   ImageAttachment,
   ModelInfo,
+  ModelPickerRow,
   OmpDetectResult,
   OmpSessionState,
   PermissionMode,
@@ -114,6 +120,54 @@ function makeId(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+type AssistantEntry = Extract<ChatEntry, { kind: "assistant" }>;
+type UserEntry = Extract<ChatEntry, { kind: "user" }>;
+
+const isSentToModel = (e: ChatEntry): e is UserEntry => e.kind === "user" && !e.local;
+
+/** Returns a copy of the entries with the running assistant message replaced, adding one if needed. */
+function patchStreamingEntry(
+  entries: ChatEntry[],
+  patch: (cur: AssistantEntry) => AssistantEntry
+): ChatEntry[] {
+  const list = [...entries];
+  let idx = list.length - 1;
+  while (idx >= 0) {
+    const e = list[idx];
+    if (e.kind === "assistant" && e.isStreaming) break;
+    idx--;
+  }
+  if (idx < 0) {
+    list.push({
+      id: makeId("a"),
+      kind: "assistant",
+      text: "",
+      thinking: "",
+      toolCalls: [],
+      isStreaming: true,
+      timestamp: Date.now(),
+    });
+    idx = list.length - 1;
+  }
+  list[idx] = patch(list[idx] as AssistantEntry);
+  return list;
+}
+
+/** Ends running messages and drops the ones that never produced anything. */
+function finishStreamingEntries(entries: ChatEntry[]): ChatEntry[] {
+  return entries.flatMap((entry): ChatEntry[] => {
+    if (entry.kind !== "assistant" || !entry.isStreaming) return [entry];
+    if (!entry.text && !entry.thinking && entry.toolCalls.length === 0) return [];
+    return [{ ...entry, isStreaming: false }];
+  });
+}
+
+function notice(text: string, level: "info" | "warn" | "error"): ChatEntry {
+  return { id: makeId("n"), kind: "system_notice", text, level, timestamp: Date.now() };
+}
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 function createEmptyTab(
   cwd: string,
   title = "New session",
@@ -130,12 +184,14 @@ function createEmptyTab(
     ompState: {},
     sessionStats: null,
     availableModels: [],
+    modelRows: [],
+    recentModelCount: 0,
+    switchingModel: null,
     availableCommands: [],
     todoPhases: [],
     gitStatus: EMPTY_GIT,
     entries: [],
     pendingUiRequests: [],
-    checkpoints: [],
     queuedPrompts: [],
     permissionMode,
     rpcLog: [],
@@ -149,7 +205,8 @@ export type SettingsSection =
   | "terminal"
   | "accounts"
   | "tools"
-  | "harness";
+  | "harness"
+  | "updates";
 
 export interface AppContextValue {
   theme: "dark" | "light";
@@ -212,6 +269,9 @@ export interface AppContextValue {
   ompState: OmpSessionState;
   sessionStats: SessionStats | null;
   availableModels: ModelInfo[];
+  modelRows: ModelPickerRow[];
+  recentModelCount: number;
+  switchingModel: string | null;
   availableCommands: SlashCommand[];
   todoPhases: TodoPhase[];
   gitStatus: GitStatusResult;
@@ -235,12 +295,16 @@ export interface AppContextValue {
   startFreshSession: (cwdOverride?: string) => Promise<void>;
   resumeSavedSession: (session: SavedSessionSummary, inNewTab?: boolean) => Promise<void>;
   importExternalSession: (source: "claude" | "codex" | "agy") => Promise<void>;
-  reconnectOmp: () => Promise<void>;
+  /** Restarts omp on the same conversation, optionally on another "provider/model". */
+  reconnectOmp: (opts?: { model?: string }) => Promise<void>;
+  /** Moves idle sessions to a newly installed omp. Resolves to how many are still running. */
+  restartIdleSessions: () => Promise<number>;
+  /** Resolves to false when the message could not be handed to omp. */
   sendPrompt: (
     message: string,
     mode?: "prompt" | "steer" | "follow_up",
     images?: ImageAttachment[]
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   removeQueuedPrompt: (id: string) => void;
   abortTurn: () => Promise<void>;
   selectModel: (provider: string, modelId: string) => Promise<void>;
@@ -338,15 +402,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   settingsRef.current = settings;
 
   const thinkingStartMap = useRef<Map<string, number>>(new Map());
+  const pendingRpc = useRef<
+    Map<string, { tabId: string; resolve: (data: unknown) => void; reject: (e: Error) => void }>
+  >(new Map());
+  const sendChains = useRef<Map<string, Promise<void>>>(new Map());
+  const syncTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  /** Tabs with a `/plan` command in flight: their reported plan state is not settled yet. */
+  const planSwitches = useRef<Map<string, number>>(new Map());
+  /** The mode each tab returns to when omp leaves plan mode. */
+  const modeBeforePlan = useRef<Map<string, PermissionMode>>(new Map());
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId]
   );
 
+  const checkpoints = useMemo<SessionCheckpoint[]>(
+    () =>
+      activeTab.entries
+        .filter(isSentToModel)
+        .filter((e) => e.checkpointId)
+        .map((e, i) => ({
+          id: e.checkpointId!,
+          turnIndex: i + 1,
+          label: e.text.slice(0, 72) || "(image)",
+          timestamp: e.timestamp,
+        })),
+    [activeTab.entries]
+  );
+
   const updateTab = useCallback((tabId: string, updater: (t: SessionTab) => SessionTab) => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
   }, []);
+
+  const addNotice = useCallback(
+    (tabId: string, text: string, level: "info" | "warn" | "error") => {
+      updateTab(tabId, (t) => ({ ...t, entries: [...t.entries, notice(text, level)] }));
+    },
+    [updateTab]
+  );
 
   useEffect(() => {
     const resolveTheme = (): "dark" | "light" => {
@@ -413,11 +507,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const sendRawRpc = useCallback(
     async (tabId: string, payload: Record<string, unknown>) => {
-      appendLog(tabId, "out", String(payload.type ?? "rpc"), JSON.stringify(payload));
-      await ompSendRpc(tabId, payload);
+      appendLog(tabId, "out", String(payload.type ?? "rpc"), JSON.stringify(payload).slice(0, 2000));
+      // omp runs input in arrival order ("/plan off", then a prompt), and separate IPC calls
+      // can overtake each other, so each tab sends one at a time.
+      const previous = sendChains.current.get(tabId) ?? Promise.resolve();
+      const sent = previous.catch(() => {}).then(() => ompSendRpc(tabId, payload));
+      sendChains.current.set(tabId, sent);
+      await sent;
     },
     [appendLog]
   );
+
+  /** Sends a command and waits for omp's response to it. Rejects with omp's error text. */
+  const requestRpc = useCallback(
+    <T,>(tabId: string, payload: Record<string, unknown>, timeoutMs = 30_000): Promise<T> => {
+      const id = makeId("rq");
+      return new Promise<T>((resolve, reject) => {
+        const timer =
+          timeoutMs > 0
+            ? setTimeout(() => {
+                pendingRpc.current.delete(id);
+                reject(new Error(`omp did not answer ${String(payload.type)} in time`));
+              }, timeoutMs)
+            : undefined;
+        pendingRpc.current.set(id, {
+          tabId,
+          resolve: (data) => {
+            clearTimeout(timer);
+            resolve(data as T);
+          },
+          reject: (e) => {
+            clearTimeout(timer);
+            reject(e);
+          },
+        });
+        sendRawRpc(tabId, { ...payload, id }).catch((err) => {
+          const waiting = pendingRpc.current.get(id);
+          pendingRpc.current.delete(id);
+          waiting?.reject(new Error(errorText(err)));
+        });
+      });
+    },
+    [sendRawRpc]
+  );
+
+  const rejectPendingRpc = useCallback((tabId: string, reason: string) => {
+    for (const [id, waiting] of pendingRpc.current) {
+      if (waiting.tabId !== tabId) continue;
+      pendingRpc.current.delete(id);
+      waiting.reject(new Error(reason));
+    }
+  }, []);
 
   const refreshGitForTab = useCallback(
     async (tabId: string, cwdOverride?: string) => {
@@ -436,14 +576,95 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const requestSyncState = useCallback(
     async (tabId: string) => {
+      const [state, stats] = await Promise.allSettled([
+        requestRpc<OmpSessionState>(tabId, { type: "get_state" }),
+        requestRpc<SessionStats>(tabId, { type: "get_session_stats" }),
+      ]);
+      updateTab(tabId, (t) => {
+        const next = { ...t };
+        if (stats.status === "fulfilled" && stats.value) next.sessionStats = stats.value;
+        if (state.status !== "fulfilled" || !state.value) return next;
+        const s = state.value;
+        next.ompState = s;
+        next.title = s.sessionName?.trim() || t.title;
+        next.queuedPrompts = parseQueuedMessages(
+          (s as unknown as Record<string, unknown>).queuedMessages
+        );
+        if (Array.isArray(s.todoPhases)) next.todoPhases = s.todoPhases;
+        // omp leaves plan mode by itself once a plan is approved, and `/plan` can be typed.
+        if (typeof s.planModeEnabled === "boolean" && !planSwitches.current.get(tabId)) {
+          if (s.planModeEnabled) next.permissionMode = "plan";
+          else if (t.permissionMode === "plan") {
+            next.permissionMode = modeBeforePlan.current.get(tabId) ?? "ask";
+          }
+        }
+        return next;
+      });
+    },
+    [requestRpc, updateTab]
+  );
+
+  /** Coalesces the bursts of change events omp sends around a switch into one refresh. */
+  const scheduleSync = useCallback(
+    (tabId: string) => {
+      clearTimeout(syncTimers.current.get(tabId));
+      syncTimers.current.set(
+        tabId,
+        setTimeout(() => {
+          syncTimers.current.delete(tabId);
+          void requestSyncState(tabId);
+        }, 60)
+      );
+    },
+    [requestSyncState]
+  );
+
+  const refreshModels = useCallback(
+    async (tabId: string, includeCatalog = false) => {
+      const [picker, catalog] = await Promise.allSettled([
+        // Missing before omp 19.8: the picker then falls back to the plain catalog
+        requestRpc<{ rows?: ModelPickerRow[]; recent?: number }>(tabId, {
+          type: "get_model_picker",
+          limit: 2000,
+        }),
+        includeCatalog
+          ? requestRpc<{ models?: ModelInfo[] }>(tabId, { type: "get_available_models" })
+          : Promise.resolve(null),
+      ]);
+      updateTab(tabId, (t) => ({
+        ...t,
+        ...(picker.status === "fulfilled" && Array.isArray(picker.value?.rows)
+          ? { modelRows: picker.value.rows, recentModelCount: picker.value.recent ?? 0 }
+          : {}),
+        ...(catalog.status === "fulfilled" && Array.isArray(catalog.value?.models)
+          ? { availableModels: catalog.value.models }
+          : {}),
+      }));
+    },
+    [requestRpc, updateTab]
+  );
+
+  const loadHistory = useCallback(
+    async (tabId: string) => {
+      const data = await requestRpc<{ messages?: unknown[] }>(tabId, { type: "get_messages" });
+      return hydrateHistoryMessages(data?.messages ?? []);
+    },
+    [requestRpc]
+  );
+
+  const setOmpPlanMode = useCallback(
+    async (tabId: string, enabled: boolean) => {
+      planSwitches.current.set(tabId, (planSwitches.current.get(tabId) ?? 0) + 1);
       try {
-        await sendRawRpc(tabId, { id: makeId("state"), type: "get_state" });
-        await sendRawRpc(tabId, { id: makeId("stats"), type: "get_session_stats" });
-      } catch {
-        // ignore if disconnected
+        await requestRpc(tabId, { type: "prompt", message: `/plan ${enabled ? "on" : "off"}` });
+      } catch (err) {
+        addNotice(tabId, `Could not turn plan mode ${enabled ? "on" : "off"}: ${errorText(err)}`, "error");
+      } finally {
+        planSwitches.current.set(tabId, (planSwitches.current.get(tabId) ?? 1) - 1);
+        scheduleSync(tabId);
       }
     },
-    [sendRawRpc]
+    [addNotice, requestRpc, scheduleSync]
   );
 
   const eventsReadyRef = useRef<Promise<void>>(Promise.resolve());
@@ -452,8 +673,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (
       tabId: string,
       cwd: string,
-      opts?: { resumePath?: string; importFrom?: "claude" | "codex" | "agy" }
+      opts?: {
+        resumePath?: string;
+        importFrom?: "claude" | "codex" | "agy";
+        model?: string;
+        thinking?: string;
+      }
     ) => {
+      rejectPendingRpc(tabId, "omp was restarted");
       updateTab(tabId, (t) => ({
         ...t,
         cwd,
@@ -461,26 +688,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         connectionError: null,
         pendingUiRequests: [],
         todoPhases: [],
+        queuedPrompts: [],
+        switchingModel: null,
+        ompState: { ...t.ompState, isStreaming: false, isCompacting: false },
+        entries: finishStreamingEntries(t.entries),
       }));
 
       try {
         // Ensure Tauri `omp-event` listeners are attached before spawning `omp`
         await eventsReadyRef.current;
         const s = settingsRef.current;
+        // A saved conversation carries its own model and effort: the defaults are for new ones
+        const fresh = !opts?.resumePath && !opts?.importFrom;
         const detect = await ompStartSession({
           instanceId: tabId,
           cwd,
           ompPath: s.ompPath || undefined,
           resume: opts?.resumePath,
+          model: opts?.model ?? ((fresh && s.defaultModel) || undefined),
           smol: s.smolModel || undefined,
           slow: s.slowModel || undefined,
           plan: s.planModel || undefined,
           preset: s.preset || undefined,
-          thinking: s.defaultThinking || undefined,
+          thinking: opts?.thinking ?? ((fresh && s.defaultThinking) || undefined),
           noLsp: s.noLsp,
           noPty: s.noPty,
           offline: s.offline,
           profile: s.profile || undefined,
+          // omp's own default runs every tool unasked. It asks for each one here, and the
+          // tab's permission mode decides which requests reach the user.
+          approvalMode: "always-ask",
           importFrom: opts?.importFrom,
           extraEnv: parseExtraEnv(s.extraEnvText),
         });
@@ -495,7 +732,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }));
       }
     },
-    [refreshGitForTab, updateTab]
+    [refreshGitForTab, rejectPendingRpc, updateTab]
   );
 
   // Subscribe to ALL concurrent omp instances via instanceId routing
@@ -516,9 +753,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         const ev = env.event;
         const type = String(ev.type ?? "");
-        const rawStr = JSON.stringify(ev);
         if (type !== "message_update") {
-          appendLog(tabId, "in", type || "event", rawStr.slice(0, 2000));
+          appendLog(tabId, "in", type || "event", JSON.stringify(ev).slice(0, 2000));
         }
 
         if (type === "ready") {
@@ -527,10 +763,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             connectionStatus: "ready",
             connectionError: null,
           }));
-          void sendRawRpc(tabId, { id: makeId("state"), type: "get_state" });
-          void sendRawRpc(tabId, { id: makeId("models"), type: "get_available_models" });
-          void sendRawRpc(tabId, { id: makeId("stats"), type: "get_session_stats" });
-          void sendRawRpc(tabId, { id: makeId("msgs"), type: "get_messages" });
+          // Deltas are all the chat reads; full snapshots resend the whole message each token
+          requestRpc(tabId, {
+            type: "set_event_filter",
+            events: null,
+            messageUpdates: "delta",
+          }).catch(() => {});
+          if (tabSnapshot.permissionMode === "plan") void setOmpPlanMode(tabId, true);
+          else void requestSyncState(tabId);
+          void refreshModels(tabId, true);
+          loadHistory(tabId)
+            .then((hydrated) => {
+              if (hydrated.length === 0) return;
+              const firstUser = hydrated.find(isSentToModel);
+              updateTab(tabId, (t) => ({
+                ...t,
+                // A prompt sent while the history was loading stays below it
+                entries: [
+                  ...hydrated,
+                  ...t.entries.filter((e) => e.kind === "user" && e.awaitingEcho),
+                ],
+                title:
+                  t.title === "New session" && firstUser ? firstUser.text.slice(0, 64) : t.title,
+              }));
+            })
+            .catch((err) => addNotice(tabId, `Could not load history: ${errorText(err)}`, "error"));
+          return;
+        }
+
+        if (type === "queue_update") {
+          updateTab(tabId, (t) => ({ ...t, queuedPrompts: parseQueuedMessages(ev) }));
+          return;
+        }
+
+        if (type === "model_changed" || type === "config_update") {
+          scheduleSync(tabId);
+          void refreshModels(tabId);
+          return;
+        }
+
+        if (type === "thinking_level_changed") {
+          const level = typeof ev.thinkingLevel === "string" ? ev.thinkingLevel : undefined;
+          updateTab(tabId, (t) => ({
+            ...t,
+            ompState: {
+              ...t.ompState,
+              thinkingLevel: level,
+              configuredThinkingLevel:
+                typeof ev.configured === "string" ? ev.configured : level,
+            },
+          }));
+          return;
+        }
+
+        if (type === "session_info_update") {
+          if (typeof ev.title === "string" && ev.title.trim()) {
+            const title = ev.title.trim();
+            updateTab(tabId, (t) => ({ ...t, title }));
+          }
           return;
         }
 
@@ -544,6 +834,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (type === "command_output") {
           const text = String(ev.text ?? ev.output ?? "");
+          // The mode button already shows what this confirms
+          if (planSwitches.current.get(tabId) && /^Plan mode (on|off)\.$/.test(text.trim())) return;
           if (text.trim()) {
             updateTab(tabId, (t) => ({
               ...t,
@@ -568,72 +860,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const success = Boolean(ev.success);
           const data = ev.data as Record<string, unknown> | undefined;
 
-          if (!success && typeof ev.error === "string") {
-            updateTab(tabId, (t) => ({
-              ...t,
-              entries: [
-                ...t.entries,
-                {
-                  id: makeId("err"),
-                  kind: "system_notice",
-                  text: `${command}: ${ev.error}`,
-                  level: "error",
-                  timestamp: Date.now(),
-                },
-              ],
-            }));
+          const waiting = pendingRpc.current.get(String(ev.id ?? ""));
+          if (waiting) {
+            pendingRpc.current.delete(String(ev.id));
+            if (success) waiting.resolve(ev.data);
+            else waiting.reject(new Error(String(ev.error ?? `${command} failed`)));
             return;
           }
 
-          if (command === "get_state" && data) {
-            const stateData = data as unknown as OmpSessionState;
-            const sessionName =
-              typeof stateData.sessionName === "string" && stateData.sessionName.trim()
-                ? stateData.sessionName.trim()
-                : null;
-            updateTab(tabId, (t) => ({
-              ...t,
-              ompState: stateData,
-              title: sessionName ?? t.title,
-              todoPhases: Array.isArray(stateData.todoPhases)
-                ? stateData.todoPhases
-                : t.todoPhases,
-            }));
-          } else if (command === "get_available_models" && data) {
-            const list = Array.isArray(data.models) ? (data.models as ModelInfo[]) : [];
-            updateTab(tabId, (t) => ({ ...t, availableModels: list }));
-          } else if (command === "get_session_stats" && data) {
-            updateTab(tabId, (t) => ({
-              ...t,
-              sessionStats: data as unknown as SessionStats,
-            }));
-          } else if (command === "get_messages" && data && Array.isArray(data.messages)) {
-            if (data.messages.length > 0) {
-              const hydrated = hydrateHistoryMessages(data.messages);
-              const firstUser = hydrated.find((e) => e.kind === "user");
-              updateTab(tabId, (t) => ({
-                ...t,
-                entries: hydrated,
-                title:
-                  t.title === "New session" && firstUser && firstUser.kind === "user"
-                    ? firstUser.text.slice(0, 64)
-                    : t.title,
-              }));
-            }
-          } else if (command === "set_model" && data) {
-            updateTab(tabId, (t) => ({
-              ...t,
-              ompState: { ...t.ompState, model: data as unknown as ModelInfo },
-            }));
-          } else if (command === "set_thinking_level") {
-            void sendRawRpc(tabId, { id: makeId("state"), type: "get_state" });
-          } else if (command === "new_session") {
+          if (!success && typeof ev.error === "string") {
+            addNotice(tabId, `${command}: ${ev.error}`, "error");
+            return;
+          }
+
+          if (command === "new_session") {
             updateTab(tabId, (t) => ({
               ...t,
               entries: [],
               pendingUiRequests: [],
               todoPhases: [],
-              checkpoints: [],
               queuedPrompts: [],
               title: "New session",
             }));
@@ -664,38 +909,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...t,
             ompState: { ...t.ompState, isStreaming: true },
           }));
-          if (type === "agent_start") {
-            thinkingStartMap.current.delete(tabId);
-          }
           return;
         }
 
         if (type === "message_start") {
           const msg = ev.message as Record<string, unknown> | undefined;
-          if (msg && msg.role === "assistant") {
+          if (msg?.role === "user") {
+            if (msg.attribution !== undefined && msg.attribution !== "user") return;
             updateTab(tabId, (t) => {
-              const last = t.entries[t.entries.length - 1];
-              if (last && last.kind === "assistant" && last.isStreaming) {
-                return { ...t, ompState: { ...t.ompState, isStreaming: true } };
+              const shown = t.entries.findIndex((e) => e.kind === "user" && e.awaitingEcho);
+              if (shown >= 0) {
+                return {
+                  ...t,
+                  entries: t.entries.map((e, i) =>
+                    i === shown ? { ...(e as UserEntry), awaitingEcho: false } : e
+                  ),
+                };
               }
+              // Not sent from the composer just now: a queued message omp has reached
               return {
                 ...t,
-                ompState: { ...t.ompState, isStreaming: true },
-                entries: [
-                  ...t.entries,
-                  {
-                    id: makeId("a"),
-                    kind: "assistant",
-                    text: extractText(msg.content),
-                    thinking: extractThinking(msg.content),
-                    toolCalls: [],
-                    isStreaming: true,
-                    modelName: typeof msg.model === "string" ? msg.model : undefined,
-                    timestamp: Date.now(),
-                  },
-                ],
+                entries: [...finishStreamingEntries(t.entries), ...hydrateHistoryMessages([msg])],
               };
             });
+          } else if (msg?.role === "assistant") {
+            thinkingStartMap.current.delete(tabId);
+            updateTab(tabId, (t) => ({
+              ...t,
+              ompState: { ...t.ompState, isStreaming: true },
+              // Starts empty: omp repeats the content it opens with as the first delta
+              entries: [
+                ...finishStreamingEntries(t.entries),
+                {
+                  id: makeId("a"),
+                  kind: "assistant",
+                  text: "",
+                  thinking: "",
+                  toolCalls: [],
+                  isStreaming: true,
+                  modelName: typeof msg.model === "string" ? msg.model : undefined,
+                  timestamp: Date.now(),
+                },
+              ],
+            }));
           }
           return;
         }
@@ -704,71 +960,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const ame = ev.assistantMessageEvent as Record<string, unknown> | undefined;
           const msg = ev.message as Record<string, unknown> | undefined;
 
-          updateTab(tabId, (t) => {
-            const list = [...t.entries];
-            let lastIdx = list.length - 1;
-            if (lastIdx < 0 || list[lastIdx].kind !== "assistant") {
-              list.push({
-                id: makeId("a"),
-                kind: "assistant",
-                text: "",
-                thinking: "",
-                toolCalls: [],
-                isStreaming: true,
-                timestamp: Date.now(),
-              });
-              lastIdx = list.length - 1;
-            }
-            const cur = { ...(list[lastIdx] as Extract<ChatEntry, { kind: "assistant" }>) };
-            cur.isStreaming = true;
+          const now = Date.now();
+          if (ame?.type === "thinking_delta" && !thinkingStartMap.current.has(tabId)) {
+            thinkingStartMap.current.set(tabId, now);
+          }
+          const thinkingStart = thinkingStartMap.current.get(tabId);
 
-            if (ame) {
-              const evType = String(ame.type ?? "");
-              const delta = typeof ame.delta === "string" ? ame.delta : "";
-              if (evType === "text_delta" && delta) {
-                cur.text += delta;
-                const start = thinkingStartMap.current.get(tabId);
-                if (start && !cur.thinkingDurationMs) {
-                  cur.thinkingDurationMs = Date.now() - start;
+          updateTab(tabId, (t) => ({
+            ...t,
+            entries: patchStreamingEntry(t.entries, (entry) => {
+              const cur = { ...entry };
+              if (ame) {
+                const evType = String(ame.type ?? "");
+                const delta = typeof ame.delta === "string" ? ame.delta : "";
+                if (evType === "text_delta" && delta) {
+                  cur.text += delta;
+                  if (thinkingStart && !cur.thinkingDurationMs) {
+                    cur.thinkingDurationMs = now - thinkingStart;
+                  }
+                } else if (evType === "thinking_delta" && delta) {
+                  cur.thinking += delta;
+                } else if (evType === "thinking_end" && thinkingStart) {
+                  cur.thinkingDurationMs = now - thinkingStart;
                 }
-              } else if (evType === "thinking_delta" && delta) {
-                if (!thinkingStartMap.current.has(tabId)) {
-                  thinkingStartMap.current.set(tabId, Date.now());
-                }
-                cur.thinking += delta;
-              } else if (evType === "thinking_end") {
-                const start = thinkingStartMap.current.get(tabId);
-                if (start) cur.thinkingDurationMs = Date.now() - start;
+              } else if (msg && msg.role === "assistant") {
+                cur.text = extractText(msg.content) || cur.text;
+                cur.thinking = extractThinking(msg.content) || cur.thinking;
               }
-            } else if (msg && msg.role === "assistant") {
-              const fullText = extractText(msg.content);
-              const fullThinking = extractThinking(msg.content);
-              if (fullText) cur.text = fullText;
-              if (fullThinking) cur.thinking = fullThinking;
-            }
-
-            list[lastIdx] = cur;
-            return { ...t, entries: list };
-          });
+              return cur;
+            }),
+          }));
           return;
         }
 
         if (type === "message_end") {
           const msg = ev.message as Record<string, unknown> | undefined;
           if (msg && msg.role === "assistant") {
+            const stop = describeStop(msg);
             updateTab(tabId, (t) => {
-              const list = [...t.entries];
-              const lastIdx = list.length - 1;
-              if (lastIdx >= 0 && list[lastIdx].kind === "assistant") {
-                const cur = { ...(list[lastIdx] as Extract<ChatEntry, { kind: "assistant" }>) };
-                const finalText = extractText(msg.content);
-                const finalThinking = extractThinking(msg.content);
-                if (finalText) cur.text = finalText;
-                if (finalThinking) cur.thinking = finalThinking;
-                if (typeof msg.model === "string") cur.modelName = msg.model;
-                list[lastIdx] = cur;
-              }
-              return { ...t, entries: list };
+              const entries = patchStreamingEntry(t.entries, (cur) => ({
+                ...cur,
+                text: extractText(msg.content) || cur.text,
+                thinking: extractThinking(msg.content) || cur.thinking,
+                thinkingDurationMs:
+                  extractThinkingDuration(msg.content) ?? cur.thinkingDurationMs,
+                modelName: typeof msg.model === "string" ? msg.model : cur.modelName,
+              }));
+              return {
+                ...t,
+                entries: stop
+                  ? [...finishStreamingEntries(entries), notice(stop.text, stop.level)]
+                  : entries,
+              };
             });
           }
           return;
@@ -779,38 +1022,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const toolName = String(ev.toolName ?? "tool");
           const args = (ev.args ?? {}) as Record<string, unknown>;
 
-          updateTab(tabId, (t) => {
-            const list = [...t.entries];
-            let lastIdx = list.length - 1;
-            if (lastIdx < 0 || list[lastIdx].kind !== "assistant") {
-              list.push({
-                id: makeId("a"),
-                kind: "assistant",
-                text: "",
-                thinking: "",
-                toolCalls: [],
-                isStreaming: true,
-                timestamp: Date.now(),
-              });
-              lastIdx = list.length - 1;
-            }
-            const cur = { ...(list[lastIdx] as Extract<ChatEntry, { kind: "assistant" }>) };
-            const existing = cur.toolCalls.findIndex((tc) => tc.id === toolCallId);
-            const nextTool: ToolCallItem = {
-              id: toolCallId,
-              toolName,
-              args,
-              status: "running",
-              output: "",
-              startedAt: Date.now(),
-            };
-            cur.toolCalls =
-              existing >= 0
-                ? cur.toolCalls.map((tc, i) => (i === existing ? nextTool : tc))
-                : [...cur.toolCalls, nextTool];
-            list[lastIdx] = cur;
-            return { ...t, entries: list };
-          });
+          updateTab(tabId, (t) => ({
+            ...t,
+            entries: patchStreamingEntry(t.entries, (cur) => {
+              const nextTool: ToolCallItem = {
+                id: toolCallId,
+                toolName,
+                args,
+                status: "running",
+                output: "",
+                startedAt: Date.now(),
+              };
+              return {
+                ...cur,
+                toolCalls: cur.toolCalls.some((tc) => tc.id === toolCallId)
+                  ? cur.toolCalls.map((tc) => (tc.id === toolCallId ? nextTool : tc))
+                  : [...cur.toolCalls, nextTool],
+              };
+            }),
+          }));
           return;
         }
 
@@ -872,33 +1102,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        if (type === "agent_end" || type === "turn_end") {
-          let nextQueued: QueuedPrompt | undefined;
-          updateTab(tabId, (t) => {
-            if (type === "agent_end" && t.queuedPrompts.length > 0) {
-              nextQueued = t.queuedPrompts[0];
-            }
-            return {
-              ...t,
-              ompState: { ...t.ompState, isStreaming: false },
-              queuedPrompts: nextQueued ? t.queuedPrompts.slice(1) : t.queuedPrompts,
-              entries: t.entries.map((entry) =>
-                entry.kind === "assistant" && entry.isStreaming
-                  ? { ...entry, isStreaming: false }
-                  : entry
-              ),
-            };
-          });
-          void requestSyncState(tabId);
+        if (type === "turn_end") {
+          // One model reply and its tools are done; the run itself goes on until agent_end
+          updateTab(tabId, (t) => ({ ...t, entries: finishStreamingEntries(t.entries) }));
+          return;
+        }
+
+        if (type === "agent_end") {
+          updateTab(tabId, (t) => ({
+            ...t,
+            ompState: { ...t.ompState, isStreaming: false },
+            entries: finishStreamingEntries(t.entries).map((entry) =>
+              entry.kind === "assistant" && entry.toolCalls.some((tc) => tc.status === "running")
+                ? {
+                    ...entry,
+                    toolCalls: entry.toolCalls.map((tc) =>
+                      tc.status === "running"
+                        ? {
+                            ...tc,
+                            status: "error" as const,
+                            output: tc.output || "Interrupted",
+                            finishedAt: Date.now(),
+                          }
+                        : tc
+                    ),
+                  }
+                : entry
+            ),
+          }));
+          scheduleSync(tabId);
           void refreshGitForTab(tabId);
           void refreshSessions();
-
-          if (nextQueued) {
-            const q = nextQueued;
-            setTimeout(() => {
-              void sendRawRpc(tabId, { id: makeId("p"), type: "prompt", message: q.text });
-            }, 120);
-          }
           return;
         }
 
@@ -916,6 +1150,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const method = String(ev.method ?? "");
           const id = String(ev.id ?? makeId("ui"));
 
+          if (method === "cancel") {
+            // omp withdrew a request: the run was stopped, or the request timed out
+            updateTab(tabId, (t) => ({
+              ...t,
+              pendingUiRequests: t.pendingUiRequests.filter((r) => r.id !== ev.targetId),
+            }));
+            return;
+          }
+
           if (
             method === "setWidget" ||
             method === "setStatus" ||
@@ -926,9 +1169,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             method === "setToolsExpanded" ||
             method === "setEditorComponent"
           ) {
-            if (method === "setTitle" && typeof ev.title === "string") {
-              updateTab(tabId, (t) => ({ ...t, title: ev.title as string }));
-            }
             return;
           }
           if (method === "notify") {
@@ -960,22 +1200,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          // Honor Claude Code permission modes on confirm dialogs
-          if (method === "confirm") {
-            if (
-              shouldAutoApproveConfirm(
-                tabSnapshot.permissionMode,
-                typeof ev.title === "string" ? ev.title : undefined,
-                typeof ev.message === "string" ? ev.message : undefined
-              )
-            ) {
-              void sendRawRpc(tabId, {
-                type: "extension_ui_response",
-                id,
-                confirmed: true,
-              });
-              return;
-            }
+          const autoValue = autoApprovalValue(tabSnapshot.permissionMode, ev, tabSnapshot.cwd);
+          if (autoValue !== null) {
+            void sendRawRpc(tabId, { type: "extension_ui_response", id, value: autoValue });
+            return;
           }
 
           const req: ExtensionUiRequest = {
@@ -1021,9 +1249,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!mounted) return;
         const tabId = exitEnv.instanceId;
         appendLog(tabId, "stderr", `exit (${exitEnv.code ?? "?"})`, exitEnv.reason);
+        rejectPendingRpc(tabId, "omp exited");
         updateTab(tabId, (t) => ({
           ...t,
           ompState: { ...t.ompState, isStreaming: false },
+          entries: finishStreamingEntries(t.entries),
+          pendingUiRequests: [],
+          queuedPrompts: [],
+          switchingModel: null,
           connectionStatus: t.connectionStatus === "error" ? "error" : "disconnected",
         }));
       }
@@ -1041,7 +1274,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resolveReady?.();
       cleanup?.();
     };
-  }, [appendLog, refreshGitForTab, refreshSessions, requestSyncState, sendRawRpc, updateTab]);
+  }, [
+    addNotice,
+    appendLog,
+    loadHistory,
+    refreshGitForTab,
+    refreshModels,
+    refreshSessions,
+    rejectPendingRpc,
+    requestRpc,
+    requestSyncState,
+    scheduleSync,
+    sendRawRpc,
+    setOmpPlanMode,
+    updateTab,
+  ]);
 
   // Bootstrap initial tab + omp detect
   useEffect(() => {
@@ -1131,24 +1378,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [bootTabOmp, registerWorkspace]
   );
 
-  const closeTab = useCallback(async (tabId: string) => {
-    await ompStopSession(tabId);
-    setTabs((prev) => {
-      if (prev.length <= 1) {
-        const fresh = createEmptyTab(prev[0].cwd);
-        setActiveTabId(fresh.id);
-        void bootTabOmp(fresh.id, fresh.cwd);
-        return [fresh];
+  const closeTab = useCallback(
+    async (tabId: string) => {
+      const open = tabsRef.current;
+      const idx = open.findIndex((t) => t.id === tabId);
+      if (idx < 0) return;
+      const remaining = open.filter((t) => t.id !== tabId);
+      const replacement =
+        remaining.length === 0
+          ? createEmptyTab(
+              open[idx].cwd,
+              "New session",
+              false,
+              settingsRef.current.defaultPermissionMode
+            )
+          : null;
+
+      rejectPendingRpc(tabId, "The tab was closed");
+      setTabs((prev) => {
+        const next = prev.filter((t) => t.id !== tabId);
+        return replacement && next.length === 0 ? [replacement] : next;
+      });
+      if (replacement) setActiveTabId(replacement.id);
+      else if (activeTabIdRef.current === tabId) {
+        setActiveTabId(remaining[Math.max(0, idx - 1)].id);
       }
-      const idx = prev.findIndex((t) => t.id === tabId);
-      const next = prev.filter((t) => t.id !== tabId);
-      if (activeTabIdRef.current === tabId) {
-        const fallback = next[Math.max(0, idx - 1)] ?? next[0];
-        setActiveTabId(fallback.id);
-      }
-      return next;
-    });
-  }, [bootTabOmp]);
+
+      await ompStopSession(tabId);
+      sendChains.current.delete(tabId);
+      planSwitches.current.delete(tabId);
+      modeBeforePlan.current.delete(tabId);
+      if (replacement) await bootTabOmp(replacement.id, replacement.cwd);
+    },
+    [bootTabOmp, rejectPendingRpc]
+  );
 
   const createWorktreeAndOpenTab = useCallback(
     async (branchName: string) => {
@@ -1164,9 +1427,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setPermissionMode = useCallback(
     (mode: PermissionMode) => {
       const tabId = activeTabIdRef.current;
-      updateTab(tabId, (t) => ({ ...t, permissionMode: mode }));
+      const cur = tabsRef.current.find((t) => t.id === tabId);
+      if (!cur || cur.permissionMode === mode) return;
+      if (mode === "plan") modeBeforePlan.current.set(tabId, cur.permissionMode);
+
+      // Requests already on screen that the new mode accepts are answered now
+      const answers = new Map<string, string>();
+      for (const req of cur.pendingUiRequests) {
+        const value = autoApprovalValue(mode, req.raw, cur.cwd);
+        if (value !== null) answers.set(req.id, value);
+      }
+      updateTab(tabId, (t) => ({
+        ...t,
+        permissionMode: mode,
+        pendingUiRequests: t.pendingUiRequests.filter((r) => !answers.has(r.id)),
+      }));
+      if (cur.connectionStatus !== "ready") return;
+      for (const [id, value] of answers) {
+        void sendRawRpc(tabId, { type: "extension_ui_response", id, value });
+      }
+      if ((mode === "plan") !== (cur.permissionMode === "plan")) {
+        void setOmpPlanMode(tabId, mode === "plan");
+      }
     },
-    [updateTab]
+    [sendRawRpc, setOmpPlanMode, updateTab]
   );
 
   const cyclePermissionMode = useCallback(() => {
@@ -1179,7 +1463,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Global keyboard shortcuts (Claude Code + Antigravity + Vercel)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const mod = e.metaKey || e.ctrlKey;
+      // Ctrl+W, Ctrl+K, Esc… belong to the shell while the terminal has focus
+      if (
+        !e.metaKey &&
+        e.key.toLowerCase() !== "j" &&
+        (e.target as HTMLElement | null)?.closest?.(".xterm")
+      ) {
+        return;
+      }
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
@@ -1242,8 +1535,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...t,
         cwd: path,
         entries: [],
-        checkpoints: [],
-        queuedPrompts: [],
         title: "New session",
       }));
       await bootTabOmp(tabId, path);
@@ -1297,7 +1588,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         entries: [],
         pendingUiRequests: [],
         todoPhases: [],
-        checkpoints: [],
         queuedPrompts: [],
         title: "New session",
       }));
@@ -1328,7 +1618,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...t,
         cwd: targetCwd,
         entries: [],
-        checkpoints: [],
         title: session.title,
       }));
       await bootTabOmp(tabId, targetCwd, { resumePath: session.path });
@@ -1345,16 +1634,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activeTab.cwd, openNewTab]
   );
 
-  const reconnectOmp = useCallback(async () => {
-    const tabId = activeTabIdRef.current;
-    const cur = tabsRef.current.find((t) => t.id === tabId);
-    const detected = await ompDetect(settingsRef.current.ompPath || undefined);
-    setOmpDetectInfo(detected);
-    if (cur?.cwd) {
+  const restartTab = useCallback(
+    async (tabId: string, opts?: { model?: string }) => {
+      const cur = tabsRef.current.find((t) => t.id === tabId);
+      if (!cur?.cwd) return;
+      // Pick the conversation up where it was; one with no messages has no file to resume
+      const { sessionFile, model, configuredThinkingLevel } = cur.ompState;
+      const resumePath =
+        sessionFile && cur.entries.some(isSentToModel) ? sessionFile : undefined;
       await ompStopSession(tabId);
-      await bootTabOmp(tabId, cur.cwd);
-    }
-  }, [bootTabOmp]);
+      await bootTabOmp(tabId, cur.cwd, {
+        resumePath,
+        model: opts?.model ?? (!resumePath && model ? modelSelector(model) : undefined),
+        thinking: resumePath || opts?.model ? undefined : configuredThinkingLevel,
+      });
+    },
+    [bootTabOmp]
+  );
+
+  const reconnectOmp = useCallback(
+    async (opts?: { model?: string }) => {
+      const tabId = activeTabIdRef.current;
+      setOmpDetectInfo(await ompDetect(settingsRef.current.ompPath || undefined));
+      await restartTab(tabId, opts);
+    },
+    [restartTab]
+  );
+
+  const restartIdleSessions = useCallback(async () => {
+    setOmpDetectInfo(await ompDetect(settingsRef.current.ompPath || undefined));
+    const isBusy = (t: SessionTab) =>
+      Boolean(t.ompState.isStreaming || t.ompState.isCompacting) || t.pendingUiRequests.length > 0;
+    const open = tabsRef.current.filter((t) => t.connectionStatus === "ready");
+    await Promise.all(open.filter((t) => !isBusy(t)).map((t) => restartTab(t.id)));
+    return open.filter(isBusy).length;
+  }, [restartTab]);
 
   const sendPrompt = useCallback(
     async (
@@ -1363,144 +1677,173 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       images?: ImageAttachment[]
     ) => {
       const trimmed = message.trim();
-      if (!trimmed && (!images || images.length === 0)) return;
+      if (!trimmed && (!images || images.length === 0)) return false;
       const tabId = activeTabIdRef.current;
       const cur = tabsRef.current.find((t) => t.id === tabId);
-      if (!cur) return;
+      if (!cur || cur.connectionStatus !== "ready") return false;
 
-      // !bash shortcut
-      if (trimmed.startsWith("!") && trimmed.length > 1) {
-        const cmd = trimmed.slice(1).trim();
+      const entryId = makeId("u");
+      const show = (extra: Partial<UserEntry>) =>
         updateTab(tabId, (t) => ({
           ...t,
           entries: [
             ...t.entries,
-            { id: makeId("u"), kind: "user", text: trimmed, timestamp: Date.now() },
+            { id: entryId, kind: "user", text: trimmed, timestamp: Date.now(), ...extra },
           ],
         }));
-        await sendRawRpc(tabId, { id: makeId("bash"), type: "bash", command: cmd });
-        return;
-      }
-
-      // Queue follow-ups cleanly if user explicitly queued while streaming
-      if (mode === "follow_up" && cur.ompState.isStreaming) {
+      const patchShown = (extra: Partial<UserEntry>) =>
         updateTab(tabId, (t) => ({
           ...t,
-          queuedPrompts: [
-            ...t.queuedPrompts,
-            { id: makeId("q"), text: trimmed, createdAt: Date.now() },
-          ],
+          entries: t.entries.map((e) =>
+            e.id === entryId && e.kind === "user" ? { ...e, ...extra } : e
+          ),
         }));
-        return;
+
+      // !bash shortcut
+      if (trimmed.startsWith("!") && trimmed.length > 1) {
+        show({ local: true });
+        try {
+          await sendRawRpc(tabId, {
+            id: makeId("bash"),
+            type: "bash",
+            command: trimmed.slice(1).trim(),
+          });
+          return true;
+        } catch (err) {
+          addNotice(tabId, errorText(err), "error");
+          return false;
+        }
       }
 
-      // Plan-mode prefix injection for regular prompts when in Plan mode
-      let wireMessage = trimmed;
-      if (cur.permissionMode === "plan" && !trimmed.startsWith("/") && mode === "prompt") {
-        wireMessage = `[PLAN MODE — Read-only analysis only. Do NOT modify files or run mutating commands yet. Present a clear implementation plan and ask for approval.]\n\n${trimmed}`;
+      const payload = {
+        message: trimmed,
+        ...(images && images.length > 0
+          ? {
+              images: images.map((img) => ({
+                type: "image",
+                mimeType: img.mimeType,
+                data: img.base64,
+              })),
+            }
+          : {}),
+      };
+
+      // While a run is going omp queues the message, reports it in `queue_update`, and sends
+      // it back as a user message once the model gets to it.
+      if (cur.ompState.isStreaming) {
+        const type = mode === "steer" ? "steer" : "follow_up";
+        try {
+          await requestRpc(tabId, { type, ...payload }, 0);
+          return true;
+        } catch (err) {
+          addNotice(tabId, errorText(err), "error");
+          return false;
+        }
       }
 
-      if (!trimmed.startsWith("/")) {
-        const cpId = makeId("cp");
-        updateTab(tabId, (t) => {
-          const turnIndex = t.checkpoints.length + 1;
-          const cp: SessionCheckpoint = {
-            id: cpId,
-            turnIndex,
-            label: trimmed.slice(0, 72),
-            entryCount: t.entries.length,
-            timestamp: Date.now(),
-          };
-          return {
-            ...t,
-            title: t.title === "New session" ? trimmed.slice(0, 64) : t.title,
-            checkpoints: [...t.checkpoints, cp],
-            entries: [
-              ...t.entries,
-              {
-                id: makeId("u"),
-                kind: "user",
-                text: trimmed,
-                images: images?.map((img) => ({ name: img.name, dataUrl: img.dataUrl })),
-                checkpointId: cpId,
-                timestamp: Date.now(),
-              },
-            ],
-          };
-        });
-      }
+      const isCommand = trimmed.startsWith("/");
+      show({
+        images: images?.map((img) => ({ name: img.name, dataUrl: img.dataUrl })),
+        checkpointId: makeId("cp"),
+        awaitingEcho: true,
+      });
+      updateTab(tabId, (t) => ({
+        ...t,
+        title: !isCommand && t.title === "New session" ? trimmed.slice(0, 64) || t.title : t.title,
+        ompState: { ...t.ompState, isStreaming: isCommand ? t.ompState.isStreaming : true },
+      }));
 
-      const imagePayload =
-        images && images.length > 0
-          ? images.map((img) => ({
-              type: "image",
-              mimeType: img.mimeType,
-              data: img.base64,
-            }))
-          : undefined;
-
-      if (mode === "steer") {
-        await sendRawRpc(tabId, { id: makeId("steer"), type: "steer", message: wireMessage });
-      } else {
-        await sendRawRpc(tabId, {
-          id: makeId("p"),
-          type: "prompt",
-          message: wireMessage,
-          ...(imagePayload ? { images: imagePayload } : {}),
-        });
+      try {
+        const result = await requestRpc<{ agentInvoked?: boolean } | undefined>(
+          tabId,
+          { type: "prompt", ...payload },
+          0
+        );
+        if (result?.agentInvoked === false) {
+          // A command omp ran itself: the model never saw it, but it may have changed settings
+          patchShown({ local: true, awaitingEcho: false });
+          if (!isCommand) {
+            updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isStreaming: false } }));
+          }
+          scheduleSync(tabId);
+        }
+        return true;
+      } catch (err) {
+        patchShown({ local: true, awaitingEcho: false });
+        updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isStreaming: false } }));
+        addNotice(tabId, errorText(err), "error");
+        return false;
       }
     },
-    [sendRawRpc, updateTab]
+    [addNotice, requestRpc, scheduleSync, sendRawRpc, updateTab]
   );
 
   const removeQueuedPrompt = useCallback(
     (id: string) => {
       const tabId = activeTabIdRef.current;
-      updateTab(tabId, (t) => ({
-        ...t,
-        queuedPrompts: t.queuedPrompts.filter((q) => q.id !== id),
-      }));
+      const queued = tabsRef.current
+        .find((t) => t.id === tabId)
+        ?.queuedPrompts.find((q) => q.id === id);
+      if (!queued) return;
+      requestRpc(tabId, {
+        type: "remove_queued_message",
+        message: queued.text,
+        queue: queued.queue,
+      })
+        .catch((err) => addNotice(tabId, errorText(err), "error"))
+        .finally(() => scheduleSync(tabId));
     },
-    [updateTab]
+    [addNotice, requestRpc, scheduleSync]
   );
 
   const abortTurn = useCallback(async () => {
     const tabId = activeTabIdRef.current;
-    await sendRawRpc(tabId, { id: makeId("abort"), type: "abort" });
-    updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isStreaming: false } }));
-  }, [sendRawRpc, updateTab]);
+    await sendRawRpc(tabId, { id: makeId("abort"), type: "abort" }).catch(() => {});
+  }, [sendRawRpc]);
 
   const selectModel = useCallback(
     async (provider: string, modelId: string) => {
-      await sendRawRpc(activeTabIdRef.current, {
-        id: makeId("model"),
-        type: "set_model",
-        provider,
-        modelId,
-      });
+      const tabId = activeTabIdRef.current;
+      const cur = tabsRef.current.find((t) => t.id === tabId);
+      const selector = modelSelector({ provider, id: modelId });
+      if (cur?.connectionStatus !== "ready") return;
+      if (cur.ompState.model && modelSelector(cur.ompState.model) === selector) return;
+      updateTab(tabId, (t) => ({ ...t, switchingModel: selector }));
+      try {
+        const model = await requestRpc<ModelInfo>(tabId, { type: "set_model", provider, modelId });
+        updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, model } }));
+        // The new model brings its own effort levels and context window
+        await Promise.all([requestSyncState(tabId), refreshModels(tabId)]);
+      } catch (err) {
+        addNotice(tabId, `Could not switch model: ${errorText(err)}`, "error");
+      } finally {
+        updateTab(tabId, (t) =>
+          t.switchingModel === selector ? { ...t, switchingModel: null } : t
+        );
+      }
     },
-    [sendRawRpc]
+    [addNotice, refreshModels, requestRpc, requestSyncState, updateTab]
   );
 
   const selectThinkingLevel = useCallback(
     async (level: string) => {
       const tabId = activeTabIdRef.current;
-      await sendRawRpc(tabId, {
-        id: makeId("think"),
-        type: "set_thinking_level",
-        level,
-      });
-      updateTab(tabId, (t) => ({
-        ...t,
-        ompState: { ...t.ompState, thinkingLevel: level },
-      }));
+      try {
+        await requestRpc(tabId, { type: "set_thinking_level", level });
+      } catch (err) {
+        addNotice(tabId, `Could not change effort: ${errorText(err)}`, "error");
+      }
+      // omp clamps the level to what the model supports, so show what it settled on
+      await requestSyncState(tabId);
     },
-    [sendRawRpc, updateTab]
+    [addNotice, requestRpc, requestSyncState]
   );
 
   const respondToUiRequest = useCallback(
     async (id: string, response: Record<string, unknown>) => {
-      const tabId = activeTabIdRef.current;
+      const tabId =
+        tabsRef.current.find((t) => t.pendingUiRequests.some((r) => r.id === id))?.id ??
+        activeTabIdRef.current;
       await sendRawRpc(tabId, {
         type: "extension_ui_response",
         id,
@@ -1510,8 +1853,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...t,
         pendingUiRequests: t.pendingUiRequests.filter((r) => r.id !== id),
       }));
+      scheduleSync(tabId);
     },
-    [sendRawRpc, updateTab]
+    [scheduleSync, sendRawRpc, updateTab]
   );
 
   const rewindToCheckpoint = useCallback(
@@ -1519,31 +1863,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const tabId = activeTabIdRef.current;
       const cur = tabsRef.current.find((t) => t.id === tabId);
       if (!cur) return;
-      const cp = cur.checkpoints.find((c) => c.id === checkpointId);
-      if (!cp) return;
+      const sent = cur.entries.filter(isSentToModel);
+      const index = sent.findIndex((e) => e.checkpointId === checkpointId);
+      if (index < 0) return;
 
-      // Put the checkpoint prompt back in composer for easy editing (Claude Code Esc-Esc style!)
-      const userEntry = cur.entries.find(
-        (e) => e.kind === "user" && e.checkpointId === checkpointId
-      );
-      if (userEntry && userEntry.kind === "user") {
-        setComposerDraft(userEntry.text);
+      try {
+        if (cur.ompState.isStreaming) await requestRpc(tabId, { type: "abort" });
+        const { messages } = await requestRpc<{
+          messages: Array<{ entryId: string; text: string }>;
+        }>(tabId, { type: "get_branch_messages" });
+        const entryId = findBranchEntry(sent.map((e) => e.text), index, messages);
+        if (!entryId) throw new Error("omp no longer has this message");
+
+        // omp continues in a new session that ends just before the message
+        const result = await requestRpc<{ text?: string; cancelled?: boolean }>(tabId, {
+          type: "branch",
+          entryId,
+        });
+        if (result?.cancelled) return;
+        const entries = await loadHistory(tabId);
+        updateTab(tabId, (t) => ({ ...t, entries, pendingUiRequests: [] }));
+        setComposerDraft(sent[index].text);
+        scheduleSync(tabId);
+        void refreshSessions();
+      } catch (err) {
+        addNotice(tabId, `Could not rewind: ${errorText(err)}`, "error");
       }
-
-      updateTab(tabId, (t) => ({
-        ...t,
-        entries: t.entries.slice(0, cp.entryCount),
-        checkpoints: t.checkpoints.filter((c) => c.turnIndex < cp.turnIndex),
-      }));
-
-      // Trigger omp's rewind / tree reset notice
-      await sendRawRpc(tabId, {
-        id: makeId("notice"),
-        type: "prompt",
-        message: "/context",
-      }).catch(() => {});
     },
-    [sendRawRpc, updateTab]
+    [addNotice, loadHistory, refreshSessions, requestRpc, scheduleSync, updateTab]
   );
 
   const renameActiveSession = useCallback(
@@ -1698,12 +2045,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ompState: activeTab.ompState,
         sessionStats: activeTab.sessionStats,
         availableModels: activeTab.availableModels,
+        modelRows: activeTab.modelRows,
+        recentModelCount: activeTab.recentModelCount,
+        switchingModel: activeTab.switchingModel,
         availableCommands: activeTab.availableCommands,
         todoPhases: activeTab.todoPhases,
         gitStatus: activeTab.gitStatus,
         entries: activeTab.entries,
         pendingUiRequests: activeTab.pendingUiRequests,
-        checkpoints: activeTab.checkpoints,
+        checkpoints,
         queuedPrompts: activeTab.queuedPrompts,
         permissionMode: activeTab.permissionMode,
         rpcLog: activeTab.rpcLog,
@@ -1718,6 +2068,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resumeSavedSession,
         importExternalSession,
         reconnectOmp,
+        restartIdleSessions,
         sendPrompt,
         removeQueuedPrompt,
         abortTurn,

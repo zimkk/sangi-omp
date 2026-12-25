@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   FileCode,
@@ -20,6 +20,8 @@ import {
 import { useApp } from "../store/useAppStore";
 import { searchWorkspaceFiles } from "../lib/tauri";
 import { baseName } from "../lib/format";
+import { modelSelector, providerLabel } from "../lib/modelPicker";
+import { shortcut } from "../lib/platform";
 import type { WorkspaceFileEntry } from "../types/omp";
 
 interface PaletteItem {
@@ -28,7 +30,9 @@ interface PaletteItem {
   label: string;
   hint?: string;
   icon: React.ComponentType<{ className?: string }>;
-  run: () => void | Promise<void>;
+  /** Extra words the search matches, such as a model ID. */
+  keywords?: string;
+  run: () => unknown;
 }
 
 export function CommandPalette() {
@@ -85,7 +89,7 @@ export function CommandPalette() {
         id: "act-new-tab",
         group: "Actions",
         label: "New parallel session tab",
-        hint: "⌘T",
+        hint: shortcut("⌘T"),
         icon: Plus,
         run: () => openNewTab(),
       },
@@ -93,7 +97,7 @@ export function CommandPalette() {
         id: "act-fresh",
         group: "Actions",
         label: "Clear & start fresh session in current tab",
-        hint: "⌘N",
+        hint: shortcut("⌘N"),
         icon: Sparkles,
         run: () => startFreshSession(),
       },
@@ -108,7 +112,7 @@ export function CommandPalette() {
         id: "act-manage-accounts",
         group: "Settings & Agents",
         label: "Settings → Accounts, OAuth & Local LLMs",
-        hint: "⌘M",
+        hint: shortcut("⌘M"),
         icon: Sliders,
         run: () => openSettings("accounts"),
       },
@@ -144,7 +148,7 @@ export function CommandPalette() {
         id: "act-mode",
         group: "Actions",
         label: `Cycle permission mode (current: ${permissionMode})`,
-        hint: "⇧Tab",
+        hint: shortcut("⇧Tab"),
         icon: Shield,
         run: () => cyclePermissionMode(),
       },
@@ -162,7 +166,7 @@ export function CommandPalette() {
         id: "act-terminal",
         group: "Panels",
         label: "Toggle Integrated PTY Terminal",
-        hint: "⌘J",
+        hint: shortcut("⌘J"),
         icon: Terminal,
         run: () => setTerminalOpen((v) => !v),
       },
@@ -178,7 +182,7 @@ export function CommandPalette() {
       {
         id: "act-theme",
         group: "Preferences",
-        label: `Switch to ${theme === "dark" ? "Light" : "Dark"} Vercel theme`,
+        label: `Switch to ${theme === "dark" ? "Light" : "Dark"} theme`,
         icon: theme === "dark" ? Sun : Moon,
         run: () => toggleTheme(),
       },
@@ -186,7 +190,7 @@ export function CommandPalette() {
         id: "act-settings",
         group: "Preferences",
         label: "Open Sangi-omp Settings",
-        hint: "⌘,",
+        hint: shortcut("⌘,"),
         icon: Settings,
         run: () => openSettings("general"),
       },
@@ -201,7 +205,7 @@ export function CommandPalette() {
       run: () => sendPrompt(wf.prompt),
     }));
 
-    const cmdItems: PaletteItem[] = availableCommands.slice(0, 35).map((cmd) => ({
+    const cmdItems: PaletteItem[] = availableCommands.map((cmd) => ({
       id: `cmd-${cmd.name}`,
       group: "OMP Commands",
       label: `/${cmd.name}`,
@@ -210,11 +214,12 @@ export function CommandPalette() {
       run: () => sendPrompt(`/${cmd.name}`),
     }));
 
-    const modelItems: PaletteItem[] = availableModels.slice(0, 25).map((m) => ({
+    const modelItems: PaletteItem[] = availableModels.map((m) => ({
       id: `m-${m.provider}-${m.id}`,
       group: "Switch Model",
       label: m.name || m.id,
-      hint: m.provider,
+      hint: providerLabel(m.provider),
+      keywords: modelSelector(m),
       icon: Layers,
       run: () => selectModel(m.provider, m.id),
     }));
@@ -238,16 +243,15 @@ export function CommandPalette() {
     }));
 
     const all = [...base, ...wfItems, ...fileItems, ...cmdItems, ...modelItems, ...sessItems];
-    const q = query.trim().toLowerCase();
-    if (!q) return all.slice(0, 22);
+    if (!query.trim()) return all.slice(0, 40);
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return all
-      .filter(
-        (item) =>
-          item.label.toLowerCase().includes(q) ||
-          item.group.toLowerCase().includes(q) ||
-          (item.hint && item.hint.toLowerCase().includes(q))
-      )
-      .slice(0, 24);
+      .filter((item) => {
+        const text =
+          `${item.label} ${item.group} ${item.hint ?? ""} ${item.keywords ?? ""}`.toLowerCase();
+        return words.every((w) => text.includes(w));
+      })
+      .slice(0, 80);
   }, [
     addWorkspaceViaDialog,
     availableCommands,
@@ -276,6 +280,13 @@ export function CommandPalette() {
   useEffect(() => {
     setSelected(0);
   }, [query]);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current
+      ?.querySelector(`[data-index="${selected}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   const execute = (item: PaletteItem | undefined) => {
     if (!item) return;
@@ -319,7 +330,7 @@ export function CommandPalette() {
           </kbd>
         </div>
 
-        <div className="max-h-[380px] overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-[380px] overflow-y-auto p-1.5">
           {items.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--text-muted)]">
               No matching commands found.
@@ -338,7 +349,8 @@ export function CommandPalette() {
                   )}
                   <button
                     type="button"
-                    onMouseEnter={() => setSelected(idx)}
+                    data-index={idx}
+                    onMouseMove={() => idx !== selected && setSelected(idx)}
                     onClick={() => execute(item)}
                     className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
                       idx === selected

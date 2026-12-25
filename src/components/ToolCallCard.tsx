@@ -4,6 +4,14 @@ import { DiffView } from "./DiffView";
 import { formatDuration } from "../lib/format";
 import type { ToolCallItem } from "../types/omp";
 
+/** omp's patches name each file on an "@@:open path" line. */
+function editedFiles(input: string): string {
+  const files = Array.from(input.matchAll(/^@@:open (.+)$/gm), (m) => m[1].trim());
+  return files.length > 0
+    ? Array.from(new Set(files)).join(", ")
+    : input.split("\n")[0].slice(0, 64);
+}
+
 function toolSummary(name: string, args: Record<string, unknown>): { label: string; detail: string } {
   const str = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : "");
 
@@ -14,7 +22,7 @@ function toolSummary(name: string, args: Record<string, unknown>): { label: stri
     case "ast_edit":
       return {
         label: name === "ast_edit" ? "AST Edit" : "Edit",
-        detail: str("path") || str("file") || str("input").split("\n")[0]?.slice(0, 64) || "",
+        detail: str("path") || str("file") || editedFiles(str("input")),
       };
     case "write":
       return { label: "Write", detail: str("path") || str("file") };
@@ -38,6 +46,10 @@ function toolSummary(name: string, args: Record<string, unknown>): { label: stri
       return { label: "Subagent", detail: str("description") || str("agent") || str("role") };
     case "todo":
       return { label: "Tasks", detail: str("action") || "Updated checklist" };
+    case "ask": {
+      const text = str("html").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+      return { label: "Question", detail: text.slice(0, 72) };
+    }
     case "web_search":
       return { label: "Search", detail: str("query") };
     case "eval":
@@ -58,7 +70,9 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
   const hasDiff = Boolean(tool.diff && tool.diff.trim());
   const [expanded, setExpanded] = useState(hasDiff || tool.status === "error");
   const { label, detail } = toolSummary(tool.toolName, tool.args);
-  const duration = tool.finishedAt ? formatDuration(tool.finishedAt - tool.startedAt) : "";
+  // Restored history does not say how long a tool took
+  const elapsed = (tool.finishedAt ?? tool.startedAt) - tool.startedAt;
+  const duration = elapsed > 0 ? formatDuration(elapsed) : "";
 
   return (
     <div className="my-0.5">

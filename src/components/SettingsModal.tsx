@@ -17,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  RefreshCcwDot,
   Search,
   Sliders,
   Sun,
@@ -26,14 +27,19 @@ import {
   XCircle,
 } from "lucide-react";
 import { useApp, type SettingsSection } from "../store/useAppStore";
-import { ompDetect, ompInstallCli } from "../lib/tauri";
+import { ompDetect, ompInstallCli, openExternalUrl } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
+import { modelSelector, providerLabel } from "../lib/modelPicker";
+import { shortcut } from "../lib/platform";
 import { SangiVoxelLogo } from "./SangiLogo";
 import { AccountsPanel } from "./AccountsPanel";
+import { UpdatesPanel } from "./Updates";
+import { useUpdates } from "../store/useUpdates";
 import { ToolsExtensionsPanel } from "./WorkspaceSettingsPanels";
 import type {
   AppSettings,
   BrandAccent,
+  ModelInfo,
   OmpDetectResult,
   PermissionMode,
   ThemePreference,
@@ -91,6 +97,13 @@ const NAV_ITEMS: NavItem[] = [
     keywords: "omp binary path profile lsp pty offline env environment variables restart",
     icon: Cpu,
   },
+  {
+    id: "updates",
+    group: "AI & Harness",
+    label: "Updates",
+    keywords: "update upgrade version release new latest check omp cli app",
+    icon: RefreshCcwDot,
+  },
 ];
 
 const ACCENTS: Array<{ id: BrandAccent; label: string; hex: string }> = [
@@ -104,19 +117,22 @@ const ACCENTS: Array<{ id: BrandAccent; label: string; hex: string }> = [
 const PERMISSION_MODES: Array<{ id: PermissionMode; label: string; desc: string }> = [
   { id: "ask", label: "Ask", desc: "Confirm before edits and shell commands" },
   { id: "plan", label: "Plan", desc: "Read-only exploration until you approve" },
-  { id: "auto_edits", label: "Auto-edits", desc: "Auto-approve file edits; confirm shell" },
-  { id: "yolo", label: "Bypass", desc: "Auto-approve all tool confirmations" },
+  { id: "auto_edits", label: "Auto-edits", desc: "Accept file edits in the workspace; confirm the rest" },
+  { id: "yolo", label: "Bypass", desc: "Run every tool without asking" },
 ];
 
+const MOD_KEY = shortcut("⌘").replace("+", "");
+const SHIFT_KEY = shortcut("⇧").replace("+", "");
+
 const SHORTCUTS = [
-  { keys: ["⌘", "K"], desc: "Command palette" },
-  { keys: ["⌘", ","], desc: "Settings" },
-  { keys: ["⌘", "M"], desc: "Accounts & Models" },
-  { keys: ["⌘", "B"], desc: "Toggle sidebar" },
-  { keys: ["⌘", "I"], desc: "Toggle inspector (Git / Plan / Files)" },
-  { keys: ["⌘", "J"], desc: "Toggle terminal" },
-  { keys: ["⌘", "T"], desc: "New tab" },
-  { keys: ["⇧", "Tab"], desc: "Cycle permission mode" },
+  { keys: [MOD_KEY, "K"], desc: "Command palette" },
+  { keys: [MOD_KEY, ","], desc: "Settings" },
+  { keys: [MOD_KEY, "M"], desc: "Accounts & Models" },
+  { keys: [MOD_KEY, "B"], desc: "Toggle sidebar" },
+  { keys: [MOD_KEY, "I"], desc: "Toggle inspector (Git / Plan / Files)" },
+  { keys: [MOD_KEY, "J"], desc: "Toggle terminal" },
+  { keys: [MOD_KEY, "T"], desc: "New tab" },
+  { keys: [SHIFT_KEY, "Tab"], desc: "Cycle permission mode" },
   { keys: ["Esc"], desc: "Stop generation" },
 ];
 
@@ -220,6 +236,7 @@ export function SettingsModal() {
     selectThinkingLevel,
     exportActiveSessionMarkdown,
     sendPrompt,
+    availableModels,
   } = useApp();
 
   const section = settingsSection;
@@ -243,6 +260,15 @@ export function SettingsModal() {
   useEffect(() => {
     setProbe(ompDetectInfo);
   }, [ompDetectInfo]);
+
+  const { checkNow: checkForUpdates, app: appUpdateState } = useUpdates();
+  const modelsByProvider = useMemo(() => {
+    const byProvider = new Map<string, ModelInfo[]>();
+    for (const m of availableModels) {
+      byProvider.set(m.provider, [...(byProvider.get(m.provider) ?? []), m]);
+    }
+    return Array.from(byProvider);
+  }, [availableModels]);
 
   const patchSetting = <K extends keyof AppSettings>(
     key: K,
@@ -275,10 +301,15 @@ export function SettingsModal() {
   };
 
   const handleInstallOrUpdateOmp = async () => {
+    if (probe?.found) {
+      setSettingsSection("updates");
+      void checkForUpdates();
+      return;
+    }
     setInstallingOmp(true);
     setInstallMsg("Installing compatible Oh My Pi (omp)…");
     try {
-      const res = await ompInstallCli(Boolean(probe?.found));
+      const res = await ompInstallCli();
       setProbe(res);
       setInstallMsg(`✓ Ready: ${res.version || "omp"} (${res.path || "PATH"})`);
       await reconnectOmp();
@@ -395,12 +426,15 @@ export function SettingsModal() {
           </nav>
 
           <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-            <div className="text-[var(--text-secondary)]">Sangi-omp v0.1.1</div>
+            <div className="text-[var(--text-secondary)]">Sangi-omp v{appUpdateState.current}</div>
             <div className="truncate opacity-85">
               by{" "}
               <a
                 href="https://github.com/zimkk"
-                target="_blank"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl("https://github.com/zimkk").catch(() => {});
+                }}
                 rel="noreferrer"
                 className="underline decoration-[var(--border-default)] underline-offset-2 hover:text-[var(--text-primary)]"
               >
@@ -410,7 +444,10 @@ export function SettingsModal() {
             <div className="mt-0.5 flex items-center justify-between gap-1 opacity-70">
               <a
                 href="https://github.com/zimkk/sangi-omp"
-                target="_blank"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternalUrl("https://github.com/zimkk/sangi-omp").catch(() => {});
+                }}
                 rel="noreferrer"
                 className="truncate hover:text-[var(--text-primary)] hover:underline"
               >
@@ -484,8 +521,8 @@ export function SettingsModal() {
                       }
                     />
                     <SettingRow
-                      title="Require ⌘Enter to send"
-                      description="Enter inserts a newline; ⌘Enter (or Ctrl+Enter) submits."
+                      title={`Require ${shortcut("⌘Enter")} to send`}
+                      description={`Enter inserts a newline; ${shortcut("⌘Enter")} submits.`}
                       control={
                         <ToggleSwitch
                           checked={settings.sendWithCmdEnter}
@@ -495,7 +532,7 @@ export function SettingsModal() {
                     />
                     <SettingRow
                       title="Default reasoning effort"
-                      description="Applies immediately to active sessions and new tabs."
+                      description="Used for new sessions, and applied to the open one now."
                       control={
                         <select
                           value={settings.defaultThinking}
@@ -511,6 +548,7 @@ export function SettingsModal() {
                           <option value="">Provider default</option>
                           <option value="auto">auto</option>
                           <option value="off">off</option>
+                          <option value="minimal">minimal</option>
                           <option value="low">low</option>
                           <option value="medium">medium</option>
                           <option value="high">high</option>
@@ -884,6 +922,41 @@ export function SettingsModal() {
                     title="Role Models & Presets"
                     description="Optional provider/model overrides for specialized omp roles."
                   >
+                    <datalist id="omp-models">
+                      {availableModels.map((m) => (
+                        <option key={modelSelector(m)} value={modelSelector(m)}>
+                          {m.name || m.id}
+                        </option>
+                      ))}
+                    </datalist>
+                    <SettingRow
+                      title="Default model"
+                      description="The model new sessions start on. Saved threads keep their own."
+                      control={
+                        <select
+                          value={settings.defaultModel}
+                          onChange={(e) => patchSetting("defaultModel", e.target.value)}
+                          className="max-w-[240px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+                        >
+                          <option value="">omp's own default</option>
+                          {settings.defaultModel &&
+                            !availableModels.some(
+                              (m) => modelSelector(m) === settings.defaultModel
+                            ) && (
+                              <option value={settings.defaultModel}>{settings.defaultModel}</option>
+                            )}
+                          {modelsByProvider.map(([provider, models]) => (
+                            <optgroup key={provider} label={providerLabel(provider)}>
+                              {models.map((m) => (
+                                <option key={modelSelector(m)} value={modelSelector(m)}>
+                                  {m.name || m.id}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      }
+                    />
                     <div className="grid grid-cols-2 gap-3 p-4">
                       <div>
                         <label className="mb-1 block font-mono text-[11px] text-[var(--text-muted)]">
@@ -891,6 +964,7 @@ export function SettingsModal() {
                         </label>
                         <input
                           type="text"
+                          list="omp-models"
                           value={settings.smolModel}
                           onChange={(e) => patchSetting("smolModel", e.target.value, true)}
                           placeholder="e.g. haiku, gemini-flash"
@@ -903,6 +977,7 @@ export function SettingsModal() {
                         </label>
                         <input
                           type="text"
+                          list="omp-models"
                           value={settings.slowModel}
                           onChange={(e) => patchSetting("slowModel", e.target.value, true)}
                           placeholder="e.g. opus, o3"
@@ -915,6 +990,7 @@ export function SettingsModal() {
                         </label>
                         <input
                           type="text"
+                          list="omp-models"
                           value={settings.planModel}
                           onChange={(e) => patchSetting("planModel", e.target.value, true)}
                           placeholder="e.g. opus, sonnet"
@@ -940,6 +1016,25 @@ export function SettingsModal() {
 
               {/* 5. TOOLS & EXTENSIONS (MCP, Skills & Rules, Workflows) */}
               {section === "tools" && <ToolsExtensionsPanel />}
+
+              {/* 7. UPDATES */}
+              {section === "updates" && (
+                <>
+                  <UpdatesPanel />
+                  <SettingCard>
+                    <SettingRow
+                      title="Check for updates automatically"
+                      description="At startup and every six hours. Nothing is installed until you choose Update."
+                      control={
+                        <ToggleSwitch
+                          checked={settings.autoCheckUpdates}
+                          onChange={(v) => patchSetting("autoCheckUpdates", v)}
+                        />
+                      }
+                    />
+                  </SettingCard>
+                </>
+              )}
 
               {/* 6. HARNESS (OMP) */}
               {section === "harness" && (
@@ -979,7 +1074,7 @@ export function SettingsModal() {
                             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" />
-                            {installingOmp ? "Installing…" : probe?.found ? "Update omp" : "Install omp"}
+                            {installingOmp ? "Installing…" : probe?.found ? "Check for updates" : "Install omp"}
                           </button>
                         </div>
 

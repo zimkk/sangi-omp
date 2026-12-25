@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { UpdateNotice } from "./Updates";
+import { shortcut } from "../lib/platform";
 import { baseName, formatRelativeTime } from "../lib/format";
 import { SangiVoxelLogo } from "./SangiLogo";
 
@@ -85,7 +87,7 @@ export function Sidebar() {
         <button
           type="button"
           onClick={() => void openNewTab()}
-          title="New session tab (⌘T)"
+          title={`New session tab (${shortcut("⌘T")})`}
           className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--brand-soft)] hover:text-[var(--brand)]"
         >
           <SquarePen className="h-[14px] w-[14px]" strokeWidth={1.7} />
@@ -209,8 +211,7 @@ export function Sidebar() {
             </div>
           ) : (
             filteredSessions.map((sess) => {
-              const isActive =
-                ompState.sessionId && sess.id.startsWith(ompState.sessionId.slice(0, 8));
+              const isActive = Boolean(ompState.sessionId) && sess.id === ompState.sessionId;
               const isPinned = pinnedSessions.includes(sess.path);
               return (
                 <div
@@ -328,6 +329,8 @@ export function Sidebar() {
         </button>
       </div>
 
+      <UpdateNotice />
+
       {/* Micro Footer */}
       <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5">
         <span className="truncate font-mono text-[10.5px] text-[var(--text-muted)]">
@@ -349,7 +352,7 @@ export function Sidebar() {
           <button
             type="button"
             onClick={() => openSettings("general")}
-            title="Settings (⌘,)"
+            title={`Settings (${shortcut("⌘,")})`}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Settings className="h-3.5 w-3.5" strokeWidth={1.65} />

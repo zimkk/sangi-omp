@@ -67,12 +67,15 @@ elif [ "$OS" = "Linux" ]; then
     printf '\033[31m✗ Could not find a Linux .AppImage in the latest release.\033[0m\n' >&2
     exit 1
   fi
-  DEST_DIR="$HOME/.local/bin"
-  mkdir -p "$DEST_DIR"
-  DEST="$DEST_DIR/sangi-omp.AppImage"
+  # SANGI_OMP_DEST is set by the app when it updates itself
+  DEST="${SANGI_OMP_DEST:-$HOME/.local/bin/sangi-omp.AppImage}"
+  mkdir -p "$(dirname "$DEST")"
   printf '→ Downloading Sangi-omp AppImage…\n'
-  curl -fL --progress-bar "$ASSET_URL" -o "$DEST"
-  chmod +x "$DEST"
+  # Swap the file in once complete: a running AppImage cannot be written to
+  trap 'rm -f "$DEST.new"' EXIT
+  curl -fL --progress-bar "$ASSET_URL" -o "$DEST.new"
+  chmod +x "$DEST.new"
+  mv -f "$DEST.new" "$DEST"
   printf '\033[32m✓ Installed Sangi-omp to %s\033[0m\n' "$DEST"
   printf '  Launch it with: %s\n\n' "$DEST"
 else

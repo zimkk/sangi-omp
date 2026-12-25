@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import hljs from "highlight.js";
 import { Check, Copy } from "lucide-react";
+import { openExternalUrl } from "../lib/tauri";
 
 interface CodeBlockProps {
   language?: string;
@@ -77,6 +78,21 @@ export function MarkdownView({ content }: { content: string }) {
               >
                 {children}
               </code>
+            );
+          },
+          // A plain link would replace the app itself with the page
+          a({ href, children }) {
+            return (
+              <a
+                href={href}
+                title={href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (href && /^https?:/i.test(href)) void openExternalUrl(href).catch(() => {});
+                }}
+              >
+                {children}
+              </a>
             );
           },
           pre({ children }) {
