@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from "react";
 import { Check, MessageCircleQuestion, ShieldAlert, X } from "lucide-react";
 import { prepareAskHtml, readAskForm } from "../lib/askForm";
+import { useApp } from "../store/useAppStore";
 import { parseToolApproval } from "../lib/ompProtocol";
+import { agentTitle } from "../lib/localAgents";
+import { assignments } from "../lib/subagents";
+import { modelBadge } from "./AgentsPanel";
 import { MarkdownView } from "./MarkdownView";
 import type { ExtensionUiRequest } from "../types/omp";
 
@@ -12,6 +16,13 @@ const PRIMARY_BUTTON =
 const SECONDARY_BUTTON =
   "inline-flex items-center gap-1.5 rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50";
 
+/** The app's own tools in the answers omp offers: "Approve … for this session". */
+const TOOL_WORDS: Record<string, string> = {
+  local_agent: "agents like this",
+  local_agent_message: "messages to agents",
+  local_agent_stop: "stopping agents",
+};
+
 interface CardProps {
   request: ExtensionUiRequest;
   submitting: boolean;
@@ -20,27 +31,98 @@ interface CardProps {
 
 /** A tool call or a plan waiting for the user's OK, with one button per answer omp takes. */
 function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
+  const { tabs } = useApp();
   const tool = parseToolApproval(request.raw);
+  const startsAgents = tool?.tool === "task" || tool?.tool === "local_agent";
+  const asker = typeof request.raw.localAgent === "string" ? request.raw.localAgent : null;
   const [heading, ...rest] = (request.title ?? "").split("\n");
   const body = rest.join("\n").trim();
   const options = (request.options ?? []).map((o) => (typeof o === "string" ? o : o.value));
+  // omp itself describes only the first agent of a call
+  const args = useMemo(() => {
+    const asking = tabs.find((t) => t.pendingUiRequests.some((q) => q.id === request.id));
+    const call = asking?.entries
+      .flatMap((e) => (e.kind === "assistant" ? e.toolCalls : []))
+      .find((t) => t.id === request.raw.toolCallId);
+    return call?.args ?? {};
+  }, [request, tabs]);
+  const agents = useMemo(() => (startsAgents ? assignments(args) : []), [args, startsAgents]);
+  // omp puts this before the task of each agent
+  const shared = startsAgents && typeof args.context === "string" ? args.context.trim() : "";
+  // The teammate whose model and instructions it gets can have another name than the agent
+  const as = [
+    typeof args.agent === "string" && args.agent !== agents[0]?.name && `as ${args.agent}`,
+    args.read_only === true && "read-only",
+  ].filter(Boolean);
+  // To one of its agents
+  const told = agentTitle({ id: String(args.id ?? "an agent"), local: true });
+  const message = tool?.tool === "local_agent_message" ? String(args.message ?? "").trim() : "";
 
   return (
     <div className={CARD}>
-      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-body font-medium text-[var(--text-primary)]">
         <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--status-amber)]" />
-        {tool ? (
+        {startsAgents ? (
+          <span>Start {agents.length > 1 ? `${agents.length} agents` : "an agent"}?</span>
+        ) : tool?.tool === "local_agent_message" ? (
+          <span>Send a message to {told}?</span>
+        ) : tool?.tool === "local_agent_stop" ? (
+          <span>Stop {told}?</span>
+        ) : tool ? (
           <span>
-            Allow <code className="font-mono text-[12.5px]">{tool.tool}</code>?
+            Allow{asker && ` ${agentTitle({ id: asker, local: true })} to use`}{" "}
+            <code className="font-mono text-body">{tool.tool}</code>?
           </span>
         ) : (
           <span>{heading}</span>
         )}
       </div>
       <div className="flex flex-col gap-3 p-4">
+        {shared && (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
+            <div className="text-body font-medium text-[var(--text-primary)]">
+              {agents.length > 1 ? "For all agents" : "Background"}
+            </div>
+            <p className="mt-1 max-h-40 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+              {shared}
+            </p>
+          </div>
+        )}
+        {agents.map((agent, i) => (
+          <div key={i} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-body font-medium text-[var(--text-primary)]">{agent.name}</span>
+              {agent.model && (
+                <span className="truncate font-mono text-micro text-[var(--brand)]">
+                  {modelBadge(agent.model).name}
+                </span>
+              )}
+              {tool?.tool === "local_agent" && as.length > 0 && (
+                <span className="truncate text-caption text-[var(--text-muted)]">{as.join(", ")}</span>
+              )}
+            </div>
+            <p className="mt-1 max-h-40 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+              {agent.task}
+            </p>
+          </div>
+        ))}
+        {startsAgents && (
+          <p className="text-body text-[var(--status-amber)]">
+            {tool?.tool === "task"
+              ? "Agents edit files and run commands without asking you again."
+              : "It runs in its provider's own program, with that program's rules: it can edit this project's files without asking you, unless you set it up without editing tools."}
+          </p>
+        )}
+        {message && (
+          <p className="max-h-72 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+            {message}
+          </p>
+        )}
         {body &&
+          agents.length === 0 &&
+          !message &&
           (tool ? (
-            <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+            <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
               {body}
             </pre>
           ) : (
@@ -57,7 +139,7 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
               onClick={() => void onSubmit({ value })}
               className={i === 0 ? PRIMARY_BUTTON : SECONDARY_BUTTON}
             >
-              {value}
+              {value.replace(/local_agent(_message|_stop)?/, (name) => TOOL_WORDS[name])}
             </button>
           ))}
         </div>
@@ -105,14 +187,14 @@ function QuestionsCard({ request, submitting, onSubmit }: CardProps) {
 
   return (
     <div className={CARD}>
-      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)]">
+      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-body font-medium text-[var(--text-primary)]">
         <MessageCircleQuestion className="h-4 w-4 shrink-0" style={{ color: "var(--brand)" }} />
         {request.title || "omp has a question"}
       </div>
       <div className="space-y-4 p-4">
         {questions.map((q) => (
           <div key={q.id} className="space-y-1.5">
-            <div className="text-[13px] font-medium text-[var(--text-primary)]">{q.question}</div>
+            <div className="text-body font-medium text-[var(--text-primary)]">{q.question}</div>
             {q.options.map((o) => {
               const active = (picked[q.id] ?? []).includes(o.label) && (q.multi || !custom[q.id]?.trim());
               return (
@@ -127,9 +209,9 @@ function QuestionsCard({ request, submitting, onSubmit }: CardProps) {
                       : "border-[var(--border-subtle)] hover:border-[var(--border-default)]"
                   }`}
                 >
-                  <span className="text-[13px] text-[var(--text-primary)]">{o.label}</span>
+                  <span className="text-body text-[var(--text-primary)]">{o.label}</span>
                   {o.description && (
-                    <span className="text-[11.5px] text-[var(--text-muted)]">{o.description}</span>
+                    <span className="text-caption text-[var(--text-muted)]">{o.description}</span>
                   )}
                 </button>
               );
@@ -139,7 +221,7 @@ function QuestionsCard({ request, submitting, onSubmit }: CardProps) {
               value={custom[q.id] ?? ""}
               onChange={(e) => setCustom((cur) => ({ ...cur, [q.id]: e.target.value }))}
               placeholder="Other…"
-              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-1.5 text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
             />
           </div>
         ))}
@@ -218,7 +300,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
           ) : (
             <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--status-amber)]" />
           )}
-          <span className="text-[13px] font-medium whitespace-pre-wrap text-[var(--text-primary)]">
+          <span className="text-body font-medium whitespace-pre-wrap text-[var(--text-primary)]">
             {request.title || (isQuestion ? "omp has a question" : "Confirm")}
           </span>
         </div>
@@ -226,7 +308,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
 
       <div className="space-y-3 p-4">
         {request.message && (
-          <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--text-secondary)]">
+          <p className="whitespace-pre-wrap text-body leading-relaxed text-[var(--text-secondary)]">
             {request.message}
           </p>
         )}
@@ -234,7 +316,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
         {askInnerHtml && (
           <form onSubmit={handleHtmlFormSubmit} className="space-y-3">
             <div
-              className="sangi-prose rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-[13px] [&_fieldset]:my-2 [&_fieldset]:rounded-md [&_fieldset]:border [&_fieldset]:border-[var(--border-subtle)] [&_fieldset]:p-2.5 [&_input[type=text]]:w-full [&_input[type=text]]:rounded [&_input[type=text]]:border [&_input[type=text]]:border-[var(--border-default)] [&_input[type=text]]:bg-[var(--bg-input)] [&_input[type=text]]:px-2.5 [&_input[type=text]]:py-1.5 [&_label]:flex [&_label]:items-center [&_label]:gap-2 [&_label]:py-1 [&_legend]:px-1 [&_legend]:text-xs [&_legend]:font-medium [&_select]:rounded [&_select]:border [&_select]:border-[var(--border-default)] [&_select]:bg-[var(--bg-input)] [&_select]:px-2 [&_select]:py-1 [&_textarea]:w-full [&_textarea]:rounded [&_textarea]:border [&_textarea]:border-[var(--border-default)] [&_textarea]:bg-[var(--bg-input)] [&_textarea]:p-2"
+              className="sangi-prose rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-body [&_fieldset]:my-2 [&_fieldset]:rounded-md [&_fieldset]:border [&_fieldset]:border-[var(--border-subtle)] [&_fieldset]:p-2.5 [&_input[type=text]]:w-full [&_input[type=text]]:rounded [&_input[type=text]]:border [&_input[type=text]]:border-[var(--border-default)] [&_input[type=text]]:bg-[var(--bg-input)] [&_input[type=text]]:px-2.5 [&_input[type=text]]:py-1.5 [&_label]:flex [&_label]:items-center [&_label]:gap-2 [&_label]:py-1 [&_legend]:px-1 [&_legend]:text-xs [&_legend]:font-medium [&_select]:rounded [&_select]:border [&_select]:border-[var(--border-default)] [&_select]:bg-[var(--bg-input)] [&_select]:px-2 [&_select]:py-1 [&_textarea]:w-full [&_textarea]:rounded [&_textarea]:border [&_textarea]:border-[var(--border-default)] [&_textarea]:bg-[var(--bg-input)] [&_textarea]:p-2"
               dangerouslySetInnerHTML={askInnerHtml}
             />
             <div className="flex items-center justify-end gap-2">
@@ -301,11 +383,11 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
                         : "border-[var(--border-subtle)] hover:border-[var(--border-default)]"
                     }`}
                   >
-                    <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                    <span className="text-body font-medium text-[var(--text-primary)]">
                       {label}
                     </span>
                     {desc && (
-                      <span className="text-[11.5px] text-[var(--text-muted)]">{desc}</span>
+                      <span className="text-caption text-[var(--text-muted)]">{desc}</span>
                     )}
                   </button>
                 );
@@ -341,7 +423,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
                 value={textVal}
                 onChange={(e) => setTextVal(e.target.value)}
                 placeholder={request.placeholder || "Type your response…"}
-                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-2 font-mono text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-2 font-mono text-body text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
               />
               <div className="flex items-center justify-end gap-2">
                 <button

@@ -67,6 +67,12 @@ export function describeStop(
   if (msg.stopReason === "aborted") return { text: "Interrupted", level: "info" };
   if (msg.stopReason !== "error") return null;
   const raw = typeof msg.errorMessage === "string" ? msg.errorMessage : "";
+  // From a provider's own program, which says it in full
+  if (msg.local === true) return { text: raw || "It gave no reason.", level: "error" };
+  const hint =
+    msg.provider === "antigravity-cli"
+      ? "\n\nGoogle refuses Antigravity's sign-in in omp. Choose another model to lead, and give this one to an agent of your team: there it runs in Google's own program."
+      : "";
   // Provider errors arrive as `401 {"type":"error","error":{"message":"…"}}`
   const m = raw.match(/^(\d{3})\s+(\{[\s\S]*\})$/);
   if (m) {
@@ -74,13 +80,13 @@ export function describeStop(
       const body = JSON.parse(m[2]) as { error?: { message?: unknown }; message?: unknown };
       const inner = body.error?.message ?? body.message;
       if (typeof inner === "string" && inner) {
-        return { text: `Model request failed (${m[1]}): ${inner}`, level: "error" };
+        return { text: `Model request failed (${m[1]}): ${inner}${hint}`, level: "error" };
       }
     } catch {
       // fall through to the raw text
     }
   }
-  return { text: `Model request failed: ${raw || "unknown error"}`, level: "error" };
+  return { text: `Model request failed: ${raw || "unknown error"}${hint}`, level: "error" };
 }
 
 export function looksLikeDiff(text: string): boolean {
@@ -93,7 +99,11 @@ export function looksLikeDiff(text: string): boolean {
   );
 }
 
-export function extractToolOutputAndDiff(result: unknown): { output: string; diff?: string } {
+export function extractToolOutputAndDiff(result: unknown): {
+  output: string;
+  diff?: string;
+  images?: ToolCallItem["images"];
+} {
   if (typeof result === "string") {
     return {
       output: result,
@@ -132,10 +142,15 @@ export function extractToolOutputAndDiff(result: unknown): { output: string; dif
   if (!diff && looksLikeDiff(output)) {
     diff = output;
   }
-  return { output, diff };
+  const images = extractImages(obj.content);
+  return { output, diff, ...(images.length > 0 ? { images } : {}) };
 }
 
-export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
+/**
+ * Turns omp's messages into chat entries. `fromAgents` keeps messages other agents wrote,
+ * which in a subagent's chat are its assignments.
+ */
+export function hydrateHistoryMessages(messages: unknown[], fromAgents = false): ChatEntry[] {
   const entries: ChatEntry[] = [];
   const toolIndex = new Map<string, { entryIdx: number; toolIdx: number }>();
 
@@ -146,7 +161,7 @@ export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
     const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
 
     if (role === "user") {
-      if (msg.attribution !== undefined && msg.attribution !== "user") continue;
+      if (!fromAgents && msg.attribution !== undefined && msg.attribution !== "user") continue;
       const text = extractText(msg.content);
       const images = extractImages(msg.content);
       if (text.trim() || images.length > 0) {
@@ -237,9 +252,7 @@ export function hydrateHistoryMessages(messages: unknown[]): ChatEntry[] {
         if (entry && entry.kind === "assistant") {
           const tc = entry.toolCalls[loc.toolIdx];
           if (tc) {
-            const { output, diff } = extractToolOutputAndDiff(msg);
-            tc.output = output;
-            tc.diff = diff;
+            Object.assign(tc, extractToolOutputAndDiff(msg));
             tc.status = msg.isError ? "error" : "success";
           }
         }
@@ -320,6 +333,23 @@ export function parseQueuedMessages(source: unknown): QueuedPrompt[] {
   return [...read(q.steering, "steering"), ...read(q.followUp, "followUp")];
 }
 
+/** Messages omp gives back from its queues when it is stopped with `abort_and_restore_queue`. */
+export function withdrawnMessages(
+  source: unknown
+): Array<{ text: string; images: Array<{ mimeType: string; data: string }> }> {
+  const q = (source ?? {}) as Record<string, unknown>;
+  return [q.steering, q.followUp]
+    .flatMap((list) => (Array.isArray(list) ? list : []))
+    .map((entry) => (typeof entry === "string" ? { text: entry } : (entry ?? {})))
+    .map(({ text, images }: { text?: unknown; images?: unknown }) => ({
+      text: typeof text === "string" ? text : "",
+      images: (Array.isArray(images) ? images : []).filter(
+        (i) => typeof i?.data === "string" && typeof i?.mimeType === "string"
+      ),
+    }))
+    .filter((m) => m.text.trim() || m.images.length > 0);
+}
+
 /**
  * Finds omp's session entry for the user message being rewound to. `sent` are the texts of
  * the chat's user messages that reached the model and `index` the one to rewind to.
@@ -351,6 +381,10 @@ export function detectAtMentionQuery(draft: string): string | null {
   const m = draft.match(/(?:^|\s)@([A-Za-z0-9_./\\-]*)$/);
   return m ? m[1] : null;
 }
+
+/** Names a file the way omp reads it from a message. */
+export const fileMention = (path: string) =>
+  /^[A-Za-z0-9_./\\-]+$/.test(path) ? `@${path}` : `@"${path}"`;
 
 export function shouldSubmitComposerKey(
   key: string,

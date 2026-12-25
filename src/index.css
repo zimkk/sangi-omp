@@ -3,6 +3,15 @@
 @import "@fontsource-variable/geist-mono";
 @import "@xterm/xterm/css/xterm.css";
 
+/* Type scale. Four sizes carry the interface: nothing is smaller than 11px, and
+   13px is the size to read and click. */
+@theme {
+  --text-micro: 11px;
+  --text-caption: 12px;
+  --text-body: 13px;
+  --text-lead: 14px;
+}
+
 /* ============================================================================
    SANGI-OMP BRAND SYSTEM — "Obsidian & Ember" (Dark) / "Alabaster & Ember" (Light)
    Original warm geometric identity — zero Vercel monochrome clone chrome.
@@ -10,6 +19,7 @@
 
 :root,
 .dark {
+  color-scheme: dark;
   --bg-canvas: #0b0a0d;
   --bg-rail: #070609;
   --bg-subtle: #111015;
@@ -18,16 +28,16 @@
   --bg-surface-active: rgba(255, 245, 238, 0.085);
   --bg-elevated: #17151c;
   --bg-input: #131218;
-  --bg-user-msg: rgba(232, 111, 74, 0.075);
+  --bg-user-msg: #1c1a21;
   --bg-code: #0d0c10;
 
   --border-subtle: rgba(255, 242, 232, 0.075);
   --border-default: rgba(255, 242, 232, 0.12);
-  --border-strong: rgba(232, 111, 74, 0.42);
+  --border-strong: rgba(255, 242, 232, 0.24);
 
   --text-primary: #f4f1ec;
   --text-secondary: #a8a29e;
-  --text-muted: #706a66;
+  --text-muted: #8f8883;
 
   /* Signature Sangi-omp Ember-Coral Accent */
   --brand: #e86f4a;
@@ -69,11 +79,12 @@
   --diff-hunk-bg: rgba(232, 111, 74, 0.08);
   --diff-hunk-fg: #ffad8f;
 
-  --shadow-composer: 0 1px 0 0 rgba(255, 240, 228, 0.055) inset, 0 12px 34px rgba(0, 0, 0, 0.52);
-  --shadow-popover: 0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 240, 228, 0.09);
+  --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 0 0 1px rgba(255, 240, 228, 0.1), 0 2px 6px rgba(0, 0, 0, 0.35), 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 
 .light {
+  color-scheme: light;
   --bg-canvas: #faf9f6;
   --bg-rail: #f3f1ec;
   --bg-subtle: #f5f3ee;
@@ -82,19 +93,19 @@
   --bg-surface-active: rgba(28, 25, 23, 0.08);
   --bg-elevated: #ffffff;
   --bg-input: #ffffff;
-  --bg-user-msg: rgba(217, 91, 52, 0.075);
+  --bg-user-msg: #f0ede7;
   --bg-code: #f5f3ee;
 
   --border-subtle: rgba(28, 25, 23, 0.08);
   --border-default: rgba(28, 25, 23, 0.13);
-  --border-strong: rgba(217, 91, 52, 0.45);
+  --border-strong: rgba(28, 25, 23, 0.26);
 
   --text-primary: #1c1917;
   --text-secondary: #57534e;
-  --text-muted: #8a837b;
+  --text-muted: #6f6962;
 
-  --brand: #d95b34;
-  --brand-hover: #c24b26;
+  --brand: #b84621;
+  --brand-hover: #a93f1e;
   --brand-soft: rgba(217, 91, 52, 0.1);
   --brand-glow: rgba(217, 91, 52, 0.16);
 
@@ -106,9 +117,9 @@
   --brand-voxel-right: #9c3a1c;
   --voxel-stroke: rgba(250, 249, 246, 0.55);
 
-  --accent-bg: #d95b34;
+  --accent-bg: #b84621;
   --accent-fg: #ffffff;
-  --accent-hover: #c24b26;
+  --accent-hover: #a93f1e;
 
   --selection-bg: rgba(217, 91, 52, 0.18);
   --selection-fg: #1c1917;
@@ -132,7 +143,7 @@
   --diff-hunk-fg: #c24b26;
 
   --shadow-composer: 0 1px 2px rgba(28, 25, 23, 0.04), 0 10px 28px rgba(28, 25, 23, 0.06);
-  --shadow-popover: 0 14px 40px rgba(28, 25, 23, 0.12), 0 0 0 1px rgba(28, 25, 23, 0.08);
+  --shadow-popover: 0 0 0 1px rgba(28, 25, 23, 0.08), 0 2px 6px rgba(28, 25, 23, 0.06), 0 16px 40px rgba(28, 25, 23, 0.12);
 }
 
 /* Dynamic Brand Accent Overrides */
@@ -141,7 +152,6 @@
   --brand-hover: #f0b154;
   --brand-soft: rgba(229, 160, 61, 0.13);
   --brand-glow: rgba(229, 160, 61, 0.22);
-  --border-strong: rgba(229, 160, 61, 0.42);
   --brand-voxel-top: #ffd27d;
   --brand-voxel-left: #e5a03d;
   --brand-voxel-right: #9c6417;
@@ -154,7 +164,6 @@
   --brand-hover: #4ae2aa;
   --brand-soft: rgba(52, 211, 153, 0.13);
   --brand-glow: rgba(52, 211, 153, 0.22);
-  --border-strong: rgba(52, 211, 153, 0.42);
   --brand-voxel-top: #86efca;
   --brand-voxel-left: #34d399;
   --brand-voxel-right: #11805a;
@@ -167,7 +176,6 @@
   --brand-hover: #74adfa;
   --brand-soft: rgba(91, 156, 246, 0.13);
   --brand-glow: rgba(91, 156, 246, 0.22);
-  --border-strong: rgba(91, 156, 246, 0.42);
   --brand-voxel-top: #a3c8ff;
   --brand-voxel-left: #5b9cf6;
   --brand-voxel-right: #2456a8;
@@ -175,12 +183,36 @@
   --accent-hover: #74adfa;
 }
 
+/* On light backgrounds the accents need darker shades to stay readable */
+.light[data-accent="amber"] {
+  --brand: #8a5a0c;
+  --brand-hover: #734a08;
+  --accent-bg: #8a5a0c;
+  --accent-fg: #ffffff;
+  --accent-hover: #734a08;
+}
+
+.light[data-accent="jade"] {
+  --brand: #0b7553;
+  --brand-hover: #085f43;
+  --accent-bg: #0b7553;
+  --accent-fg: #ffffff;
+  --accent-hover: #085f43;
+}
+
+.light[data-accent="cobalt"] {
+  --brand: #2461bd;
+  --brand-hover: #1c4f9c;
+  --accent-bg: #2461bd;
+  --accent-fg: #ffffff;
+  --accent-hover: #1c4f9c;
+}
+
 .dark[data-accent="mono"] {
   --brand: #e4e4e7;
   --brand-hover: #ffffff;
   --brand-soft: rgba(255, 255, 255, 0.09);
   --brand-glow: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.28);
   --brand-voxel-top: #ffffff;
   --brand-voxel-left: #a1a1aa;
   --brand-voxel-right: #52525b;
@@ -194,7 +226,6 @@
   --brand-hover: #27272a;
   --brand-soft: rgba(24, 24, 27, 0.08);
   --brand-glow: rgba(24, 24, 27, 0.12);
-  --border-strong: rgba(24, 24, 27, 0.28);
   --brand-voxel-top: #52525b;
   --brand-voxel-left: #27272a;
   --brand-voxel-right: #09090b;
@@ -222,6 +253,50 @@ body,
   color: var(--text-primary);
 }
 
+:root {
+  accent-color: var(--brand);
+}
+
+/* Keyboard focus is always visible; a mouse click does not draw it */
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline-offset: -1px;
+}
+.sangi-quiet-focus:focus-visible {
+  outline: none;
+}
+
+@layer base {
+  select,
+  option,
+  optgroup {
+    font-family: inherit;
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+}
+
+@keyframes sangi-pop {
+  from { opacity: 0; transform: scale(0.98); }
+}
+.sangi-pop {
+  animation: sangi-pop 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 code,
 pre,
 kbd,
@@ -237,6 +312,14 @@ kbd,
 /* ============================================================================
    VOXEL WATERMARK & LOGO ANIMATION LOOPS (GPU-composited, silky smooth)
    ============================================================================ */
+
+@keyframes sangi-flow-dash {
+  to { stroke-dashoffset: -20; }
+}
+.sangi-flow-running { stroke-dasharray: 6 4; animation: sangi-flow-dash 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .sangi-flow-running { animation: none; }
+}
 
 @keyframes sangi-float-a {
   0%, 100% { transform: translateY(0px); }
@@ -325,19 +408,6 @@ kbd,
   background: var(--border-strong);
 }
 
-/* Tauri macOS drag region helpers */
-[data-tauri-drag-region] {
-  -webkit-app-region: drag;
-}
-button,
-input,
-textarea,
-select,
-a,
-[data-no-drag] {
-  -webkit-app-region: no-drag;
-}
-
 /* Warm Obsidian / Alabaster syntax highlighting */
 .hljs {
   background: transparent !important;
@@ -399,7 +469,7 @@ a,
 /* Editorial prose inside chat */
 .sangi-prose {
   font-size: var(--chat-font-size, 14.5px);
-  line-height: 1.72;
+  line-height: 1.65;
   color: var(--text-primary);
   letter-spacing: -0.006em;
 }
@@ -433,14 +503,14 @@ a,
 .sangi-prose ul { list-style-type: disc; }
 .sangi-prose ol { list-style-type: decimal; }
 .sangi-prose li { margin: 0.25em 0; }
-.sangi-prose li::marker { color: var(--brand); }
+.sangi-prose li::marker { color: var(--text-muted); }
 .sangi-prose a {
   color: var(--brand);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .sangi-prose blockquote {
-  border-left: 2px solid var(--brand);
+  border-left: 2px solid var(--border-strong);
   padding-left: 0.9em;
   margin: 0.75em 0;
   color: var(--text-secondary);

@@ -1,6 +1,6 @@
 [package]
 name = "sangi-omp"
-version = "0.2.0"
+version = "0.3.0"
 description = "Sangi-omp — Cross-platform desktop UI app for Oh My Pi (omp), built in Rust"
 authors = ["Hassan \"zimkk\" Nazir"]
 edition = "2021"
@@ -15,9 +15,11 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 portable-pty = "0.9"
 ignore = "0.4"
 dirs = "6"
+base64 = "0.23"

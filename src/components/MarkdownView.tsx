@@ -36,19 +36,19 @@ function CodeBlock({ language, code }: CodeBlockProps) {
   return (
     <div className="my-3 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]">
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-1.5">
-        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+        <span className="font-mono text-caption text-[var(--text-muted)]">
           {language || "text"}
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-caption text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           {copied ? <Check className="h-3 w-3 text-[var(--status-green)]" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>
-      <pre className="m-0 overflow-x-auto p-3.5 text-[12.5px] leading-[1.6]">
+      <pre className="m-0 overflow-x-auto p-3.5 text-body leading-[1.6]">
         <code
           className="hljs font-mono"
           dangerouslySetInnerHTML={{ __html: highlighted }}
@@ -73,7 +73,7 @@ export function MarkdownView({ content }: { content: string }) {
             }
             return (
               <code
-                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[12.5px] text-[var(--text-primary)]"
+                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-body text-[var(--text-primary)]"
                 {...props}
               >
                 {children}

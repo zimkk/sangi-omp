@@ -12,18 +12,42 @@ import {
   exportSessionToDisk,
   getDefaultWorkspaceDir,
   getGitStatus,
+  getProjectRoot,
+  getWorktreeReview,
+  shareProjectMemory,
   gitCreateWorktree,
+  mergeWorktree,
+  removeWorktree,
   listSavedSessions,
+  listSessionAgents,
+  readSessionAgent,
   ompDetect,
   ompSendRpc,
   ompStartSession,
+  ompStopAll,
   ompStopSession,
+  ompUpdateAgents,
   pickWorkspaceFolder,
   subscribeOmpEvents,
   writeWorkspaceFile,
 } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
+import { attemptBranch, isBusy, samePath } from "../lib/orchestration";
+import { parseProjects, patchProject, projectKey, type ProjectSettings } from "../lib/projects";
+import {
+  applyLifecycle,
+  applyProgress,
+  endAll,
+  isRunning,
+  relayPrompt,
+  restoreAgents,
+  type AgentTranscript,
+} from "../lib/subagents";
+import { flowModels, sessionOverlay, teamFiles } from "../lib/team";
 import { DEFAULT_SETTINGS, mergeAppSettings } from "../lib/brandThemes";
+import { parseReport } from "../lib/localAgents";
+import { agentModels, type LocalProgram } from "../lib/localTools";
+import { useLocalAgents } from "./useLocalAgents";
 import { modelSelector } from "../lib/modelPicker";
 import {
   autoApprovalValue,
@@ -35,6 +59,7 @@ import {
   findBranchEntry,
   hydrateHistoryMessages,
   parseQueuedMessages,
+  withdrawnMessages,
 } from "../lib/ompProtocol";
 import type {
   AppSettings,
@@ -57,13 +82,18 @@ import type {
   SlashCommand,
   TodoPhase,
   ToolCallItem,
+  FlowPlan,
+  WorktreeMergeResult,
 } from "../types/omp";
 
 const STORAGE_WORKSPACES = "sangi_omp_workspaces_v1";
 const STORAGE_ACTIVE_WORKSPACE = "sangi_omp_active_workspace_v1";
 const STORAGE_THEME = "sangi_omp_theme_v1";
 const STORAGE_SETTINGS = "sangi_omp_settings_v2";
+const STORAGE_PANELS = "sangi_omp_open_panels_v1";
 const STORAGE_PINNED = "sangi_omp_pinned_sessions_v1";
+const STORAGE_PROJECTS = "sangi_omp_projects_v1";
+const STORAGE_SESSION_DIRS = "sangi_omp_session_dirs_v1";
 const STORAGE_WORKFLOWS = "sangi_omp_workflows_v1";
 
 const BUILTIN_WORKFLOWS: PromptWorkflow[] = [
@@ -116,6 +146,15 @@ const EMPTY_GIT: GitStatusResult = {
   files: [],
 };
 
+/** Extra folders of each session, by session ID. */
+function readSessionDirs(): Record<string, string[]> {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_SESSION_DIRS) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
 function makeId(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -123,7 +162,7 @@ function makeId(prefix = "id"): string {
 type AssistantEntry = Extract<ChatEntry, { kind: "assistant" }>;
 type UserEntry = Extract<ChatEntry, { kind: "user" }>;
 
-const isSentToModel = (e: ChatEntry): e is UserEntry => e.kind === "user" && !e.local;
+export const isSentToModel = (e: ChatEntry): e is UserEntry => e.kind === "user" && !e.local;
 
 /** Returns a copy of the entries with the running assistant message replaced, adding one if needed. */
 function patchStreamingEntry(
@@ -168,6 +207,35 @@ function notice(text: string, level: "info" | "warn" | "error"): ChatEntry {
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** What a session is started with. */
+interface BootOptions {
+  resumePath?: string;
+  importFrom?: "claude" | "codex" | "agy";
+  model?: string;
+  thinking?: string;
+  extraDirs?: string[];
+  extraModels?: string[];
+  /** Sent as soon as omp is ready. */
+  firstPrompt?: { text: string; images?: ImageAttachment[] };
+}
+
+const withoutMessage = (live: SessionTab["liveAgent"]) =>
+  live && { ...live, message: null, version: live.version + 1 };
+
+/** A tab whose omp is gone: nothing in it is still going on. */
+const disconnected = (t: SessionTab): SessionTab => ({
+  ...t,
+  ompState: { ...t.ompState, isStreaming: false, isCompacting: false },
+  entries: finishStreamingEntries(t.entries),
+  subagents: endAll(t.subagents),
+  liveAgent: withoutMessage(t.liveAgent),
+  awaitingAgents: false,
+  pendingUiRequests: [],
+  queuedPrompts: [],
+  switchingModel: null,
+  connectionStatus: "disconnected",
+});
+
 function createEmptyTab(
   cwd: string,
   title = "New session",
@@ -179,6 +247,10 @@ function createEmptyTab(
     title,
     cwd,
     isWorktree,
+    extraDirs: [],
+    subagents: [],
+    team: [],
+    review: null,
     connectionStatus: "disconnected",
     connectionError: null,
     ompState: {},
@@ -198,9 +270,21 @@ function createEmptyTab(
   };
 }
 
-export type InspectorTab = "changes" | "plan" | "files" | "session";
+export type InspectorTab = "changes" | "plan" | "files" | "agents" | "session";
+export type MainView = "chat" | "board" | "flow";
+
+export interface NewTask {
+  prompt: string;
+  /** "provider/model" of each attempt; an empty entry leaves the choice to omp. */
+  models: string[];
+  /** Gives each attempt its own copy of the repository. */
+  isolated: boolean;
+  flow?: FlowPlan;
+}
+
 export type SettingsSection =
   | "general"
+  | "project"
   | "appearance"
   | "terminal"
   | "accounts"
@@ -219,6 +303,9 @@ export interface AppContextValue {
   setInspectorTab: React.Dispatch<React.SetStateAction<InspectorTab>>;
   terminalOpen: boolean;
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  /** What fills the space between the sidebar and the inspector. */
+  mainView: MainView;
+  setMainView: React.Dispatch<React.SetStateAction<MainView>>;
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   settingsSection: SettingsSection;
@@ -246,7 +333,29 @@ export interface AppContextValue {
     }
   ) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
-  createWorktreeAndOpenTab: (branchName: string) => Promise<string>;
+  /** Starts a task in one new session per model, in the background. Resolves to their tab IDs. */
+  startTask: (task: NewTask) => Promise<string[]>;
+  setTabFlow: (tabId: string, flow: FlowPlan) => void;
+  /** The agent whose chat fills the chat area instead of the session's own. */
+  openAgent: { tabId: string; agentId: string } | null;
+  showAgent: (tabId: string, agentId: string | null) => void;
+  /** What an agent wrote after `fromByte`, also for one from an earlier run of omp. */
+  loadAgentTranscript: (tabId: string, agentId: string, fromByte: number) => Promise<AgentTranscript>;
+  /** Writes to an agent. Says whether it went there directly or through the lead; "shown" when
+   * its chat already has the message. */
+  messageAgent: (
+    tabId: string,
+    agentId: string,
+    message: string
+  ) => Promise<"direct" | "relayed" | "shown">;
+  /** False when the agent had already finished. */
+  stopAgent: (tabId: string, agentId: string) => Promise<boolean>;
+  /** Stops the lead and every agent it started. */
+  stopEverything: (tabId: string) => Promise<void>;
+  /** Merges a worktree session's work into the main checkout. */
+  mergeSession: (tabId: string) => Promise<WorktreeMergeResult>;
+  /** Closes a worktree session and deletes its copy; `force` also drops unmerged work. */
+  removeSessionWorktree: (tabId: string, force: boolean) => Promise<void>;
 
   // Workspaces
   workspaces: string[];
@@ -254,6 +363,14 @@ export interface AppContextValue {
   selectWorkspace: (path: string) => Promise<void>;
   addWorkspaceViaDialog: () => Promise<void>;
   removeWorkspace: (path: string) => void;
+  /** Settings of the project the active session belongs to. */
+  project: ProjectSettings;
+  updateProject: (path: string, patch: ProjectSettings) => void;
+  /** Chooses the branch the active session's worktree will start from. */
+  setWorktreeBase: (branch: string | undefined) => void;
+  /** Lets the active session work in another folder too; asks for one. */
+  addSessionDir: () => Promise<void>;
+  removeSessionDir: (path: string) => Promise<void>;
 
   // Saved sessions & pins
   savedSessions: SavedSessionSummary[];
@@ -269,6 +386,12 @@ export interface AppContextValue {
   ompState: OmpSessionState;
   sessionStats: SessionStats | null;
   availableModels: ModelInfo[];
+  /** Models an agent can be given, which includes those only their provider's own program runs. */
+  agentModels: ModelInfo[];
+  /** The providers' own programs, which can run agents outside of omp. */
+  agentPrograms: LocalProgram[];
+  /** Asks them again whether they are signed in. */
+  refreshPrograms: () => Promise<void>;
   modelRows: ModelPickerRow[];
   recentModelCount: number;
   switchingModel: string | null;
@@ -290,6 +413,10 @@ export interface AppContextValue {
   // Composer & actions
   composerDraft: string;
   setComposerDraft: React.Dispatch<React.SetStateAction<string>>;
+  composerImages: ImageAttachment[];
+  setComposerImages: React.Dispatch<React.SetStateAction<ImageAttachment[]>>;
+  /** Where the terminal works: the active session's folder. */
+  terminalFolder: string;
   insertIntoComposer: (snippet: string) => void;
   refreshGitStatus: () => Promise<void>;
   startFreshSession: (cwdOverride?: string) => Promise<void>;
@@ -301,6 +428,12 @@ export interface AppContextValue {
   restartIdleSessions: () => Promise<number>;
   /** Resolves to false when the message could not be handed to omp. */
   sendPrompt: (
+    message: string,
+    mode?: "prompt" | "steer" | "follow_up",
+    images?: ImageAttachment[]
+  ) => Promise<boolean>;
+  sendPromptTo: (
+    tabId: string,
     message: string,
     mode?: "prompt" | "steer" | "follow_up",
     images?: ImageAttachment[]
@@ -317,9 +450,13 @@ export interface AppContextValue {
   exportActiveSessionMarkdown: () => Promise<string | null>;
   saveTextAsArtifact: (fileName: string, content: string) => Promise<void>;
   clearRpcLog: () => void;
+  /** Sends an omp command to a tab and resolves to its answer. */
+  requestRpc: <T>(tabId: string, payload: Record<string, unknown>) => Promise<T>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+const joinDraft = (...texts: string[]) => texts.filter((text) => text.trim()).join("\n\n");
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<"dark" | "light">(() => {
@@ -327,8 +464,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return saved === "light" ? "light" : "dark";
   });
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [savedPanels] = useState<{ sidebar?: boolean; inspector?: boolean }>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_PANELS) ?? "{}") ?? {};
+    } catch {
+      return {};
+    }
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(savedPanels.sidebar !== false);
+  const [inspectorOpen, setInspectorOpen] = useState(savedPanels.inspector === true);
+  useEffect(() => {
+    localStorage.setItem(
+      STORAGE_PANELS,
+      JSON.stringify({ sidebar: sidebarOpen, inspector: inspectorOpen })
+    );
+  }, [inspectorOpen, sidebarOpen]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("changes");
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -391,12 +541,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
   const [composerDraft, setComposerDraft] = useState("");
+  const [composerImages, setComposerImages] = useState<ImageAttachment[]>([]);
+  const [terminalFolder, setTerminalFolder] = useState<string | null>(null);
+  const [projects, setProjects] = useState(() => parseProjects(localStorage.getItem(STORAGE_PROJECTS)));
+  const [mainView, setMainView] = useState<MainView>("chat");
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
 
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
+
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+
+  const [openAgent, setOpenAgent] = useState<AppContextValue["openAgent"]>(null);
+  const openAgentRef = useRef(openAgent);
+  const mainViewRef = useRef(mainView);
+  mainViewRef.current = mainView;
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -405,6 +567,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const pendingRpc = useRef<
     Map<string, { tabId: string; resolve: (data: unknown) => void; reject: (e: Error) => void }>
   >(new Map());
+  /** Tasks of new sessions, sent once their omp is ready. */
+  const firstPrompts = useRef(new Map<string, NonNullable<BootOptions["firstPrompt"]>>());
+  /** The latest start of each open tab, and whether it got as far as showing its conversation. */
+  const boots = useRef(
+    new Map<string, { opts: BootOptions; nested: boolean; started?: boolean; effort?: string }>()
+  );
+  const closedTabs = useRef(new Set<string>());
+  /** Settles once the omps of an earlier page load are gone. */
+  const cleanedUp = useRef<Promise<void>>(Promise.resolve());
   const sendChains = useRef<Map<string, Promise<void>>>(new Map());
   const syncTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   /** Tabs with a `/plan` command in flight: their reported plan state is not settled yet. */
@@ -421,7 +592,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () =>
       activeTab.entries
         .filter(isSentToModel)
-        .filter((e) => e.checkpointId)
+        // Going back to before a report is no use without the agent that gave it
+        .filter((e) => e.checkpointId && !parseReport(e.text))
         .map((e, i) => ({
           id: e.checkpointId!,
           turnIndex: i + 1,
@@ -551,6 +723,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [sendRawRpc]
   );
 
+  const local = useLocalAgents({ tabsRef, settingsRef, updateTab, addNotice, requestRpc, sendRawRpc });
+  const {
+    agents: localAgents,
+    cancelCall,
+    onToolCall,
+    registerTools,
+    reportRead,
+    takeBack,
+    transcript: localTranscript,
+    usablePrograms,
+  } = local;
+
+  // A program is told its permissions when it starts, so a stricter mode has to reach it here
+  const modes = tabs.map((t) => `${t.id}:${t.permissionMode}`).join();
+  useEffect(() => {
+    // Not for a mode that Shift+Tab only passes through
+    const timer = setTimeout(() => {
+      for (const tab of tabsRef.current) void localAgents.restrict(tab.id, tab.permissionMode);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [localAgents, modes]);
+
   const rejectPendingRpc = useCallback((tabId: string, reason: string) => {
     for (const [id, waiting] of pendingRpc.current) {
       if (waiting.tabId !== tabId) continue;
@@ -564,7 +758,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const target = cwdOverride ?? tabsRef.current.find((t) => t.id === tabId)?.cwd;
       if (!target) return;
       const status = await getGitStatus(target);
-      updateTab(tabId, (t) => ({ ...t, gitStatus: status }));
+      const review = status.isGitRepo ? await getWorktreeReview(target).catch(() => null) : null;
+      updateTab(tabId, (t) =>
+        // The tab may have moved to another folder meanwhile
+        t.cwd === target ? { ...t, gitStatus: status, review, isWorktree: review !== null } : t
+      );
     },
     [updateTab]
   );
@@ -574,6 +772,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSavedSessions(list);
   }, []);
 
+  /** Resolves to the file of the session omp is on. */
   const requestSyncState = useCallback(
     async (tabId: string) => {
       const [state, stats] = await Promise.allSettled([
@@ -584,8 +783,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const next = { ...t };
         if (stats.status === "fulfilled" && stats.value) next.sessionStats = stats.value;
         if (state.status !== "fulfilled" || !state.value) return next;
-        const s = state.value;
-        next.ompState = s;
+        // omp sends every tool's definition and its whole system prompt along
+        const { dumpTools, systemPrompt, ...s } = state.value as OmpSessionState & {
+          dumpTools?: Array<{ name?: string }>;
+          systemPrompt?: unknown;
+        };
+        next.ompState = {
+          ...s,
+          canStartAgents: Array.isArray(dumpTools)
+            ? dumpTools.some((tool) => tool.name === "task")
+            : undefined,
+        };
         next.title = s.sessionName?.trim() || t.title;
         next.queuedPrompts = parseQueuedMessages(
           (s as unknown as Record<string, unknown>).queuedMessages
@@ -600,6 +808,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         return next;
       });
+      return state.status === "fulfilled" ? state.value?.sessionFile : undefined;
     },
     [requestRpc, updateTab]
   );
@@ -617,6 +826,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
     },
     [requestSyncState]
+  );
+
+  /**
+   * Stops the lead and takes back what it has not read, which would start it again or be lost:
+   * agents' reports for the next prompt, and the user's messages into the composer.
+   */
+  const stopLead = useCallback(
+    async (tabId: string) => {
+      const unread = () =>
+        (tabsRef.current.find((t) => t.id === tabId)?.entries ?? []).filter(
+          (e): e is UserEntry => e.kind === "user" && !!e.awaitingEcho && !e.text.startsWith("/")
+        );
+      const before = new Set(unread().map((e) => e.id));
+      localAgents.hold(tabId);
+      let queue: unknown;
+      try {
+        queue = await requestRpc(tabId, { type: "abort_and_restore_queue" });
+      } catch {
+        // Versions of omp without it
+        await requestRpc(tabId, { type: "abort" });
+      }
+      // What omp said just before its answer has to be in the chat first
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      takeBack(tabId);
+      const queued = withdrawnMessages(queue).filter((m) => !parseReport(m.text));
+      // omp drops a prompt it was still preparing without a word
+      const dropped = unread().filter((e) => before.has(e.id));
+      const gone = new Set(dropped.map((e) => e.id));
+      updateTab(tabId, (t) => ({ ...t, entries: t.entries.filter((e) => !gone.has(e.id)) }));
+      scheduleSync(tabId);
+      const back = [
+        ...dropped
+          .filter((e) => !queued.some((m) => m.text === e.text))
+          .map((e) => ({ text: e.text, images: (e.images ?? []).map((i) => i.dataUrl) })),
+        ...queued.map((m) => ({
+          text: m.text,
+          images: m.images.map((i) => `data:${i.mimeType};base64,${i.data}`),
+        })),
+      ];
+      if (back.length === 0) return;
+      const texts = back.map((m) => m.text).filter((text) => text.trim());
+      if (tabId !== activeTabIdRef.current) {
+        addNotice(tabId, `Stopped before this was read:\n${texts.join("\n\n") || "an image"}`, "info");
+        return;
+      }
+      setComposerDraft((draft) => joinDraft(...texts, draft));
+      const images = back.flatMap((m) => m.images).map((dataUrl) => ({
+        id: makeId("img"),
+        name: "image",
+        mimeType: dataUrl.slice(5, dataUrl.indexOf(";")),
+        dataUrl,
+        base64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+      }));
+      setComposerImages((cur) => [...images, ...cur]);
+    },
+    [addNotice, localAgents, requestRpc, scheduleSync, takeBack, updateTab]
   );
 
   const refreshModels = useCallback(
@@ -667,39 +932,140 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [addNotice, requestRpc, scheduleSync]
   );
 
+  /** Tells omp what to report of a session's agents: every word of them only while one is open. */
+  const subscribeToAgents = useCallback(
+    (tabId: string) => {
+      const open = openAgentRef.current?.tabId === tabId;
+      return requestRpc(tabId, {
+        type: "set_subagent_subscription",
+        level: open ? "events" : "progress",
+      });
+    },
+    [requestRpc]
+  );
+
+  /** Lists the agents of a resumed session, which omp only knows from its files. */
+  const restorePastAgents = useCallback(
+    async (tabId: string, sessionFile: string | undefined) => {
+      if (!sessionFile) return;
+      try {
+        const past = await listSessionAgents(sessionFile);
+        updateTab(tabId, (t) =>
+          t.ompState.sessionFile === sessionFile
+            ? { ...t, subagents: restoreAgents(t.subagents, past) }
+            : t
+        );
+      } catch (err) {
+        addNotice(tabId, `Could not list this session's agents: ${errorText(err)}`, "warn");
+      }
+    },
+    [addNotice, updateTab]
+  );
+
+  const showAgent = useCallback(
+    (tabId: string, agentId: string | null) => {
+      const before = openAgentRef.current;
+      const next = agentId ? { tabId, agentId } : null;
+      openAgentRef.current = next;
+      setOpenAgent(next);
+      if (next) {
+        setActiveTabId(tabId);
+        setMainView("chat");
+      }
+      updateTab(tabId, (t) => ({
+        ...t,
+        liveAgent: agentId
+          ? { id: agentId, message: localAgents.live(tabId, agentId), version: 0 }
+          : undefined,
+      }));
+      for (const id of new Set([before?.tabId, tabId])) {
+        if (id) subscribeToAgents(id).catch(() => {});
+      }
+    },
+    [localAgents, subscribeToAgents, updateTab]
+  );
+
+  const loadAgentTranscript = useCallback(
+    async (tabId: string, agentId: string, fromByte: number): Promise<AgentTranscript> => {
+      const own = await localTranscript(tabId, agentId);
+      if (own) return own;
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      try {
+        const read = await requestRpc<AgentTranscript>(tabId, {
+          type: "get_subagent_messages",
+          subagentId: agentId,
+          fromByte,
+        });
+        return { ...read, reset: read.reset || fromByte === 0 };
+      } catch (err) {
+        // omp only knows the agents it started itself since it runs
+        if (!tab?.ompState.sessionFile) throw err;
+        const entries = await readSessionAgent(tab.ompState.sessionFile, agentId).catch(() => {
+          throw err;
+        });
+        return { entries, nextByte: 0, reset: true };
+      }
+    },
+    [localTranscript, requestRpc]
+  );
+
   const eventsReadyRef = useRef<Promise<void>>(Promise.resolve());
 
   const bootTabOmp = useCallback(
-    async (
-      tabId: string,
-      cwd: string,
-      opts?: {
-        resumePath?: string;
-        importFrom?: "claude" | "codex" | "agy";
-        model?: string;
-        thinking?: string;
-      }
-    ) => {
+    async (tabId: string, cwd: string, opts?: BootOptions) => {
+      if (closedTabs.current.has(tabId)) return;
+      const boot = { opts: opts ?? {}, nested: settingsRef.current.nestedAgents };
+      boots.current.set(tabId, boot);
+      const isCurrent = () => boots.current.get(tabId) === boot;
+      if (opts?.firstPrompt) firstPrompts.current.set(tabId, opts.firstPrompt);
+      else firstPrompts.current.delete(tabId);
       rejectPendingRpc(tabId, "omp was restarted");
+      localAgents.dropTab(tabId);
+      const team = settingsRef.current.team;
       updateTab(tabId, (t) => ({
         ...t,
         cwd,
+        extraDirs: opts?.extraDirs ?? [],
+        subagents: endAll(opts?.resumePath && t.ompState.sessionFile === opts.resumePath ? t.subagents : []),
+        team,
+        awaitingAgents: false,
         connectionStatus: "connecting",
         connectionError: null,
         pendingUiRequests: [],
         todoPhases: [],
         queuedPrompts: [],
         switchingModel: null,
-        ompState: { ...t.ompState, isStreaming: false, isCompacting: false },
+        ompState: {
+          ...t.ompState,
+          sessionFile: opts?.resumePath,
+          isStreaming: false,
+          isCompacting: false,
+        },
         entries: finishStreamingEntries(t.entries),
+        liveAgent: withoutMessage(t.liveAgent),
       }));
 
       try {
         // Ensure Tauri `omp-event` listeners are attached before spawning `omp`
         await eventsReadyRef.current;
+        await cleanedUp.current;
+        const installed = await usablePrograms();
         const s = settingsRef.current;
         // A saved conversation carries its own model and effort: the defaults are for new ones
         const fresh = !opts?.resumePath && !opts?.importFrom;
+        const projectRoot = await getProjectRoot(cwd).catch(() => cwd);
+        const memory = Boolean(projectsRef.current[projectKey(projectRoot)]?.memory);
+        updateTab(tabId, (t) => ({ ...t, projectRoot, memory }));
+        if (memory && projectKey(projectRoot) !== projectKey(cwd)) {
+          // Lessons of a session that was cut off come home before the project's replace them
+          await shareProjectMemory(projectRoot, cwd, s.profile, true)
+            .then(() => shareProjectMemory(projectRoot, cwd, s.profile, false))
+            .catch((err) => addNotice(tabId, errorText(err), "warn"));
+        }
+        // Closed, or started again for something else, in the meantime
+        if (!isCurrent()) return;
+        const thinking = opts?.thinking ?? ((fresh && s.defaultThinking) || undefined);
+        const files = teamFiles(team, { nested: boot.nested, thinking, installed });
         const detect = await ompStartSession({
           instanceId: tabId,
           cwd,
@@ -710,7 +1076,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           slow: s.slowModel || undefined,
           plan: s.planModel || undefined,
           preset: s.preset || undefined,
-          thinking: opts?.thinking ?? ((fresh && s.defaultThinking) || undefined),
+          thinking,
           noLsp: s.noLsp,
           noPty: s.noPty,
           offline: s.offline,
@@ -720,19 +1086,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           approvalMode: "always-ask",
           importFrom: opts?.importFrom,
           extraEnv: parseExtraEnv(s.extraEnvText),
+          addDirs: opts?.extraDirs,
+          maxCost: s.maxCost || undefined,
+          configOverlay: sessionOverlay({
+            team,
+            models: opts?.extraModels,
+            maxAgents: s.maxAgents,
+            nested: s.nestedAgents,
+            memory,
+          }),
+          agents: files.agents,
+          teamBrief: files.brief,
+          noExtensions: !s.ompExtensions,
         });
+        if (!boots.current.has(tabId)) {
+          await ompStopSession(tabId);
+          return;
+        }
         setOmpDetectInfo(detect);
         await refreshGitForTab(tabId, cwd);
       } catch (err) {
+        if (!isCurrent()) return;
         const msg = err instanceof Error ? err.message : String(err);
         updateTab(tabId, (t) => ({
           ...t,
           connectionStatus: "error",
           connectionError: msg,
         }));
+        void refreshGitForTab(tabId, cwd);
       }
     },
-    [refreshGitForTab, rejectPendingRpc, updateTab]
+    [addNotice, localAgents, refreshGitForTab, rejectPendingRpc, updateTab, usablePrograms]
   );
 
   // Subscribe to ALL concurrent omp instances via instanceId routing
@@ -753,7 +1137,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         const ev = env.event;
         const type = String(ev.type ?? "");
-        if (type !== "message_update") {
+        if (!["message_update", "subagent_progress", "subagent_event"].includes(type)) {
           appendLog(tabId, "in", type || "event", JSON.stringify(ev).slice(0, 2000));
         }
 
@@ -763,17 +1147,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             connectionStatus: "ready",
             connectionError: null,
           }));
+          // Without it omp refuses to send anything over 1 MiB, such as a long agent's chat
+          const versions = ev.supportedProtocolVersions;
+          if (Array.isArray(versions) && versions.includes(2)) {
+            requestRpc(tabId, { type: "negotiate_protocol", protocolVersion: 2 }).catch(() => {});
+          }
           // Deltas are all the chat reads; full snapshots resend the whole message each token
           requestRpc(tabId, {
             type: "set_event_filter",
             events: null,
             messageUpdates: "delta",
           }).catch(() => {});
+          // Older versions of omp have no subagent events: the Agents view then stays empty
+          subscribeToAgents(tabId).catch(() => {});
+          registerTools(tabId);
           if (tabSnapshot.permissionMode === "plan") void setOmpPlanMode(tabId, true);
-          else void requestSyncState(tabId);
+          void requestSyncState(tabId).then((file) => restorePastAgents(tabId, file));
           void refreshModels(tabId, true);
+          const boot = boots.current.get(tabId);
+          if (boot) boot.opts = { ...boot.opts, importFrom: undefined };
           loadHistory(tabId)
             .then((hydrated) => {
+              if (boot) boot.started = true;
               if (hydrated.length === 0) return;
               const firstUser = hydrated.find(isSentToModel);
               updateTab(tabId, (t) => ({
@@ -788,6 +1183,86 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               }));
             })
             .catch((err) => addNotice(tabId, `Could not load history: ${errorText(err)}`, "error"));
+          return;
+        }
+
+        if (type === "subagent_lifecycle" || type === "subagent_progress") {
+          const payload = (ev.payload ?? {}) as Record<string, unknown>;
+          const apply = type === "subagent_lifecycle" ? applyLifecycle : applyProgress;
+          updateTab(tabId, (t) => ({ ...t, subagents: apply(t.subagents, payload) }));
+          return;
+        }
+
+        // Sent for all agents, but only while the chat of one is open
+        if (type === "subagent_event") {
+          const { id, event } = (ev.payload ?? {}) as {
+            id?: string;
+            event?: { type?: string; message?: Record<string, unknown> };
+          };
+          if (!id || !event || tabSnapshot.liveAgent?.id !== id) return;
+          const { message } = event;
+          const writes = event.type === "message_start" || event.type === "message_update";
+          if (writes && message?.role !== "assistant") return;
+          if (!writes && !["message_end", "turn_end", "agent_end"].includes(event.type ?? "")) return;
+          updateTab(tabId, (t) => ({
+            ...t,
+            liveAgent:
+              t.liveAgent?.id === id
+                ? {
+                    id,
+                    message: writes ? (message ?? null) : t.liveAgent.message,
+                    version: t.liveAgent.version + (writes ? 0 : 1),
+                  }
+                : t.liveAgent,
+          }));
+          return;
+        }
+
+        if (type === "host_tool_call") {
+          void onToolCall(tabId, ev);
+          return;
+        }
+        if (type === "host_tool_cancel") {
+          cancelCall(ev.targetId);
+          return;
+        }
+
+        // Agents that report back, and messages between them
+        if (type === "irc_message") {
+          const { from, message } = ((ev.message as Record<string, unknown> | undefined)?.details ??
+            {}) as Record<string, unknown>;
+          if (typeof from === "string" && typeof message === "string" && message.trim()) {
+            addNotice(tabId, `${from}: ${message.trim()}`, "info");
+          }
+          return;
+        }
+
+        // omp's own warnings and refusals, such as a spending limit that was reached
+        if (type === "notice") {
+          const text = typeof ev.message === "string" ? ev.message : "";
+          if (text && (ev.level === "warning" || ev.level === "error")) {
+            addNotice(tabId, text, ev.level === "error" ? "error" : "warn");
+          }
+          return;
+        }
+
+        // A prompt omp refused never starts a run, so no agent_end follows
+        if (type === "prompt_result") {
+          if (ev.status === "aborted") {
+            // Dropped before its run began, so nothing else says that it is over
+            if (ev.sessionSettled === true) updateTab(tabId, (t) => ({ ...t, awaitingAgents: false }));
+            scheduleSync(tabId);
+          }
+          if (ev.status !== "error") return;
+          const message = (ev.error as { message?: string } | undefined)?.message;
+          updateTab(tabId, (t) => ({
+            ...t,
+            ompState: { ...t.ompState, isStreaming: false },
+            entries:
+              message && t.entries[t.entries.length - 1]?.kind === "user"
+                ? [...t.entries, notice(message, "error")]
+                : finishStreamingEntries(t.entries),
+          }));
           return;
         }
 
@@ -874,12 +1349,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (command === "new_session") {
+            localAgents.dropTab(tabId);
             updateTab(tabId, (t) => ({
               ...t,
               entries: [],
               pendingUiRequests: [],
               todoPhases: [],
               queuedPrompts: [],
+              // An agent of the session that ended may still have reported in the meantime
+              subagents: [],
+              awaitingAgents: false,
               title: "New session",
             }));
             void requestSyncState(tabId);
@@ -907,8 +1386,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (type === "agent_start" || type === "turn_start") {
           updateTab(tabId, (t) => ({
             ...t,
+            awaitingAgents: false,
             ompState: { ...t.ompState, isStreaming: true },
           }));
+          return;
+        }
+
+        if (type === "session_settled") {
+          updateTab(tabId, (t) =>
+            t.awaitingAgents || t.ompState.isStreaming
+              ? {
+                  ...t,
+                  awaitingAgents: false,
+                  ompState: { ...t.ompState, isStreaming: false },
+                  unread: tabId !== activeTabIdRef.current || mainViewRef.current !== "chat",
+                }
+              : t
+          );
           return;
         }
 
@@ -916,8 +1410,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const msg = ev.message as Record<string, unknown> | undefined;
           if (msg?.role === "user") {
             if (msg.attribution !== undefined && msg.attribution !== "user") return;
+            const [read] = hydrateHistoryMessages([msg]);
+            const report = read?.kind === "user" ? parseReport(read.text) : null;
+            if (report) reportRead(tabId, report.agentId);
             updateTab(tabId, (t) => {
-              const shown = t.entries.findIndex((e) => e.kind === "user" && e.awaitingEcho);
+              // An agent's report can come in before what the user has just sent
+              const shown =
+                report
+                  ? -1
+                  : t.entries.findIndex((e) => e.kind === "user" && e.awaitingEcho);
               if (shown >= 0) {
                 return {
                   ...t,
@@ -1046,7 +1547,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (type === "tool_execution_update") {
           const toolCallId = String(ev.toolCallId ?? "");
-          const { output, diff } = extractToolOutputAndDiff(ev.partialResult ?? ev.result);
+          const { output, diff, images } = extractToolOutputAndDiff(ev.partialResult ?? ev.result);
           updateTab(tabId, (t) => ({
             ...t,
             entries: t.entries.map((entry) => {
@@ -1056,7 +1557,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 ...entry,
                 toolCalls: entry.toolCalls.map((tc) =>
                   tc.id === toolCallId
-                    ? { ...tc, output: output || tc.output, diff: diff ?? tc.diff }
+                    ? {
+                        ...tc,
+                        output: output || tc.output,
+                        diff: diff ?? tc.diff,
+                        images: images ?? tc.images,
+                      }
                     : tc
                 ),
               };
@@ -1068,7 +1574,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (type === "tool_execution_end") {
           const toolCallId = String(ev.toolCallId ?? "");
           const isError = Boolean(ev.isError);
-          const { output, diff } = extractToolOutputAndDiff(ev.result);
+          const { output, diff, images } = extractToolOutputAndDiff(ev.result);
 
           updateTab(tabId, (t) => ({
             ...t,
@@ -1084,6 +1590,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                         status: isError ? "error" : "success",
                         output: output || tc.output,
                         diff: diff ?? tc.diff,
+                        images: images ?? tc.images,
                         finishedAt: Date.now(),
                       }
                     : tc
@@ -1108,9 +1615,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // omp goes on by itself: it tries again, compacts first, or reminds the model of its list
+        if (type === "agent_end" && ev.isTerminal === false && ev.awaitingAsyncWork !== true) {
+          updateTab(tabId, (t) => ({ ...t, entries: finishStreamingEntries(t.entries) }));
+          return;
+        }
+
         if (type === "agent_end") {
+          // The lead ends its turn while its agents work, and goes on once they report back
+          const awaitingAgents = ev.awaitingAsyncWork === true;
           updateTab(tabId, (t) => ({
             ...t,
+            awaitingAgents,
+            unread:
+              !awaitingAgents &&
+              (tabId !== activeTabIdRef.current || mainViewRef.current !== "chat"),
             ompState: { ...t.ompState, isStreaming: false },
             entries: finishStreamingEntries(t.entries).map((entry) =>
               entry.kind === "assistant" && entry.toolCalls.some((tc) => tc.status === "running")
@@ -1133,6 +1652,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           scheduleSync(tabId);
           void refreshGitForTab(tabId);
           void refreshSessions();
+          const { cwd, projectRoot, memory } = tabSnapshot;
+          if (memory && projectRoot && projectKey(projectRoot) !== projectKey(cwd)) {
+            shareProjectMemory(projectRoot, cwd, settingsRef.current.profile, true).catch((err) =>
+              addNotice(tabId, errorText(err), "warn")
+            );
+          }
           return;
         }
 
@@ -1195,8 +1720,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
             return;
           }
-          if (method === "setEditorText" && typeof ev.text === "string" && tabId === activeTabIdRef.current) {
-            setComposerDraft(ev.text);
+          if (method === "set_editor_text" || method === "setEditorText") {
+            if (typeof ev.text === "string" && tabId === activeTabIdRef.current) {
+              setComposerDraft(ev.text);
+            }
+            return;
+          }
+          if (method === "open_url") {
+            const url = String(ev.launchUrl ?? ev.url ?? "");
+            if (url) addNotice(tabId, `omp asks you to open ${url}`, "info");
             return;
           }
 
@@ -1212,7 +1744,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             title: typeof ev.title === "string" ? ev.title : undefined,
             message: typeof ev.message === "string" ? ev.message : undefined,
             placeholder: typeof ev.placeholder === "string" ? ev.placeholder : undefined,
-            defaultValue: typeof ev.defaultValue === "string" ? ev.defaultValue : undefined,
+            defaultValue: [ev.defaultValue, ev.prefill].find((v) => typeof v === "string") as
+              | string
+              | undefined,
             options: Array.isArray(ev.options)
               ? (ev.options as ExtensionUiRequest["options"])
               : undefined,
@@ -1250,14 +1784,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const tabId = exitEnv.instanceId;
         appendLog(tabId, "stderr", `exit (${exitEnv.code ?? "?"})`, exitEnv.reason);
         rejectPendingRpc(tabId, "omp exited");
+        localAgents.dropTab(tabId);
+        // Only sent when omp ended by itself: a session the app stops is not reported
+        const code = exitEnv.code === null || exitEnv.code === undefined ? "" : ` (code ${exitEnv.code})`;
         updateTab(tabId, (t) => ({
-          ...t,
-          ompState: { ...t.ompState, isStreaming: false },
-          entries: finishStreamingEntries(t.entries),
-          pendingUiRequests: [],
-          queuedPrompts: [],
-          switchingModel: null,
-          connectionStatus: t.connectionStatus === "error" ? "error" : "disconnected",
+          ...disconnected(t),
+          connectionStatus: "error",
+          connectionError: t.connectionError ?? `omp stopped by itself${code}.`,
         }));
       }
     ).then((fn) => {
@@ -1278,9 +1811,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addNotice,
     appendLog,
     loadHistory,
+    localAgents,
+    onToolCall,
     refreshGitForTab,
     refreshModels,
     refreshSessions,
+    registerTools,
     rejectPendingRpc,
     requestRpc,
     requestSyncState,
@@ -1293,6 +1829,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Bootstrap initial tab + omp detect
   useEffect(() => {
     let cancelled = false;
+    cleanedUp.current = ompStopAll().catch(() => {});
     (async () => {
       const detected = await ompDetect(settingsRef.current.ompPath || undefined);
       if (cancelled) return;
@@ -1339,13 +1876,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const switchTab = useCallback((tabId: string) => {
-    setActiveTabId(tabId);
-    const found = tabsRef.current.find((t) => t.id === tabId);
-    if (found?.cwd) {
-      localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, found.cwd);
-    }
+  const removeWorkspace = useCallback((path: string) => {
+    setWorkspaces((prev) => {
+      const next = prev.filter((w) => w !== path);
+      localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
+      return next;
+    });
   }, []);
+
+  const updateProject = useCallback((path: string, patch: ProjectSettings) => {
+    const next = patchProject(projectsRef.current, path, patch);
+    projectsRef.current = next;
+    setProjects(next);
+    localStorage.setItem(STORAGE_PROJECTS, JSON.stringify(next));
+  }, []);
+
+  const setWorktreeBase = useCallback(
+    (worktreeBase: string | undefined) =>
+      updateTab(activeTabIdRef.current, (t) => ({ ...t, worktreeBase })),
+    [updateTab]
+  );
+
+  const switchTab = useCallback(
+    (tabId: string) => {
+      if (openAgentRef.current) showAgent(openAgentRef.current.tabId, null);
+      setActiveTabId(tabId);
+      setMainView("chat");
+      const found = tabsRef.current.find((t) => t.id === tabId);
+      if (found?.cwd) {
+        localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, found.cwd);
+      }
+    },
+    [showAgent]
+  );
 
   const openNewTab = useCallback(
     async (
@@ -1355,6 +1918,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resumePath?: string;
         isWorktree?: boolean;
         importFrom?: "claude" | "codex" | "agy";
+        extraDirs?: string[];
       }
     ) => {
       const targetCwd =
@@ -1368,14 +1932,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         Boolean(opts?.isWorktree),
         settingsRef.current.defaultPermissionMode
       );
+      if (openAgentRef.current) showAgent(openAgentRef.current.tabId, null);
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
+      setMainView("chat");
       await bootTabOmp(newTab.id, targetCwd, {
         resumePath: opts?.resumePath,
         importFrom: opts?.importFrom,
+        extraDirs: opts?.extraDirs,
       });
     },
-    [bootTabOmp, registerWorkspace]
+    [bootTabOmp, registerWorkspace, showAgent]
   );
 
   const closeTab = useCallback(
@@ -1387,7 +1954,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const replacement =
         remaining.length === 0
           ? createEmptyTab(
-              open[idx].cwd,
+              // Its worktree may be deleted next
+              open[idx].review?.mainPath ?? open[idx].cwd,
               "New session",
               false,
               settingsRef.current.defaultPermissionMode
@@ -1395,6 +1963,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : null;
 
       rejectPendingRpc(tabId, "The tab was closed");
+      localAgents.dropTab(tabId);
+      closedTabs.current.add(tabId);
+      boots.current.delete(tabId);
+      if (openAgentRef.current?.tabId === tabId) {
+        openAgentRef.current = null;
+        setOpenAgent(null);
+      }
       setTabs((prev) => {
         const next = prev.filter((t) => t.id !== tabId);
         return replacement && next.length === 0 ? [replacement] : next;
@@ -1406,22 +1981,95 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       await ompStopSession(tabId);
       sendChains.current.delete(tabId);
+      firstPrompts.current.delete(tabId);
       planSwitches.current.delete(tabId);
       modeBeforePlan.current.delete(tabId);
       if (replacement) await bootTabOmp(replacement.id, replacement.cwd);
     },
-    [bootTabOmp, rejectPendingRpc]
+    [bootTabOmp, localAgents, rejectPendingRpc]
   );
 
-  const createWorktreeAndOpenTab = useCallback(
-    async (branchName: string) => {
-      const baseCwd =
-        tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.cwd || ".";
-      const wtPath = await gitCreateWorktree(baseCwd, branchName);
-      await openNewTab(wtPath, { title: `wt: ${branchName}`, isWorktree: true });
-      return wtPath;
+  const startTask = useCallback(
+    async ({ prompt, models, isolated, flow }: NewTask) => {
+      const cwd = tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.cwd || ".";
+      const stamp = Date.now();
+      const group = models.length > 1 ? makeId("group") : undefined;
+      const title = (flow?.goal.trim() || prompt.trim()).split("\n")[0].slice(0, 64);
+      const extraModels = flow ? flowModels(flow) : undefined;
+
+      // One at a time: git locks the repository while it adds a worktree
+      const attempts: Array<{ tab: SessionTab; model: string }> = [];
+      try {
+        for (const [i, model] of models.entries()) {
+          const target = isolated
+            ? await gitCreateWorktree(cwd, attemptBranch(title, model, stamp + i))
+            : cwd;
+          const mode = settingsRef.current.defaultPermissionMode;
+          const tab = createEmptyTab(target, title, isolated, mode);
+          attempts.push({ model, tab: { ...tab, group, flow, extraModels } });
+        }
+      } catch (err) {
+        // None or all: what was created holds no work yet
+        await Promise.allSettled(attempts.map(({ tab }) => removeWorktree(tab.cwd, true)));
+        throw err;
+      }
+      setTabs((prev) => [...prev, ...attempts.map(({ tab }) => tab)]);
+      for (const { tab, model } of attempts) {
+        void bootTabOmp(tab.id, tab.cwd, {
+          model: model || undefined,
+          extraModels,
+          firstPrompt: { text: prompt },
+        });
+      }
+      return attempts.map(({ tab }) => tab.id);
     },
-    [openNewTab]
+    [bootTabOmp]
+  );
+
+  const setTabFlow = useCallback(
+    (tabId: string, flow: FlowPlan) => updateTab(tabId, (t) => ({ ...t, flow })),
+    [updateTab]
+  );
+
+  const mergeSession = useCallback(
+    async (tabId: string) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab) throw new Error("This session is closed");
+      const result = await mergeWorktree(tab.cwd, tab.title);
+      await Promise.all(tabsRef.current.map((t) => refreshGitForTab(t.id)));
+      return result;
+    },
+    [refreshGitForTab]
+  );
+
+  const removeSessionWorktree = useCallback(
+    async (tabId: string, force: boolean) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab) return;
+      // omp works in the folder, which Windows will not delete while it runs
+      const mine = tabsRef.current.filter((t) => samePath(t.cwd, tab.cwd));
+      try {
+        await Promise.all(mine.map((t) => ompStopSession(t.id)));
+        const active = mine.some((t) => t.id === activeTabIdRef.current);
+        // So does the shell in the terminal
+        if (active && tab.review) setTerminalFolder(tab.review.mainPath);
+        await removeWorktree(tab.cwd, force);
+      } catch (err) {
+        for (const { id } of mine) {
+          rejectPendingRpc(id, "omp was stopped");
+          updateTab(id, disconnected);
+        }
+        throw err;
+      } finally {
+        setTerminalFolder(null);
+      }
+      removeWorkspace(tab.cwd);
+      if (tab.review && localStorage.getItem(STORAGE_ACTIVE_WORKSPACE) === tab.cwd) {
+        localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, tab.review.mainPath);
+      }
+      for (const { id } of mine) await closeTab(id);
+    },
+    [closeTab, rejectPendingRpc, removeWorkspace, updateTab]
   );
 
   const setPermissionMode = useCallback(
@@ -1444,13 +2092,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }));
       if (cur.connectionStatus !== "ready") return;
       for (const [id, value] of answers) {
+        if (localAgents.answer(id, value === "Approve")) continue;
         void sendRawRpc(tabId, { type: "extension_ui_response", id, value });
       }
       if ((mode === "plan") !== (cur.permissionMode === "plan")) {
         void setOmpPlanMode(tabId, mode === "plan");
       }
     },
-    [sendRawRpc, setOmpPlanMode, updateTab]
+    [localAgents, sendRawRpc, setOmpPlanMode, updateTab]
   );
 
   const cyclePermissionMode = useCallback(() => {
@@ -1462,6 +2111,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Global keyboard shortcuts (Claude Code + Antigravity + Vercel)
   useEffect(() => {
+    const isComposer = (target: EventTarget | null) =>
+      (target as HTMLElement | null)?.dataset?.composer !== undefined;
+    const isOtherField = (target: EventTarget | null) =>
+      /^(TEXTAREA|INPUT|SELECT)$/.test((target as HTMLElement | null)?.tagName ?? "") &&
+      !isComposer(target);
+    const agentShown = () => openAgentRef.current?.tabId === activeTabIdRef.current;
+    const inLeadChat = (target: EventTarget | null) =>
+      mainViewRef.current === "chat" &&
+      !agentShown() &&
+      (isComposer(target) || target === document.body);
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1495,12 +2154,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (mod && e.key.toLowerCase() === "i") {
         e.preventDefault();
         setInspectorOpen((v) => !v);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        setMainView((v) => (v === "chat" ? "board" : "chat"));
       } else if (mod && e.key === ",") {
         e.preventDefault();
         setSettingsOpen((v) => !v);
       } else if (e.shiftKey && e.key === "Tab") {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === "TEXTAREA" || tag === "BODY") {
+        if (inLeadChat(e.target)) {
           e.preventDefault();
           cyclePermissionMode();
         }
@@ -1509,37 +2170,110 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCommandPaletteOpen(false);
         } else if (settingsOpen) {
           setSettingsOpen(false);
-        } else {
+        } else if (mainViewRef.current === "chat" && agentShown()) {
+          e.preventDefault();
+          showAgent(activeTabIdRef.current, null);
+        } else if (mainViewRef.current === "chat" && !isOtherField(e.target)) {
           const cur = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
           if (cur?.ompState.isStreaming) {
             e.preventDefault();
-            void sendRawRpc(cur.id, { id: makeId("abort"), type: "abort" });
+            void stopLead(cur.id).catch(() => {});
           }
         }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [closeTab, commandPaletteOpen, cyclePermissionMode, openNewTab, sendRawRpc, settingsOpen]);
+  }, [
+    closeTab,
+    commandPaletteOpen,
+    cyclePermissionMode,
+    localAgents,
+    openNewTab,
+    sendRawRpc,
+    settingsOpen,
+    showAgent,
+  ]);
 
   const updateSettings = useCallback((next: AppSettings) => {
+    // At once, for a reconnect in the same click
+    settingsRef.current = next;
     setSettings(next);
     localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(next));
   }, []);
 
+  /** A session that would lose something if its tab went on to another one. */
+  const hasWork = useCallback((tab: SessionTab) => isBusy(tab) || firstPrompts.current.has(tab.id), []);
+
+  /** Agents are named after the team, so the next session's could have the same name. */
+  const closeAgentOf = useCallback(
+    (tabId: string) => {
+      if (openAgentRef.current?.tabId === tabId) showAgent(tabId, null);
+    },
+    [showAgent]
+  );
+
   const selectWorkspace = useCallback(
     async (path: string) => {
-      registerWorkspace(path);
+      setMainView("chat");
       const tabId = activeTabIdRef.current;
+      const current = tabsRef.current.find((t) => t.id === tabId);
+      // A session belongs to its workspace: one with messages stays open there
+      if (current && (hasWork(current) || (current.cwd !== path && current.entries.some(isSentToModel)))) {
+        await openNewTab(path);
+        return;
+      }
+      registerWorkspace(path);
+      closeAgentOf(tabId);
       updateTab(tabId, (t) => ({
         ...t,
         cwd: path,
         entries: [],
         title: "New session",
+        group: undefined,
+        flow: undefined,
+        worktreeBase: undefined,
       }));
       await bootTabOmp(tabId, path);
     },
-    [bootTabOmp, registerWorkspace, updateTab]
+    [bootTabOmp, closeAgentOf, hasWork, openNewTab, registerWorkspace, updateTab]
+  );
+
+  const setSessionDirs = useCallback(
+    async (command: "/add-dir" | "/remove-dir", path: string) => {
+      const tabId = activeTabIdRef.current;
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      if (!tab || tab.connectionStatus !== "ready") return;
+      if (tab.ompState.isStreaming) {
+        addNotice(tabId, "Wait for the running task before changing this session's folders.", "warn");
+        return;
+      }
+      const others = tab.extraDirs.filter((d) => d !== path);
+      const extraDirs = command === "/add-dir" ? [...others, path] : others;
+      try {
+        await requestRpc(tabId, { type: "prompt", message: `${command} ${path}` });
+      } catch (err) {
+        addNotice(tabId, `Could not change folders: ${errorText(err)}`, "error");
+        return;
+      }
+      updateTab(tabId, (t) => ({ ...t, extraDirs }));
+      const { sessionId } = tab.ompState;
+      if (!sessionId) return;
+      const { [sessionId]: _, ...saved } = readSessionDirs();
+      if (extraDirs.length > 0) saved[sessionId] = extraDirs;
+      localStorage.setItem(STORAGE_SESSION_DIRS, JSON.stringify(saved));
+    },
+    [addNotice, requestRpc, updateTab]
+  );
+
+  const addSessionDir = useCallback(async () => {
+    const picked = await pickWorkspaceFolder();
+    if (picked) await setSessionDirs("/add-dir", picked);
+  }, [setSessionDirs]);
+
+  const removeSessionDir = useCallback(
+    (path: string) => setSessionDirs("/remove-dir", path),
+    [setSessionDirs]
   );
 
   const addWorkspaceViaDialog = useCallback(async () => {
@@ -1548,14 +2282,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await selectWorkspace(picked);
     }
   }, [selectWorkspace]);
-
-  const removeWorkspace = useCallback((path: string) => {
-    setWorkspaces((prev) => {
-      const next = prev.filter((w) => w !== path);
-      localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
-      return next;
-    });
-  }, []);
 
   const togglePinSession = useCallback((path: string) => {
     setPinnedSessions((prev) => {
@@ -1567,7 +2293,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteSession = useCallback(
     async (path: string) => {
-      await deleteSavedSession(path);
+      // Even then the session itself can be gone, and only some of its files left
+      await deleteSavedSession(path).catch((err) =>
+        addNotice(activeTabIdRef.current, errorText(err), "error")
+      );
       setPinnedSessions((prev) => {
         const next = prev.filter((p) => p !== path);
         localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
@@ -1575,21 +2304,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       await refreshSessions();
     },
-    [refreshSessions]
+    [addNotice, refreshSessions]
   );
 
   const startFreshSession = useCallback(
     async (cwdOverride?: string) => {
+      setMainView("chat");
       const tabId = activeTabIdRef.current;
       const cur = tabsRef.current.find((t) => t.id === tabId);
       const targetCwd = cwdOverride ?? cur?.cwd ?? ".";
+      if (cur && hasWork(cur)) {
+        await openNewTab(targetCwd);
+        return;
+      }
+      closeAgentOf(tabId);
       updateTab(tabId, (t) => ({
         ...t,
         entries: [],
         pendingUiRequests: [],
         todoPhases: [],
         queuedPrompts: [],
+        subagents: [],
+        ompState: { ...t.ompState, sessionFile: undefined },
         title: "New session",
+        group: undefined,
+        flow: undefined,
+        worktreeBase: undefined,
       }));
 
       if (cur?.connectionStatus === "ready" && (!cwdOverride || cwdOverride === cur.cwd)) {
@@ -1602,27 +2342,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       await bootTabOmp(tabId, targetCwd);
     },
-    [bootTabOmp, sendRawRpc, updateTab]
+    [bootTabOmp, closeAgentOf, hasWork, openNewTab, sendRawRpc, updateTab]
   );
 
   const resumeSavedSession = useCallback(
     async (session: SavedSessionSummary, inNewTab = false) => {
-      const targetCwd = session.cwd || activeTab.cwd || ".";
-      registerWorkspace(targetCwd);
-      if (inNewTab) {
-        await openNewTab(targetCwd, { title: session.title, resumePath: session.path });
+      setMainView("chat");
+      const tabId = activeTabIdRef.current;
+      // Two omps on one session would overwrite each other
+      const open = tabsRef.current.find(
+        (t) => t.ompState.sessionFile && samePath(t.ompState.sessionFile, session.path)
+      );
+      if (open && (open.id !== tabId || open.connectionStatus !== "error")) {
+        switchTab(open.id);
         return;
       }
-      const tabId = activeTabIdRef.current;
+      const current = tabsRef.current.find((t) => t.id === tabId);
+      const targetCwd = session.cwd || activeTab.cwd || ".";
+      const extraDirs = readSessionDirs()[session.id];
+      registerWorkspace(targetCwd);
+      if (inNewTab || (current && hasWork(current))) {
+        await openNewTab(targetCwd, {
+          title: session.title,
+          resumePath: session.path,
+          extraDirs,
+        });
+        return;
+      }
+      closeAgentOf(tabId);
       updateTab(tabId, (t) => ({
         ...t,
         cwd: targetCwd,
         entries: [],
         title: session.title,
+        group: undefined,
+        flow: undefined,
+        worktreeBase: undefined,
       }));
-      await bootTabOmp(tabId, targetCwd, { resumePath: session.path });
+      await bootTabOmp(tabId, targetCwd, { resumePath: session.path, extraDirs });
     },
-    [activeTab.cwd, bootTabOmp, openNewTab, registerWorkspace, updateTab]
+    [
+      activeTab.cwd,
+      bootTabOmp,
+      closeAgentOf,
+      hasWork,
+      openNewTab,
+      registerWorkspace,
+      switchTab,
+      updateTab,
+    ]
   );
 
   const importExternalSession = useCallback(
@@ -1638,6 +2406,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (tabId: string, opts?: { model?: string }) => {
       const cur = tabsRef.current.find((t) => t.id === tabId);
       if (!cur?.cwd) return;
+      const boot = boots.current.get(tabId);
+      if (boot && !boot.started) {
+        // It never got to its conversation, so everything it was asked to start with still holds
+        await ompStopSession(tabId);
+        await bootTabOmp(tabId, cur.cwd, { ...boot.opts, model: opts?.model ?? boot.opts.model });
+        return;
+      }
       // Pick the conversation up where it was; one with no messages has no file to resume
       const { sessionFile, model, configuredThinkingLevel } = cur.ompState;
       const resumePath =
@@ -1647,6 +2422,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         resumePath,
         model: opts?.model ?? (!resumePath && model ? modelSelector(model) : undefined),
         thinking: resumePath || opts?.model ? undefined : configuredThinkingLevel,
+        extraDirs: cur.extraDirs,
+        extraModels: cur.extraModels,
       });
     },
     [bootTabOmp]
@@ -1663,22 +2440,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const restartIdleSessions = useCallback(async () => {
     setOmpDetectInfo(await ompDetect(settingsRef.current.ompPath || undefined));
-    const isBusy = (t: SessionTab) =>
-      Boolean(t.ompState.isStreaming || t.ompState.isCompacting) || t.pendingUiRequests.length > 0;
     const open = tabsRef.current.filter((t) => t.connectionStatus === "ready");
     await Promise.all(open.filter((t) => !isBusy(t)).map((t) => restartTab(t.id)));
     return open.filter(isBusy).length;
   }, [restartTab]);
 
-  const sendPrompt = useCallback(
+  const sendPromptTo = useCallback(
     async (
+      tabId: string,
       message: string,
       mode: "prompt" | "steer" | "follow_up" = "prompt",
       images?: ImageAttachment[]
     ) => {
       const trimmed = message.trim();
       if (!trimmed && (!images || images.length === 0)) return false;
-      const tabId = activeTabIdRef.current;
       const cur = tabsRef.current.find((t) => t.id === tabId);
       if (!cur || cur.connectionStatus !== "ready") return false;
 
@@ -1734,6 +2509,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const type = mode === "steer" ? "steer" : "follow_up";
         try {
           await requestRpc(tabId, { type, ...payload }, 0);
+          localAgents.release(tabId);
           return true;
         } catch (err) {
           addNotice(tabId, errorText(err), "error");
@@ -1756,7 +2532,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const result = await requestRpc<{ agentInvoked?: boolean } | undefined>(
           tabId,
-          { type: "prompt", ...payload },
+          {
+            type: "prompt",
+            ...payload,
+            // A report may have just reached the lead, which then takes the message in its turn
+            ...(cur.awaitingAgents && !isCommand
+              ? { streamingBehavior: mode === "steer" ? "steer" : "followUp" }
+              : {}),
+          },
           0
         );
         if (result?.agentInvoked === false) {
@@ -1766,7 +2549,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isStreaming: false } }));
           }
           scheduleSync(tabId);
-        }
+        } else localAgents.release(tabId);
         return true;
       } catch (err) {
         patchShown({ local: true, awaitingEcho: false });
@@ -1775,8 +2558,100 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [addNotice, requestRpc, scheduleSync, sendRawRpc, updateTab]
+    [addNotice, localAgents, requestRpc, scheduleSync, sendRawRpc, updateTab]
   );
+
+  /** Moves a session that has not started into a git worktree of its own, and starts it there. */
+  const startInWorktree = useCallback(
+    async (tab: SessionTab, text: string, images?: ImageAttachment[]) => {
+      updateTab(tab.id, (t) => ({ ...t, connectionStatus: "connecting" }));
+      // Keeps the tab from being used for another session until then
+      firstPrompts.current.set(tab.id, { text, images });
+      try {
+        const branch = attemptBranch(text.split("\n")[0], "", Date.now());
+        const cwd = await gitCreateWorktree(tab.cwd, branch, tab.worktreeBase);
+        if (closedTabs.current.has(tab.id)) {
+          await removeWorktree(cwd, true);
+          return true;
+        }
+        const { model, configuredThinkingLevel } = tab.ompState;
+        addNotice(tab.id, `Working in a new worktree on ${branch}`, "info");
+        updateTab(tab.id, (t) => ({ ...t, worktreeBase: undefined, isWorktree: true }));
+        void bootTabOmp(tab.id, cwd, {
+          firstPrompt: { text, images },
+          model: model ? modelSelector(model) : undefined,
+          thinking: configuredThinkingLevel,
+          extraDirs: tab.extraDirs,
+          extraModels: tab.extraModels,
+        });
+        return true;
+      } catch (err) {
+        firstPrompts.current.delete(tab.id);
+        updateTab(tab.id, (t) => ({ ...t, connectionStatus: tab.connectionStatus }));
+        addNotice(tab.id, `Could not create a worktree: ${errorText(err)}`, "error");
+        return false;
+      }
+    },
+    [addNotice, bootTabOmp, updateTab]
+  );
+
+  const sendPrompt = useCallback(
+    async (message: string, mode?: "prompt" | "steer" | "follow_up", images?: ImageAttachment[]) => {
+      const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+      if (
+        tab?.connectionStatus === "ready" &&
+        projectsRef.current[projectKey(tab.projectRoot ?? tab.cwd)]?.worktree &&
+        tab.gitStatus.isGitRepo &&
+        !tab.isWorktree &&
+        !/^[/!]/.test(message.trim()) &&
+        !tab.entries.some(isSentToModel)
+      ) {
+        return startInWorktree(tab, message.trim(), images);
+      }
+      return sendPromptTo(activeTabIdRef.current, message, mode, images);
+    },
+    [sendPromptTo, startInWorktree]
+  );
+
+  useEffect(() => {
+    for (const tab of tabs) {
+      const prompt = firstPrompts.current.get(tab.id);
+      if (prompt === undefined || tab.connectionStatus !== "ready") continue;
+      firstPrompts.current.delete(tab.id);
+      const boot = boots.current.get(tab.id);
+      if (boot) boot.opts = { ...boot.opts, firstPrompt: undefined };
+      void sendPromptTo(tab.id, prompt.text, "prompt", prompt.images);
+    }
+  }, [sendPromptTo, tabs]);
+
+  const offeredModels = useMemo(
+    () => agentModels(activeTab.availableModels, local.programs),
+    [activeTab.availableModels, local.programs]
+  );
+
+  // Agents without an effort of their own follow the lead's
+  useEffect(() => {
+    for (const tab of tabs) {
+      const boot = boots.current.get(tab.id);
+      const effort = tab.ompState.configuredThinkingLevel;
+      if (!boot || tab.connectionStatus !== "ready" || !effort || boot.effort === effort) continue;
+      boot.effort = effort;
+      const { agents } = teamFiles(tab.team, {
+        nested: boot.nested,
+        thinking: effort === "auto" ? undefined : effort,
+      });
+      if (agents.length > 0) {
+        ompUpdateAgents(tab.id, agents).catch((err) => addNotice(tab.id, errorText(err), "warn"));
+      }
+    }
+  }, [addNotice, tabs]);
+
+  // Whatever session is on screen has been read
+  useEffect(() => {
+    if (mainView === "chat" && activeTab.unread) {
+      updateTab(activeTab.id, (t) => ({ ...t, unread: false }));
+    }
+  }, [activeTab.id, activeTab.unread, mainView, updateTab]);
 
   const removeQueuedPrompt = useCallback(
     (id: string) => {
@@ -1796,10 +2671,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [addNotice, requestRpc, scheduleSync]
   );
 
+  const messageAgent = useCallback(
+    async (tabId: string, agentId: string, message: string) => {
+      const tab = tabsRef.current.find((t) => t.id === tabId);
+      const agent = tab?.subagents.find((a) => a.id === agentId);
+      if (agent?.local) {
+        await local.send(tabId, agent, message, "user");
+        return "shown" as const;
+      }
+      if (agent && isRunning(agent)) {
+        try {
+          await requestRpc(tabId, { type: "steer_subagent", subagentId: agentId, message });
+          return "direct" as const;
+        } catch (err) {
+          // It may have finished just now, which the lead can still bridge
+          const now = tabsRef.current.find((t) => t.id === tabId);
+          if (now?.subagents.some((a) => a.id === agentId && isRunning(a))) throw err;
+        }
+      }
+      if (!(await sendPromptTo(tabId, relayPrompt(agentId, message), "steer"))) {
+        throw new Error("The session is not connected.");
+      }
+      return "relayed" as const;
+    },
+    [local.send, requestRpc, sendPromptTo]
+  );
+
+  const stopAgent = useCallback(
+    async (tabId: string, agentId: string) => {
+      if (localAgents.has(tabId, agentId)) return localAgents.stop(tabId, agentId);
+      const result = await requestRpc<{ cancelled?: boolean }>(tabId, {
+        type: "cancel_subagent",
+        subagentId: agentId,
+      });
+      return result?.cancelled !== false;
+    },
+    [localAgents, requestRpc]
+  );
+
+  const stopEverything = useCallback(
+    async (tabId: string) => {
+      const running = (tabsRef.current.find((t) => t.id === tabId)?.subagents ?? []).filter(isRunning);
+      // The lead hears of these with the next prompt
+      const stopLocal = () => localAgents.list(tabId).forEach((a) => localAgents.stop(tabId, a.id));
+      localAgents.hold(tabId);
+      stopLocal();
+      // The lead before omp's agents, or it would start replacements for those that stop
+      const results = [await stopLead(tabId).catch((err) => err)];
+      stopLocal();
+      const own = running.filter((a) => !localAgents.has(tabId, a.id));
+      results.push(...(await Promise.all(own.map((a) => stopAgent(tabId, a.id).catch((err) => err)))));
+      const failed = results.find((r) => r instanceof Error);
+      if (failed) addNotice(tabId, `Could not stop everything: ${errorText(failed)}`, "error");
+    },
+    [addNotice, localAgents, stopAgent, stopLead]
+  );
+
   const abortTurn = useCallback(async () => {
     const tabId = activeTabIdRef.current;
-    await sendRawRpc(tabId, { id: makeId("abort"), type: "abort" }).catch(() => {});
-  }, [sendRawRpc]);
+    await stopLead(tabId).catch(() => {});
+  }, [stopLead]);
 
   const selectModel = useCallback(
     async (provider: string, modelId: string) => {
@@ -1844,20 +2775,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const tabId =
         tabsRef.current.find((t) => t.pendingUiRequests.some((r) => r.id === id))?.id ??
         activeTabIdRef.current;
-      await sendRawRpc(tabId, {
-        type: "extension_ui_response",
-        id,
-        ...response,
-      });
+      if (!localAgents.answer(id, response.value === "Approve")) {
+        await sendRawRpc(tabId, {
+          type: "extension_ui_response",
+          id,
+          ...response,
+        });
+      }
       updateTab(tabId, (t) => ({
         ...t,
         pendingUiRequests: t.pendingUiRequests.filter((r) => r.id !== id),
       }));
       scheduleSync(tabId);
     },
-    [scheduleSync, sendRawRpc, updateTab]
+    [localAgents, scheduleSync, sendRawRpc, updateTab]
   );
 
+  const rewound = useRef("");
   const rewindToCheckpoint = useCallback(
     async (checkpointId: string) => {
       const tabId = activeTabIdRef.current;
@@ -1868,7 +2802,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (index < 0) return;
 
       try {
-        if (cur.ompState.isStreaming) await requestRpc(tabId, { type: "abort" });
+        if (cur.ompState.isStreaming) await stopLead(tabId);
         const { messages } = await requestRpc<{
           messages: Array<{ entryId: string; text: string }>;
         }>(tabId, { type: "get_branch_messages" });
@@ -1881,16 +2815,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           entryId,
         });
         if (result?.cancelled) return;
+        localAgents.dropTab(tabId);
         const entries = await loadHistory(tabId);
-        updateTab(tabId, (t) => ({ ...t, entries, pendingUiRequests: [] }));
-        setComposerDraft(sent[index].text);
-        scheduleSync(tabId);
+        // omp ended the old session's agents without a word
+        updateTab(tabId, (t) => ({
+          ...t,
+          entries,
+          pendingUiRequests: [],
+          subagents: [],
+          awaitingAgents: false,
+        }));
+        const text = sent[index].text;
+        const { current: last } = rewound;
+        rewound.current = text;
+        // What is there stays, except the text of a rewind just before
+        setComposerDraft((draft) => joinDraft(text, draft === last ? "" : draft));
+        void requestSyncState(tabId).then((file) => restorePastAgents(tabId, file));
         void refreshSessions();
       } catch (err) {
         addNotice(tabId, `Could not rewind: ${errorText(err)}`, "error");
       }
     },
-    [addNotice, loadHistory, refreshSessions, requestRpc, scheduleSync, updateTab]
+    [addNotice, loadHistory, localAgents, refreshSessions, requestRpc, scheduleSync, updateTab]
   );
 
   const renameActiveSession = useCallback(
@@ -1927,7 +2873,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ];
     for (const e of cur.entries) {
       if (e.kind === "user") {
-        lines.push(`## User\n\n${e.text}\n`);
+        const report = parseReport(e.text);
+        lines.push(report ? `## ${report.agentId}\n\n${report.report}\n` : `## User\n\n${e.text}\n`);
       } else if (e.kind === "assistant") {
         lines.push(`## Sangi-omp\n`);
         if (e.thinking) {
@@ -2028,12 +2975,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         switchTab,
         openNewTab,
         closeTab,
-        createWorktreeAndOpenTab,
+        startTask,
+        setTabFlow,
+        openAgent,
+        showAgent,
+        loadAgentTranscript,
+        messageAgent,
+        stopAgent,
+        stopEverything,
+        mergeSession,
+        removeSessionWorktree,
+        mainView,
+        setMainView,
         workspaces,
         activeWorkspace: activeTab.cwd,
+        project: projects[projectKey(activeTab.projectRoot ?? activeTab.cwd)] ?? {},
+        updateProject,
+        setWorktreeBase,
         selectWorkspace,
         addWorkspaceViaDialog,
         removeWorkspace,
+        addSessionDir,
+        removeSessionDir,
+        requestRpc,
         savedSessions,
         pinnedSessions,
         togglePinSession,
@@ -2045,6 +3009,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ompState: activeTab.ompState,
         sessionStats: activeTab.sessionStats,
         availableModels: activeTab.availableModels,
+        agentModels: offeredModels,
+        agentPrograms: local.programs,
+        refreshPrograms: local.refreshPrograms,
         modelRows: activeTab.modelRows,
         recentModelCount: activeTab.recentModelCount,
         switchingModel: activeTab.switchingModel,
@@ -2062,6 +3029,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         deleteWorkflow,
         composerDraft,
         setComposerDraft,
+        composerImages,
+        setComposerImages,
+        terminalFolder: terminalFolder ?? activeTab.cwd,
         insertIntoComposer,
         refreshGitStatus,
         startFreshSession,
@@ -2070,6 +3040,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         reconnectOmp,
         restartIdleSessions,
         sendPrompt,
+        sendPromptTo,
         removeQueuedPrompt,
         abortTurn,
         selectModel,

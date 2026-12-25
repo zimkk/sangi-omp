@@ -78,11 +78,11 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
             setSelected(0);
           }}
           placeholder="Search models or providers…"
-          className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-[12px] text-[var(--text-primary)] outline-none"
+          className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-body text-[var(--text-primary)] outline-none sangi-quiet-focus"
         />
       </div>
 
-      <div ref={listRef} role="listbox" aria-label="Models" className="max-h-80 overflow-y-auto p-1.5">
+      <div ref={listRef} role="listbox" aria-label="Models" className="max-h-[min(20rem,calc(var(--popover-max,30rem)-6rem))] overflow-y-auto p-1.5">
         {flat.length === 0 && (
           <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
             {query.trim()
@@ -96,8 +96,11 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
         )}
         {groups.map((group) => (
           <div key={group.key} role="group" aria-label={group.label} className="mb-1.5 last:mb-0">
-            <div className="px-2 py-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+            <div className="px-2 py-1 text-micro font-medium text-[var(--text-muted)]">
               {group.label}
+              {group.models.some((m) => m.provider === "antigravity-cli") && group.key !== "recent" && (
+                <span className="block font-normal">Google refuses these in omp. Use them for agents instead.</span>
+              )}
             </div>
             {group.models.map((m) => {
               index += 1;
@@ -110,7 +113,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                   role="option"
                   aria-selected={m.current}
                   onMouseMove={() => i !== active && setSelected(i)}
-                  className={`group/model flex items-center rounded-lg text-[12px] transition ${
+                  className={`group/model flex items-center rounded-lg text-body transition ${
                     i === active ? "bg-[var(--bg-surface-hover)]" : ""
                   } ${
                     m.current
@@ -134,7 +137,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                     </span>
                     <span className="min-w-16 truncate">{m.name}</span>
                     {m.detail && (
-                      <span className="truncate font-mono text-[10.5px] font-normal text-[var(--text-muted)]">
+                      <span className="truncate font-mono text-micro font-normal text-[var(--text-muted)]">
                         {m.detail}
                       </span>
                     )}
@@ -142,7 +145,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                       <span
                         key={role}
                         title={`omp uses this model for the ${role} role`}
-                        className="shrink-0 rounded border border-[var(--border-subtle)] px-1 text-[9.5px] font-normal text-[var(--text-muted)]"
+                        className="shrink-0 rounded border border-[var(--border-subtle)] px-1 text-micro font-normal text-[var(--text-muted)]"
                       >
                         {role}
                       </span>
@@ -150,7 +153,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                     {m.roles.length > 2 && (
                       <span
                         title={`Also: ${m.roles.slice(2).join(", ")}`}
-                        className="shrink-0 text-[9.5px] font-normal text-[var(--text-muted)]"
+                        className="shrink-0 text-micro font-normal text-[var(--text-muted)]"
                       >
                         +{m.roles.length - 2}
                       </span>
@@ -158,7 +161,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                     {m.contextWindow ? (
                       <span
                         title="Context window"
-                        className="ml-auto shrink-0 font-mono text-[10.5px] font-normal text-[var(--text-muted)]"
+                        className="ml-auto shrink-0 font-mono text-micro font-normal text-[var(--text-muted)]"
                       >
                         {formatContextWindow(m.contextWindow)}
                       </span>
@@ -196,7 +199,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
           onClose();
           openSettings("accounts");
         }}
-        className="flex w-full items-center gap-2 border-t border-[var(--border-subtle)] px-4 py-2 text-left text-[11.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+        className="flex w-full items-center gap-2 border-t border-[var(--border-subtle)] px-4 py-2 text-left text-caption text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
       >
         <Settings2 className="h-3 w-3" strokeWidth={1.7} />
         Manage accounts & models

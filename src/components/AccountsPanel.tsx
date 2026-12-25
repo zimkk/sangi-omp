@@ -37,6 +37,7 @@ import {
   SANGI_TERM_THEME_LIGHT,
 } from "./TerminalDrawer";
 import { preferredModelForProvider, splitSelector } from "../lib/modelPicker";
+import { antigravityStatus } from "../lib/localTools";
 import { LoginFlowController, type LoginRunState } from "../lib/authFlow";
 import type {
   DetectedAgentInfo,
@@ -183,14 +184,14 @@ function EmbeddedLoginTerminal({
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-lg">
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2">
-        <div className="flex items-center gap-2 font-mono text-[11.5px] text-[var(--text-primary)]">
+        <div className="flex items-center gap-2 font-mono text-caption text-[var(--text-primary)]">
           <Terminal className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} />
           <span>
             omp login {provider === "__interactive__" ? "(interactive)" : provider}
           </span>
           {exited && (
             <span
-              className="rounded px-1.5 py-0.2 text-[10px]"
+              className="rounded px-1.5 py-0.2 text-micro"
               style={{
                 backgroundColor:
                   exitCode === 0 || exitCode === null
@@ -215,7 +216,7 @@ function EmbeddedLoginTerminal({
         </button>
       </div>
       <div ref={hostRef} className="h-56 w-full p-2" />
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-caption text-[var(--text-muted)]">
         Complete sign-in in your browser (or paste the callback code here). Tokens stay in omp's encrypted credential vault.
       </div>
     </div>
@@ -233,7 +234,12 @@ export function AccountsPanel() {
     recentModelCount,
     setSettingsOpen,
     importExternalSession,
+    agentPrograms,
+    refreshPrograms,
+    setInspectorTab,
+    setInspectorOpen,
   } = useApp();
+  const antigravity = antigravityStatus(agentPrograms);
 
   const [detectedAgents, setDetectedAgents] = useState<DetectedAgentInfo[]>([]);
   const [status, setStatus] = useState<ProvidersStatusResult | null>(null);
@@ -264,6 +270,7 @@ export function AccountsPanel() {
         detectInstalledAgents(settings.ompPath || undefined),
         getProvidersStatus(settings.ompPath || undefined),
         probeLocalLlms(customUrlRef.current || undefined),
+        refreshPrograms(),
       ]);
       setDetectedAgents(agents);
       setStatus(st);
@@ -271,7 +278,7 @@ export function AccountsPanel() {
     } finally {
       setScanning(false);
     }
-  }, [settings.ompPath]);
+  }, [refreshPrograms, settings.ompPath]);
 
   useEffect(() => {
     void refreshAll();
@@ -415,10 +422,10 @@ export function AccountsPanel() {
             <Radar className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} strokeWidth={1.75} />
           </div>
           <div>
-            <div className="text-[13px] font-medium text-[var(--text-primary)]">
+            <div className="text-body font-medium text-[var(--text-primary)]">
               Auto-Detected Agents & Subscriptions
             </div>
-            <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+            <p className="mt-0.5 text-caption text-[var(--text-muted)]">
               {scanning
                 ? "Scanning local CLI installations, OAuth sessions, and localhost LLM engines…"
                 : `${readyCount} signed-in or active agent${readyCount === 1 ? "" : "s"} detected · ${status?.totalModels ?? 0} models ready in omp`}
@@ -435,7 +442,7 @@ export function AccountsPanel() {
               await refreshAll();
               await reconnectOmp();
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-caption font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <RefreshCw className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`} />
             Rescan
@@ -443,7 +450,7 @@ export function AccountsPanel() {
           <button
             type="button"
             onClick={() => startOmpLogin("__interactive__")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1.5 text-caption font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
           >
             <LogIn className="h-3 w-3" />
             All OAuth
@@ -467,7 +474,7 @@ export function AccountsPanel() {
       )}
 
       {feedback && (
-        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2 font-mono text-[11.5px] text-[var(--text-primary)]">
+        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2 font-mono text-caption text-[var(--text-primary)]">
           {feedback}
         </div>
       )}
@@ -481,36 +488,43 @@ export function AccountsPanel() {
           >
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                <span className="text-body font-medium text-[var(--text-primary)]">
                   {agent.name}
                 </span>
 
-                {agent.linkedInOmp ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--status-green)]">
+                {agent.id === "antigravity" ? (
+                  antigravity.ready && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-micro text-[var(--status-green)]">
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      Ready for agents
+                    </span>
+                  )
+                ) : agent.linkedInOmp ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-micro text-[var(--status-green)]">
                     <CheckCircle2 className="h-2.5 w-2.5" />
                     Active in Sangi ({agent.modelCount})
                   </span>
                 ) : agent.signedInLocally ? (
                   <span
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px]"
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-micro"
                     style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
                   >
                     <Sparkles className="h-2.5 w-2.5" />
                     Signed in locally
                   </span>
                 ) : agent.installed ? (
-                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-micro text-[var(--text-secondary)]">
                     Installed
                   </span>
                 ) : (
-                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-micro text-[var(--text-muted)]">
                     Available via OAuth
                   </span>
                 )}
               </div>
 
-              <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-                {agent.statusSummary}
+              <div className="mt-0.5 text-caption text-[var(--text-muted)]">
+                {agent.id === "antigravity" ? antigravity.text : agent.statusSummary}
               </div>
 
               {agent.localModels.length > 0 && (
@@ -518,7 +532,7 @@ export function AccountsPanel() {
                   {agent.localModels.slice(0, 4).map((m) => (
                     <span
                       key={m}
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-micro text-[var(--text-secondary)]"
                     >
                       {m}
                     </span>
@@ -536,17 +550,30 @@ export function AccountsPanel() {
                     void importExternalSession(agent.importSource!);
                   }}
                   title={`Import ${agent.name} chat history`}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <Download className="h-3 w-3" />
                   Import
                 </button>
               )}
 
+              {agent.id === "antigravity" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setInspectorTab("agents");
+                    setInspectorOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1.5 text-caption font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-surface-hover)]"
+                >
+                  Open team
+                </button>
+              ) : (
               <button
                 type="button"
                 onClick={() => void handleUseAgent(agent)}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11.5px] font-medium transition ${
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-caption font-medium transition ${
                   agent.linkedInOmp
                     ? "border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                     : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
@@ -560,6 +587,7 @@ export function AccountsPanel() {
                       ? "Register Local"
                       : "Sign in"}
               </button>
+              )}
             </div>
           </div>
         ))}
@@ -568,11 +596,11 @@ export function AccountsPanel() {
       {/* Custom Local OpenAI-Compatible Endpoint */}
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)]">
+          <div className="flex items-center gap-1.5 text-body font-medium text-[var(--text-primary)]">
             <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <span>Custom Local / OpenAI-Compatible Server</span>
           </div>
-          <div className="flex items-center gap-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+          <div className="flex items-center gap-2 font-mono text-micro text-[var(--text-muted)]">
             {localServers
               .filter((s) => s.reachable)
               .map((s) => (
@@ -584,7 +612,7 @@ export function AccountsPanel() {
             <button
               type="button"
               onClick={() => void openModelsYmlEditor()}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-micro text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
             >
               Edit models.yml
             </button>
@@ -596,14 +624,14 @@ export function AccountsPanel() {
             value={customProviderName}
             onChange={(e) => setCustomProviderName(e.target.value)}
             placeholder="Provider ID (mlx-local)"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
           />
           <input
             type="text"
             value={customUrl}
             onChange={(e) => setCustomUrl(e.target.value)}
             placeholder="http://127.0.0.1:11434/v1"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
           />
           <div className="flex gap-1.5">
             <input
@@ -611,7 +639,7 @@ export function AccountsPanel() {
               value={customModelId}
               onChange={(e) => setCustomModelId(e.target.value)}
               placeholder="qwen2.5-coder:32b"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
             />
             <button
               type="submit"
@@ -629,12 +657,12 @@ export function AccountsPanel() {
       {ymlOpen && (
         <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4">
           <div className="mb-2 flex items-center justify-between">
-            <span className="font-mono text-[11.5px] text-[var(--text-primary)]">{ymlPath}</span>
+            <span className="font-mono text-caption text-[var(--text-primary)]">{ymlPath}</span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void saveModelsYmlEditor()}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-caption font-medium text-[var(--accent-fg)]"
               >
                 {ymlSaved ? <Check className="h-3 w-3" /> : <Save className="h-3 w-3" />}
                 {ymlSaved ? "Saved" : "Save & Reload"}
@@ -652,7 +680,7 @@ export function AccountsPanel() {
             rows={8}
             value={ymlContent}
             onChange={(e) => setYmlContent(e.target.value)}
-            className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+            className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-caption text-[var(--text-primary)] outline-none"
           />
         </div>
       )}

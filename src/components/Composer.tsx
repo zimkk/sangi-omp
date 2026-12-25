@@ -4,6 +4,7 @@ import {
   ChevronDown,
   CornerDownLeft,
   FileCode,
+  Film,
   ListPlus,
   Loader2,
   Paperclip,
@@ -11,13 +12,17 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { agentTitle, parseReport } from "../lib/localAgents";
 import { useApp } from "../store/useAppStore";
-import { searchWorkspaceFiles } from "../lib/tauri";
+import { pickFiles, searchWorkspaceFiles } from "../lib/tauri";
 import { shortcut } from "../lib/platform";
 import { ModelPicker } from "./ModelPicker";
+import { PopoverPanel, useDismiss } from "./Popover";
+import { ProjectBar } from "./ProjectBar";
 import {
   detectAtMentionQuery,
   detectSlashQuery,
+  fileMention,
   shouldSubmitComposerKey,
 } from "../lib/ompProtocol";
 import type {
@@ -43,11 +48,13 @@ const FALLBACK_COMMANDS: SlashCommand[] = [
 ];
 
 const MODE_META: Record<PermissionMode, { label: string; desc: string; dot: string }> = {
-  ask: { label: "Ask", desc: "Confirm edits and shell commands", dot: "var(--text-muted)" },
+  ask: { label: "Ask", desc: "Confirm edits, shell commands, and starting agents", dot: "var(--text-muted)" },
   plan: { label: "Plan", desc: "Read-only planning before editing", dot: "var(--status-blue)" },
   auto_edits: { label: "Auto-edits", desc: "Accept file edits in this workspace", dot: "var(--status-green)" },
   yolo: { label: "Bypass", desc: "Run every tool without asking", dot: "var(--status-amber)" },
 };
+
+const VIDEO_EXTENSIONS = ["mp4", "mov", "mkv", "webm", "m4v", "avi", "wmv"];
 
 function readFileAsImage(file: File): Promise<ImageAttachment | null> {
   return new Promise((resolve) => {
@@ -74,31 +81,17 @@ function readFileAsImage(file: File): Promise<ImageAttachment | null> {
 
 type Popover = "model" | "effort" | "mode" | "workflows";
 
-/** A footer button's menu. Sits right above the button, which must be in a `relative` box. */
-function PopoverPanel({
-  align = "left",
-  className,
-  children,
-}: {
-  align?: "left" | "right";
-  className: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      style={{ boxShadow: "var(--shadow-popover)" }}
-      className={`absolute bottom-full z-30 mb-3 overflow-hidden rounded-xl bg-[var(--bg-elevated)] ${
-        align === "left" ? "left-0" : "right-0"
-      } ${className}`}
-    >
-      {children}
-    </div>
-  );
-}
+/** An agent's report waits here like a message of the user. */
+const queuedText = (text: string) => {
+  const report = parseReport(text);
+  return report ? `Report of ${agentTitle({ id: report.agentId, local: true })}` : text;
+};
 
-export function Composer() {
+export function Composer({ started }: { started: boolean }) {
   const {
     composerDraft,
+    composerImages: images,
+    setComposerImages: setImages,
     setComposerDraft,
     sendPrompt,
     abortTurn,
@@ -122,8 +115,8 @@ export function Composer() {
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover | null>(null);
 
-  const [images, setImages] = useState<ImageAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const [attachNote, setAttachNote] = useState<string | null>(null);
 
   const [atQuery, setAtQuery] = useState<string | null>(null);
   const [atFiles, setAtFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -141,25 +134,10 @@ export function Composer() {
     textareaRef.current?.focus();
   };
 
-  useEffect(() => {
-    if (!popover) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!footerRef.current?.contains(e.target as Node)) setPopover(null);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // Esc closes the menu; it must not also stop the running turn
-      e.preventDefault();
-      setPopover(null);
-      textareaRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [popover]);
+  useDismiss(footerRef, popover !== null, (byKey) => {
+    setPopover(null);
+    if (byKey) textareaRef.current?.focus();
+  });
 
   const slashQuery = useMemo(() => detectSlashQuery(composerDraft), [composerDraft]);
 
@@ -220,12 +198,32 @@ export function Composer() {
 
   const attachFiles = async (fileList: FileList | File[]) => {
     const loaded: ImageAttachment[] = [];
+    const skipped: string[] = [];
     for (const f of Array.from(fileList)) {
       const img = await readFileAsImage(f);
       if (img) loaded.push(img);
+      else skipped.push(f.name);
     }
+    // The page never learns where a dropped file is, and omp reads other files from disk
+    setAttachNote(
+      skipped.length > 0
+        ? `Only images can be dropped here. Add ${skipped.join(", ")} with the film button, or type @ for project files.`
+        : null
+    );
     if (loaded.length > 0) {
       setImages((prev) => [...prev, ...loaded]);
+    }
+  };
+
+  const attachVideos = async () => {
+    try {
+      const paths = await pickFiles("Videos", VIDEO_EXTENSIONS);
+      if (paths.length === 0) return;
+      setAttachNote(null);
+      setComposerDraft((prev) => `${prev && !/\s$/.test(prev) ? `${prev} ` : prev}${paths.map(fileMention).join(" ")} `);
+      textareaRef.current?.focus();
+    } catch (err) {
+      setAttachNote(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -253,7 +251,7 @@ export function Composer() {
 
   const applyFileMention = (file: WorkspaceFileEntry) => {
     setComposerDraft((prev) =>
-      prev.replace(/(^|\s)@[A-Za-z0-9_./\\-]*$/, `$1@${file.relativePath} `)
+      prev.replace(/(^|\s)@[A-Za-z0-9_./\\-]*$/, (_, space: string) => `${space}${fileMention(file.relativePath)} `)
     );
     setAtQuery(null);
     setSelectedIndex(0);
@@ -266,6 +264,7 @@ export function Composer() {
     const attached = [...images];
     setComposerDraft("");
     setImages([]);
+    setAttachNote(null);
     setAtQuery(null);
     setPopover(null);
     if (!(await sendPrompt(text, mode, attached))) {
@@ -368,22 +367,28 @@ export function Composer() {
           void attachFiles(e.dataTransfer.files);
         }
       }}
-      className="shrink-0 bg-[var(--bg-canvas)] px-6 pt-1 pb-5"
+      className={`relative z-20 shrink-0 px-6 pt-1 pb-3 ${started ? "bg-[var(--bg-canvas)]" : ""}`}
     >
-      <div className="relative mx-auto max-w-[760px]">
+      <div className="relative mx-auto max-w-[var(--chat-width,760px)]">
+        {attachNote && (
+          <div role="status" className="mb-2 text-body text-[var(--status-amber)]">
+            {attachNote}
+          </div>
+        )}
+
         {/* Queued Follow-ups */}
         {queuedPrompts.length > 0 && (
           <div className="mb-2 space-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2">
             {queuedPrompts.map((q) => (
               <div
                 key={q.id}
-                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[12px]"
+                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-body"
               >
                 <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
-                  <span className="mr-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+                  <span className="mr-2 font-mono text-micro text-[var(--text-muted)]">
                     {q.queue === "steering" ? "steering" : "queued"}
                   </span>
-                  {q.text}
+                  {queuedText(q.text)}
                 </span>
                 <button
                   type="button"
@@ -419,10 +424,10 @@ export function Composer() {
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
-                  <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                  <span className="font-mono text-body font-medium text-[var(--text-primary)]">
                     /{cmd.name}
                   </span>
-                  <span className="max-w-[58%] truncate text-[11.5px] text-[var(--text-muted)]">
+                  <span className="max-w-[58%] truncate text-caption text-[var(--text-muted)]">
                     {cmd.description}
                   </span>
                 </button>
@@ -446,7 +451,7 @@ export function Composer() {
                     e.preventDefault();
                     applyFileMention(file);
                   }}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[12px] transition ${
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-body transition ${
                     idx === selectedIndex
                       ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -481,7 +486,7 @@ export function Composer() {
                     alt={img.name}
                     className="h-8 w-8 rounded object-cover"
                   />
-                  <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  <span className="max-w-[110px] truncate font-mono text-micro text-[var(--text-secondary)]">
                     {img.name}
                   </span>
                   <button
@@ -512,7 +517,10 @@ export function Composer() {
                   ? "Starting omp…"
                   : "omp is not connected"
             }
-            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            aria-label="Message"
+            data-composer=""
+            autoFocus
+            className="sangi-quiet-focus w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-lead leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
 
           <input
@@ -541,7 +549,7 @@ export function Composer() {
                       : "Select model"
                   }
                   onClick={() => togglePopover("model")}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <span className="max-w-[200px] truncate">
                     {ompState.model?.name || ompState.model?.id || "Select model"}
@@ -553,7 +561,7 @@ export function Composer() {
                   )}
                 </button>
                 {popover === "model" && (
-                  <PopoverPanel className="w-[380px]">
+                  <PopoverPanel ownKeys className="w-[380px]">
                     <ModelPicker onClose={closePopover} />
                   </PopoverPanel>
                 )}
@@ -568,7 +576,7 @@ export function Composer() {
                     aria-expanded={popover === "effort"}
                     onClick={() => togglePopover("effort")}
                     title="Reasoning effort"
-                    className="inline-flex h-7 items-center rounded-lg px-2 text-[12px] whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    className="inline-flex h-7 items-center rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   >
                     <span className="inline-block first-letter:uppercase">{effortLabel}</span>
                   </button>
@@ -578,11 +586,12 @@ export function Composer() {
                         <button
                           key={lvl}
                           type="button"
+                          data-item
                           onClick={() => {
                             void selectThinkingLevel(lvl);
                             closePopover();
                           }}
-                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition ${
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-body transition ${
                             effort === lvl
                               ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                               : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -606,7 +615,7 @@ export function Composer() {
                   aria-expanded={popover === "mode"}
                   onClick={() => togglePopover("mode")}
                   title={`Permission mode (${shortcut("⇧Tab")})`}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <span
                     className="h-1.5 w-1.5 rounded-full"
@@ -622,6 +631,7 @@ export function Composer() {
                         <button
                           key={m}
                           type="button"
+                          data-item
                           onClick={() => {
                             setPermissionMode(m);
                             closePopover();
@@ -632,14 +642,14 @@ export function Composer() {
                               : "hover:bg-[var(--bg-surface-hover)]"
                           }`}
                         >
-                          <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
+                          <span className="flex items-center gap-1.5 text-body font-medium text-[var(--text-primary)]">
                             <span
                               className="h-1.5 w-1.5 rounded-full"
                               style={{ backgroundColor: meta.dot }}
                             />
                             {meta.label}
                           </span>
-                          <span className="pl-3 text-[11px] text-[var(--text-muted)]">
+                          <span className="pl-3 text-caption text-[var(--text-muted)]">
                             {meta.desc}
                           </span>
                         </button>
@@ -666,7 +676,7 @@ export function Composer() {
                   <PopoverPanel align="right" className="w-72 p-1">
                     <div className="max-h-60 space-y-0.5 overflow-y-auto">
                       {workflows.length === 0 && (
-                        <div className="px-2.5 py-4 text-center text-[11.5px] text-[var(--text-muted)]">
+                        <div className="px-2.5 py-4 text-center text-caption text-[var(--text-muted)]">
                           No workflows yet
                         </div>
                       )}
@@ -674,6 +684,7 @@ export function Composer() {
                         <button
                           key={wf.id}
                           type="button"
+                          data-item
                           disabled={!isReady}
                           onClick={() => {
                             closePopover();
@@ -681,10 +692,10 @@ export function Composer() {
                           }}
                           className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
                         >
-                          <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                          <span className="text-body font-medium text-[var(--text-primary)]">
                             {wf.name}
                           </span>
-                          <span className="w-full truncate text-[11px] text-[var(--text-muted)]">
+                          <span className="w-full truncate text-caption text-[var(--text-muted)]">
                             {wf.description}
                           </span>
                         </button>
@@ -701,6 +712,14 @@ export function Composer() {
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <Paperclip className="h-3.5 w-3.5" strokeWidth={1.65} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void attachVideos()}
+                title="Attach video. Agents check frames from it"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Film className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
 
               {isStreaming && hasContent && (
@@ -743,6 +762,8 @@ export function Composer() {
             </div>
           </div>
         </div>
+
+        <ProjectBar />
       </div>
     </div>
   );

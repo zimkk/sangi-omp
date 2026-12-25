@@ -195,8 +195,7 @@ function SingleTerminalInstance({
 }
 
 export function TerminalDrawer() {
-  const { activeWorkspace, theme, setTerminalOpen, insertIntoComposer, settings } = useApp();
-  const [height, setHeight] = useState(255);
+  const { activeWorkspace, terminalFolder, theme, setTerminalOpen, insertIntoComposer, settings } = useApp();
   const [termTabs, setTermTabs] = useState<TermTab[]>([
     { id: "sangi-term-1", label: "shell 1" },
   ]);
@@ -248,39 +247,16 @@ export function TerminalDrawer() {
     handlesRef.current.get(activeTermId)?.clear();
   };
 
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = height;
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(540, Math.max(150, startH + (startY - ev.clientY)));
-      setHeight(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   return (
     <div
-      style={{ height }}
-      className="flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-rail)]"
+      className="flex h-full flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-rail)]"
     >
-      {/* Ember hover resize rail */}
-      <div
-        onMouseDown={startResize}
-        className="h-[3px] cursor-ns-resize transition hover:bg-[var(--brand)]/60"
-      />
-
       {/* Branded Sangi Terminal Chrome */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-3 select-none">
         <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
           <div className="mr-1 flex items-center gap-1.5">
             <SangiVoxelLogo className="h-4 w-4 shrink-0" />
-            <span className="font-mono text-[11px] font-medium text-[var(--text-secondary)]">
+            <span className="font-mono text-caption font-medium text-[var(--text-secondary)]">
               sangi://shell
             </span>
           </div>
@@ -292,7 +268,7 @@ export function TerminalDrawer() {
             return (
               <div
                 key={t.id}
-                className={`group relative flex h-6 items-center gap-1 rounded-md px-2 font-mono text-[11px] transition ${
+                className={`group relative flex h-6 items-center gap-1 rounded-md px-2 font-mono text-caption transition ${
                   active
                     ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
@@ -329,7 +305,7 @@ export function TerminalDrawer() {
             <Plus className="h-3 w-3" strokeWidth={1.7} />
           </button>
 
-          <span className="ml-1 hidden font-mono text-[10.5px] text-[var(--text-muted)] md:inline">
+          <span className="ml-1 hidden font-mono text-micro text-[var(--text-muted)] md:inline">
             {activeWorkspace ? baseName(activeWorkspace) : "~"}
           </span>
         </div>
@@ -339,7 +315,7 @@ export function TerminalDrawer() {
             type="button"
             onClick={sendOutputToAgent}
             title="Send selected output (or last 40 lines) into Sangi composer"
-            className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 font-mono text-[10.5px] font-medium transition hover:opacity-90"
+            className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 font-mono text-micro font-medium transition hover:opacity-90"
             style={{
               backgroundColor: "var(--brand-soft)",
               color: "var(--brand)",
@@ -388,7 +364,7 @@ export function TerminalDrawer() {
           <SingleTerminalInstance
             key={t.id}
             ptyId={t.id}
-            cwd={activeWorkspace}
+            cwd={terminalFolder}
             theme={theme}
             cursorStyle={settings.terminalCursorStyle}
             cursorBlink={settings.terminalCursorBlink}

@@ -80,21 +80,21 @@ export function McpSettingsPanel() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-[12px] text-[var(--text-secondary)]">
+        <p className="text-body text-[var(--text-secondary)]">
           Manage Model Context Protocol servers across project, user, and Claude configs.
         </p>
         <div className="flex gap-1.5">
           <button
             type="button"
             onClick={() => runSlash("/mcp list")}
-            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+            className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 font-mono text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
           >
             /mcp list
           </button>
           <button
             type="button"
             onClick={() => runSlash("/mcp reload")}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-caption text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           >
             <RefreshCw className="h-3 w-3" />
             Reload
@@ -106,7 +106,7 @@ export function McpSettingsPanel() {
         onSubmit={handleSave}
         className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4"
       >
-        <div className="text-[12.5px] font-medium text-[var(--text-primary)]">Add MCP Server</div>
+        <div className="text-body font-medium text-[var(--text-primary)]">Add MCP Server</div>
         <div className="grid grid-cols-3 gap-2">
           <input
             type="text"
@@ -114,12 +114,12 @@ export function McpSettingsPanel() {
             value={mcpName}
             onChange={(e) => setMcpName(e.target.value)}
             placeholder="Name (e.g. github)"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none"
           />
           <select
             value={mcpScope}
             onChange={(e) => setMcpScope(e.target.value as "project" | "user")}
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
           >
             <option value="project">Project (.omp/mcp.json)</option>
             <option value="user">User (~/.omp/agent/mcp.json)</option>
@@ -127,7 +127,7 @@ export function McpSettingsPanel() {
           <select
             value={mcpTransport}
             onChange={(e) => setMcpTransport(e.target.value as "stdio" | "http")}
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
           >
             <option value="stdio">stdio command</option>
             <option value="http">HTTP / SSE URL</option>
@@ -141,14 +141,14 @@ export function McpSettingsPanel() {
               value={mcpCommand}
               onChange={(e) => setMcpCommand(e.target.value)}
               placeholder="npx / bunx / uvx"
-              className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+              className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none"
             />
             <input
               type="text"
               value={mcpArgs}
               onChange={(e) => setMcpArgs(e.target.value)}
               placeholder="Arguments separated by spaces"
-              className="col-span-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+              className="col-span-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none"
             />
           </div>
         ) : (
@@ -157,7 +157,7 @@ export function McpSettingsPanel() {
             value={mcpUrl}
             onChange={(e) => setMcpUrl(e.target.value)}
             placeholder="https://mcp.example.com/sse"
-            className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none"
+            className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)] outline-none"
           />
         )}
 
@@ -166,14 +166,14 @@ export function McpSettingsPanel() {
           value={mcpEnv}
           onChange={(e) => setMcpEnv(e.target.value)}
           placeholder="Optional ENV (KEY=VALUE)"
-          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
         />
 
         <div className="flex items-center justify-between">
-          <span className="font-mono text-[11px] text-[var(--text-muted)]">{msg || ""}</span>
+          <span className="font-mono text-caption text-[var(--text-muted)]">{msg || ""}</span>
           <button
             type="submit"
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-caption font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-3.5 w-3.5" />
             Save Server
@@ -194,14 +194,14 @@ export function McpSettingsPanel() {
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[12.5px] font-medium text-[var(--text-primary)]">
+                  <span className="font-mono text-body font-medium text-[var(--text-primary)]">
                     {srv.name}
                   </span>
-                  <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--text-muted)]">
+                  <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.2 font-mono text-micro text-[var(--text-muted)]">
                     {srv.scope}
                   </span>
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                <div className="mt-0.5 truncate font-mono text-caption text-[var(--text-muted)]">
                   {srv.url || `${srv.command ?? ""} ${srv.args.join(" ")}`}
                 </div>
               </div>
@@ -224,7 +224,7 @@ export function McpSettingsPanel() {
                       await refresh();
                       void sendPrompt("/mcp reload");
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-caption text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                   >
                     <Download className="h-3 w-3" />
                     Import
@@ -234,7 +234,7 @@ export function McpSettingsPanel() {
                     <button
                       type="button"
                       onClick={() => runSlash(`/mcp test ${srv.name}`)}
-                      className="rounded-lg border border-[var(--border-subtle)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                      className="rounded-lg border border-[var(--border-subtle)] px-2 py-1 font-mono text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                     >
                       Test
                     </button>
@@ -308,7 +308,7 @@ export function SkillsSettingsPanel() {
                   setSelectedDoc(d.relativePath);
                   setDocContent(d.content);
                 }}
-                className={`rounded-md px-2.5 py-1 font-mono text-[11.5px] transition ${
+                className={`rounded-md px-2.5 py-1 font-mono text-caption transition ${
                   selectedDoc === d.relativePath
                     ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -327,7 +327,7 @@ export function SkillsSettingsPanel() {
                 setSettingsOpen(false);
                 void sendPrompt("/init");
               }}
-              className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+              className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
             >
               Generate /init
             </button>
@@ -339,7 +339,7 @@ export function SkillsSettingsPanel() {
                 setTimeout(() => setDocSaved(false), 1500);
                 await refresh();
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-3 py-1 text-[11.5px] font-medium text-[var(--accent-fg)]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-3 py-1 text-caption font-medium text-[var(--accent-fg)]"
             >
               {docSaved ? <Check className="h-3 w-3" /> : <Save className="h-3 w-3" />}
               {docSaved ? "Saved" : "Save"}
@@ -352,19 +352,19 @@ export function SkillsSettingsPanel() {
           value={docContent}
           onChange={(e) => setDocContent(e.target.value)}
           placeholder={`Write repository instructions for ${selectedDoc}…`}
-          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-3 font-mono text-[12px] leading-relaxed text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
+          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-3 font-mono text-body leading-relaxed text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
         />
       </div>
 
       <div>
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+          <span className="text-body font-medium text-[var(--text-primary)]">
             Installed Skills ({skills.length})
           </span>
           <button
             type="button"
             onClick={() => setCreating((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-fg)]"
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-caption font-medium text-[var(--accent-fg)]"
           >
             <Plus className="h-3.5 w-3.5" />
             New Skill
@@ -391,7 +391,7 @@ export function SkillsSettingsPanel() {
                 value={skillName}
                 onChange={(e) => setSkillName(e.target.value)}
                 placeholder="skill-slug"
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)]"
+                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-body text-[var(--text-primary)]"
               />
               <input
                 type="text"
@@ -399,12 +399,12 @@ export function SkillsSettingsPanel() {
                 value={skillDesc}
                 onChange={(e) => setSkillDesc(e.target.value)}
                 placeholder="Description"
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)]"
+                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)]"
               />
               <select
                 value={skillScope}
                 onChange={(e) => setSkillScope(e.target.value as "project" | "user")}
-                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)]"
+                className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)]"
               >
                 <option value="project">Project (.omp/skills)</option>
                 <option value="user">Global (~/.omp/agent/skills)</option>
@@ -414,19 +414,19 @@ export function SkillsSettingsPanel() {
               rows={4}
               value={skillBody}
               onChange={(e) => setSkillBody(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-[11.5px] text-[var(--text-primary)]"
+              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-caption text-[var(--text-primary)]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-[11.5px]"
+                className="rounded-lg border border-[var(--border-default)] px-2.5 py-1 text-caption"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[var(--accent-bg)] px-3 py-1 text-[11.5px] font-medium text-[var(--accent-fg)]"
+                className="rounded-lg bg-[var(--accent-bg)] px-3 py-1 text-caption font-medium text-[var(--accent-fg)]"
               >
                 Create SKILL.md
               </button>
@@ -441,14 +441,14 @@ export function SkillsSettingsPanel() {
               className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[12px] font-medium text-[var(--text-primary)]">
+                <span className="font-mono text-body font-medium text-[var(--text-primary)]">
                   {sk.name}
                 </span>
-                <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="rounded border border-[var(--border-subtle)] px-1.5 py-0.2 font-mono text-micro text-[var(--text-muted)]">
                   {sk.scope}
                 </span>
               </div>
-              <p className="mt-1 line-clamp-2 text-[11.5px] text-[var(--text-muted)]">
+              <p className="mt-1 line-clamp-2 text-caption text-[var(--text-muted)]">
                 {sk.description}
               </p>
             </div>
@@ -481,11 +481,11 @@ export function WorkflowsSettingsPanel() {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                <span className="text-body font-medium text-[var(--text-primary)]">
                   {wf.name}
                 </span>
               </div>
-              <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+              <div className="mt-0.5 truncate text-caption text-[var(--text-muted)]">
                 {wf.description}
               </div>
             </div>
@@ -493,7 +493,7 @@ export function WorkflowsSettingsPanel() {
               <button
                 type="button"
                 onClick={() => runPrompt(wf.prompt)}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-fg)]"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-caption font-medium text-[var(--accent-fg)]"
               >
                 <Play className="h-3 w-3" />
                 Run
@@ -527,7 +527,7 @@ export function WorkflowsSettingsPanel() {
         }}
         className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5"
       >
-        <div className="text-[12px] font-medium text-[var(--text-primary)]">
+        <div className="text-body font-medium text-[var(--text-primary)]">
           New Custom Workflow
         </div>
         <div className="grid grid-cols-2 gap-2">
@@ -537,14 +537,14 @@ export function WorkflowsSettingsPanel() {
             value={wfName}
             onChange={(e) => setWfName(e.target.value)}
             placeholder="Workflow name"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
           />
           <input
             type="text"
             value={wfDesc}
             onChange={(e) => setWfDesc(e.target.value)}
             placeholder="Short description"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none"
+            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
           />
         </div>
         <textarea
@@ -553,12 +553,12 @@ export function WorkflowsSettingsPanel() {
           value={wfPrompt}
           onChange={(e) => setWfPrompt(e.target.value)}
           placeholder="Prompt instructions to run when triggered…"
-          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-[11.5px] text-[var(--text-primary)] outline-none"
+          className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-caption text-[var(--text-primary)] outline-none"
         />
         <div className="flex justify-end">
           <button
             type="submit"
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-caption font-medium text-[var(--accent-fg)]"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Workflow
@@ -586,7 +586,7 @@ export function ToolsExtensionsPanel() {
             key={item.id}
             type="button"
             onClick={() => setTab(item.id)}
-            className={`rounded-lg px-3.5 py-1.5 text-[12px] transition ${
+            className={`rounded-lg px-3.5 py-1.5 text-body transition ${
               tab === item.id
                 ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"

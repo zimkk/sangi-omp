@@ -1,14 +1,20 @@
+mod frames;
+mod local_agents;
 mod manage;
 mod omp;
+mod past_agents;
+mod project;
 mod providers;
+mod session_files;
 mod sessions;
 mod terminal;
 mod updates;
 mod workspace;
 
+use local_agents::{LocalAgentOptions, LocalAgents, Program, ProgramStatus};
 use manage::{
     create_skill, delete_mcp_server, list_instruction_docs, list_mcp_servers, list_skills,
-    list_workspace_artifacts, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
+    list_workspace_artifacts, omp_agent_dir, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
     McpServerUpsert, SkillInfo,
 };
 use omp::{
@@ -32,12 +38,14 @@ use workspace::{
     git_create_worktree, git_discard_file, git_list_branches, git_list_worktrees, git_pull,
     git_push, git_recent_commits, git_remove_worktree, git_stage_all, git_stage_file,
     git_stash_action, git_unstage_all, git_unstage_file, read_workspace_file,
-    search_workspace_files, write_workspace_file, FileContentResult, GitBranchInfo,
-    GitCommitSummary, GitStatusResult, GitWorktreeInfo, WorkspaceFileEntry,
+    search_workspace_files, worktree_diff, worktree_merge, worktree_remove, worktree_review,
+    write_workspace_file, FileContentResult, GitBranchInfo, GitCommitSummary, GitStatusResult,
+    GitWorktreeInfo, WorkspaceFileEntry, WorktreeMergeResult, WorktreeReview,
 };
 
 pub struct AppState {
     pub omp: Arc<OmpManager>,
+    pub local: Arc<LocalAgents>,
     pub terminal: Arc<TerminalManager>,
 }
 
@@ -82,6 +90,7 @@ async fn app_finish_update(
 ) -> Result<(), String> {
     state.terminal.kill_all();
     state.omp.stop_all().await;
+    state.local.stop_all().await;
     if restart {
         app.restart();
     }
@@ -100,6 +109,7 @@ async fn omp_start_session(
     state: State<'_, AppState>,
     options: OmpStartOptions,
 ) -> Result<OmpDetectResult, String> {
+    state.local.stop_session(&options.instance_id).await;
     state.omp.start(app, options).await
 }
 
@@ -108,7 +118,64 @@ async fn omp_stop_session(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> Result<(), String> {
+    state.local.stop_session(&instance_id).await;
     state.omp.stop(&instance_id).await
+}
+
+#[tauri::command]
+async fn local_agent_status(kind: Program) -> ProgramStatus {
+    local_agents::status(kind).await
+}
+
+#[tauri::command(async)]
+fn local_agent_programs() -> Vec<Program> {
+    local_agents::installed()
+}
+
+#[tauri::command]
+async fn local_agent_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    options: LocalAgentOptions,
+) -> Result<(), String> {
+    state.local.start(app, options).await
+}
+
+#[tauri::command]
+async fn local_agent_send(
+    state: State<'_, AppState>,
+    run_id: String,
+    message: Value,
+) -> Result<(), String> {
+    state.local.send(&run_id, message).await
+}
+
+#[tauri::command]
+async fn local_agent_stop(state: State<'_, AppState>, run_id: String) -> Result<(), String> {
+    state.local.stop(&run_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn local_agent_list(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state.local.list().await)
+}
+
+#[tauri::command(async)]
+fn local_agent_save(
+    session_file: String,
+    agent_id: String,
+    records: Vec<Value>,
+) -> Result<(), String> {
+    local_agents::save_chat(&session_file, &agent_id, &records)
+}
+
+#[tauri::command(async)]
+fn omp_update_agents(
+    instance_id: String,
+    agents: Vec<session_files::SessionAgent>,
+) -> Result<(), String> {
+    session_files::update_agents(&instance_id, &agents).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -125,12 +192,27 @@ async fn omp_list_running(state: State<'_, AppState>) -> Result<Vec<(String, Str
     Ok(state.omp.list_running().await)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn sessions_list(cwd_filter: Option<String>, limit: Option<usize>) -> Vec<SavedSessionSummary> {
     list_saved_sessions(cwd_filter, limit.unwrap_or(80))
 }
 
+/// Off the main thread: these files can be large.
 #[tauri::command]
+async fn session_agents(session_file: String) -> Result<Vec<past_agents::PastAgent>, String> {
+    tauri::async_runtime::spawn_blocking(move || past_agents::list(&session_file))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn session_agent_messages(session_file: String, agent_id: String) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || past_agents::messages(&session_file, &agent_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(async)]
 fn sessions_delete(path: String) -> Result<(), String> {
     delete_saved_session(&path)
 }
@@ -140,7 +222,7 @@ fn sessions_export_file(path: String, content: String) -> Result<(), String> {
     export_text_file(&path, &content)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn workspace_search_files(
     cwd: String,
     query: String,
@@ -149,7 +231,7 @@ fn workspace_search_files(
     search_workspace_files(&cwd, &query, limit.unwrap_or(80))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn workspace_read_file(cwd: String, relative_path: String) -> Result<FileContentResult, String> {
     read_workspace_file(&cwd, &relative_path)
 }
@@ -212,8 +294,63 @@ async fn workspace_git_create_worktree(
     cwd: String,
     branch_name: String,
     custom_dir: Option<String>,
+    base: Option<String>,
 ) -> Result<String, String> {
-    git_create_worktree(&cwd, &branch_name, custom_dir).await
+    git_create_worktree(&cwd, &branch_name, custom_dir, base).await
+}
+
+/// The folder omp keeps a profile's settings, sessions and memories in.
+pub(crate) fn agent_dir(profile: Option<&str>) -> Option<std::path::PathBuf> {
+    let agent = omp_agent_dir()?;
+    match (profile.filter(|p| !p.trim().is_empty()), agent.parent()) {
+        (Some(profile), Some(root)) => Some(root.join("profiles").join(profile.trim()).join("agent")),
+        _ => Some(agent),
+    }
+}
+
+fn memory_dir(profile: Option<String>) -> Result<std::path::PathBuf, String> {
+    agent_dir(profile.as_deref()).ok_or_else(|| "Cannot locate ~/.omp/agent".to_string())
+}
+
+#[tauri::command]
+async fn project_root(cwd: String) -> String {
+    project::project_root(&cwd).await
+}
+
+#[tauri::command]
+async fn project_instructions(cwd: String) -> Result<project::ProjectInstructions, String> {
+    project::read_instructions(&cwd)
+}
+
+#[tauri::command]
+async fn project_memory(cwd: String, profile: Option<String>) -> Result<Vec<String>, String> {
+    project::read_memory(&memory_dir(profile)?, &cwd)
+}
+
+#[tauri::command]
+async fn project_memory_update(
+    cwd: String,
+    profile: Option<String>,
+    old: Option<String>,
+    new: Option<String>,
+) -> Result<Vec<String>, String> {
+    project::update_memory(&memory_dir(profile)?, &cwd, old.as_deref(), new.as_deref())
+}
+
+/// Lends the project's memory to a worktree, or brings back what was learned there.
+#[tauri::command]
+async fn project_memory_share(
+    project: String,
+    worktree: String,
+    profile: Option<String>,
+    collect: bool,
+) -> Result<(), String> {
+    let dir = memory_dir(profile)?;
+    if collect {
+        project::collect_memory(&dir, &project, &worktree)
+    } else {
+        project::lend_memory(&dir, &project, &worktree)
+    }
 }
 
 #[tauri::command]
@@ -223,6 +360,26 @@ async fn workspace_git_remove_worktree(
     force: bool,
 ) -> Result<(), String> {
     git_remove_worktree(&cwd, &worktree_path, force).await
+}
+
+#[tauri::command]
+async fn workspace_worktree_review(cwd: String) -> Result<Option<WorktreeReview>, String> {
+    worktree_review(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_worktree_diff(cwd: String) -> Result<String, String> {
+    worktree_diff(&cwd).await
+}
+
+#[tauri::command]
+async fn workspace_worktree_merge(cwd: String, message: String) -> Result<WorktreeMergeResult, String> {
+    worktree_merge(&cwd, &message).await
+}
+
+#[tauri::command]
+async fn workspace_worktree_remove(cwd: String, force: bool) -> Result<(), String> {
+    worktree_remove(&cwd, force).await
 }
 
 #[tauri::command]
@@ -279,7 +436,7 @@ fn workspace_default_dir() -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn manage_list_mcp(cwd: String) -> Vec<McpServerEntry> {
     list_mcp_servers(&cwd)
 }
@@ -294,7 +451,7 @@ fn manage_delete_mcp(cwd: String, scope: String, name: String) -> Result<(), Str
     delete_mcp_server(&cwd, &scope, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn manage_list_skills(cwd: String) -> Vec<SkillInfo> {
     list_skills(&cwd)
 }
@@ -310,12 +467,12 @@ fn manage_create_skill(
     create_skill(&cwd, &scope, &name, &description, &body)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn manage_list_instructions(cwd: String) -> Vec<InstructionDoc> {
     list_instruction_docs(&cwd)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn manage_list_artifacts(cwd: String) -> Vec<ArtifactDoc> {
     list_workspace_artifacts(&cwd)
 }
@@ -417,16 +574,23 @@ fn pty_kill(state: State<'_, AppState>, pty_id: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    session_files::remove_stale();
+    session_files::keep_fresh();
+    std::thread::spawn(omp::login_path);
     let omp_manager = Arc::new(OmpManager::default());
+    let local_agents = Arc::new(LocalAgents::default());
     let terminal_manager = Arc::new(TerminalManager::default());
 
     let omp_cleanup = omp_manager.clone();
+    let local_cleanup = local_agents.clone();
     let term_cleanup = terminal_manager.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState {
             omp: omp_manager,
+            local: local_agents,
             terminal: terminal_manager,
         })
         .invoke_handler(tauri::generate_handler![
@@ -439,10 +603,20 @@ pub fn run() {
             open_external_url,
             omp_start_session,
             omp_stop_session,
+            omp_update_agents,
+            local_agent_programs,
+            local_agent_status,
+            local_agent_start,
+            local_agent_send,
+            local_agent_stop,
+            local_agent_list,
+            local_agent_save,
             omp_send_rpc,
             omp_list_running,
             sessions_list,
             sessions_delete,
+            session_agents,
+            session_agent_messages,
             sessions_export_file,
             workspace_search_files,
             workspace_read_file,
@@ -456,7 +630,16 @@ pub fn run() {
             workspace_git_commit,
             workspace_git_worktrees,
             workspace_git_create_worktree,
+            project_root,
+            project_instructions,
+            project_memory,
+            project_memory_update,
+            project_memory_share,
             workspace_git_remove_worktree,
+            workspace_worktree_review,
+            workspace_worktree_diff,
+            workspace_worktree_merge,
+            workspace_worktree_remove,
             workspace_git_unstage_all,
             workspace_git_branches,
             workspace_git_checkout,
@@ -486,18 +669,16 @@ pub fn run() {
             providers_write_models_yml,
             providers_detect_agents,
         ])
-        .on_window_event(move |window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                let omp_c = omp_cleanup.clone();
-                let term_c = term_cleanup.clone();
-                if window.label() == "main" {
-                    term_c.kill_all();
-                    tauri::async_runtime::spawn(async move {
-                        omp_c.stop_all().await;
-                    });
-                }
+        .build(tauri::generate_context!())
+        .expect("error while running Sangi-omp")
+        .run(move |_, event| {
+            // Waited for here: once this returns the process is gone, and nothing cleans up
+            if let tauri::RunEvent::Exit = event {
+                term_cleanup.kill_all();
+                tauri::async_runtime::block_on(async {
+                    local_cleanup.stop_all().await;
+                    omp_cleanup.stop_all().await;
+                });
             }
-        })
-        .run(tauri::generate_context!())
-        .expect("error while running Sangi-omp");
+        });
 }

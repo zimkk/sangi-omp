@@ -3,7 +3,6 @@ import {
   Download,
   FileCode,
   FolderOpen,
-  GitBranch,
   Layers,
   MessageSquare,
   Moon,
@@ -16,10 +15,13 @@ import {
   Sun,
   Terminal,
   Zap,
+  Bot,
+  Workflow,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { searchWorkspaceFiles } from "../lib/tauri";
 import { baseName } from "../lib/format";
+import { projectFolder } from "../lib/projects";
 import { modelSelector, providerLabel } from "../lib/modelPicker";
 import { shortcut } from "../lib/platform";
 import type { WorkspaceFileEntry } from "../types/omp";
@@ -46,6 +48,7 @@ export function CommandPalette() {
     setTerminalOpen,
     setInspectorOpen,
     setInspectorTab,
+    setMainView,
     openSettings,
     cyclePermissionMode,
     permissionMode,
@@ -163,6 +166,30 @@ export function CommandPalette() {
         },
       },
       {
+        id: "act-agents",
+        group: "Panels",
+        label: "Show Agents (all sessions and subagents)",
+        icon: Bot,
+        run: () => {
+          setInspectorTab("agents");
+          setInspectorOpen(true);
+        },
+      },
+      {
+        id: "act-board",
+        group: "Panels",
+        label: "Open Board (sessions by status, compare models)",
+        icon: Workflow,
+        run: () => setMainView("board"),
+      },
+      {
+        id: "act-flow",
+        group: "Panels",
+        label: "Open Flow Designer (live view of agents)",
+        icon: Workflow,
+        run: () => setMainView("flow"),
+      },
+      {
         id: "act-terminal",
         group: "Panels",
         label: "Toggle Integrated PTY Terminal",
@@ -228,7 +255,7 @@ export function CommandPalette() {
       id: `s-${s.path}`,
       group: "Resume Session (New Tab)",
       label: s.title,
-      hint: s.cwd ? baseName(s.cwd) : undefined,
+      hint: s.cwd ? baseName(projectFolder(s.cwd)) : undefined,
       icon: MessageSquare,
       run: () => resumeSavedSession(s, true),
     }));
@@ -323,9 +350,9 @@ export function CommandPalette() {
               }
             }}
             placeholder="Type a command, workflow, model, session, or file…"
-            className="flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            className="flex-1 bg-transparent text-lead text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
-          <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+          <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-micro text-[var(--text-muted)]">
             ESC
           </kbd>
         </div>
@@ -343,7 +370,7 @@ export function CommandPalette() {
               return (
                 <React.Fragment key={item.id}>
                   {showGroup && (
-                    <div className="mt-1.5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] first:mt-0">
+                    <div className="mt-1.5 px-2.5 py-1 font-mono text-micro uppercase tracking-wider text-[var(--text-muted)] first:mt-0">
                       {item.group}
                     </div>
                   )}
@@ -352,7 +379,7 @@ export function CommandPalette() {
                     data-index={idx}
                     onMouseMove={() => idx !== selected && setSelected(idx)}
                     onClick={() => execute(item)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-body transition ${
                       idx === selected
                         ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)]"
@@ -363,7 +390,7 @@ export function CommandPalette() {
                       <span className="truncate font-medium">{item.label}</span>
                     </div>
                     {item.hint && (
-                      <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                      <span className="max-w-[45%] shrink-0 truncate font-mono text-caption text-[var(--text-muted)]">
                         {item.hint}
                       </span>
                     )}

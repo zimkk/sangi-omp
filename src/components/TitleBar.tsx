@@ -1,17 +1,17 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   Command,
-  Download,
   GitBranch,
   Loader2,
   PanelLeft,
   PanelRight,
   Plus,
   ShieldAlert,
-  SlidersHorizontal,
   Terminal as TerminalIcon,
   X,
+  Workflow,
 } from "lucide-react";
+import { sessionStage } from "../lib/orchestration";
 import { useApp } from "../store/useAppStore";
 import { UpdatePill } from "./Updates";
 import { isMacPlatform, shortcut } from "../lib/platform";
@@ -27,44 +27,21 @@ export function TitleBar() {
     terminalOpen,
     setTerminalOpen,
     setCommandPaletteOpen,
-    openSettings,
     tabs,
     activeTabId,
     switchTab,
     openNewTab,
     closeTab,
-    createWorktreeAndOpenTab,
-    exportActiveSessionMarkdown,
-    gitStatus,
+    mainView,
+    setMainView,
     sessionStats,
     connectionStatus,
     reconnectOmp,
   } = useApp();
 
-  const [wtOpen, setWtOpen] = useState(false);
-  const [branchInput, setBranchInput] = useState("");
-  const [wtBusy, setWtBusy] = useState(false);
-  const [wtError, setWtError] = useState<string | null>(null);
-
   const ctxPercent = sessionStats?.contextUsage?.percent;
   const ctxTokens = sessionStats?.contextUsage?.tokens;
   const ctxWindow = sessionStats?.contextUsage?.contextWindow;
-
-  const handleCreateWorktree = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!branchInput.trim()) return;
-    setWtBusy(true);
-    setWtError(null);
-    try {
-      await createWorktreeAndOpenTab(branchInput.trim());
-      setBranchInput("");
-      setWtOpen(false);
-    } catch (err) {
-      setWtError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setWtBusy(false);
-    }
-  };
 
   return (
     <header
@@ -73,7 +50,7 @@ export function TitleBar() {
     >
       {/* Left: macOS traffic lights clearance + Sidebar toggle + Integrated Branded Tabs */}
       <div
-        className={`flex min-w-0 flex-1 items-center gap-1 ${isMacPlatform() ? "pl-[76px]" : "pl-2"}`}
+        className={`flex min-w-0 flex-1 items-center gap-1 ${isMacPlatform() ? "pl-[calc(76px/var(--ui-zoom,1))]" : "pl-2"}`}
         data-tauri-drag-region
       >
         <button
@@ -100,18 +77,12 @@ export function TitleBar() {
             return (
               <div
                 key={tab.id}
-                className={`group relative flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-[12px] transition ${
+                className={`group relative flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-body transition ${
                   active
                     ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-secondary)]"
                 }`}
               >
-                {active && (
-                  <span
-                    className="pointer-events-none absolute right-2.5 bottom-0 left-2.5 h-[1.5px] rounded-full"
-                    style={{ backgroundColor: "var(--brand)" }}
-                  />
-                )}
                 <button
                   type="button"
                   onClick={() => switchTab(tab.id)}
@@ -128,18 +99,15 @@ export function TitleBar() {
                   ) : tab.isWorktree ? (
                     <GitBranch className="h-3 w-3 shrink-0 text-[var(--status-blue)]" strokeWidth={1.7} />
                   ) : (
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor:
-                          tab.connectionStatus === "ready"
-                            ? "var(--status-green)"
-                            : tab.connectionStatus === "error"
-                              ? "var(--status-red)"
-                              : "var(--text-muted)",
-                        opacity: active ? 1 : 0.65,
-                      }}
-                    />
+                    tab.connectionStatus !== "ready" && (
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          tab.connectionStatus === "error"
+                            ? "bg-[var(--status-red)]"
+                            : "bg-[var(--text-muted)]"
+                        }`}
+                      />
+                    )
                   )}
                   <span className="truncate">{tab.title}</span>
                 </button>
@@ -171,84 +139,6 @@ export function TitleBar() {
 
       {/* Right: Quiet ghost controls */}
       <div className="flex shrink-0 items-center gap-0.5 pl-2">
-        {gitStatus.isGitRepo && gitStatus.branch && (
-          <div className="relative flex items-center">
-            <button
-              type="button"
-              onClick={() => {
-                setInspectorTab("changes");
-                setInspectorOpen(true);
-              }}
-              title="Open Source Control (Git)"
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-mono text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-            >
-              <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
-              <span className="max-w-[110px] truncate">{gitStatus.branch}</span>
-              {gitStatus.files.length > 0 && (
-                <span className="tabular-nums text-[11px]" style={{ color: "var(--brand)" }}>
-                  {gitStatus.files.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setWtError(null);
-                setWtOpen((v) => !v);
-              }}
-              title="Launch isolated git worktree tab"
-              className="flex h-7 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Plus className="h-3 w-3" strokeWidth={1.7} />
-            </button>
-
-            {wtOpen && (
-              <form
-                onSubmit={handleCreateWorktree}
-                style={{ boxShadow: "var(--shadow-popover)" }}
-                className="absolute top-full right-0 z-40 mt-2 w-72 rounded-xl bg-[var(--bg-elevated)] p-3.5"
-              >
-                <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                  New worktree session
-                </div>
-                <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-                  Start an isolated branch & parallel agent tab.
-                </p>
-                <input
-                  type="text"
-                  autoFocus
-                  value={branchInput}
-                  onChange={(e) => setBranchInput(e.target.value)}
-                  placeholder="feat/parallel-work"
-                  className="mt-2.5 w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--border-strong)]"
-                />
-                {wtError && (
-                  <div className="mt-1.5 font-mono text-[11px] text-[var(--status-red)]">
-                    {wtError}
-                  </div>
-                )}
-                <div className="mt-3 flex justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setWtOpen(false)}
-                    className="rounded-md px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={wtBusy || !branchInput.trim()}
-                    className="rounded-md bg-[var(--accent-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-40"
-                  >
-                    {wtBusy ? "Creating…" : "Create"}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
-
         {ctxPercent !== undefined && ctxPercent > 0 && (
           <button
             type="button"
@@ -257,7 +147,7 @@ export function TitleBar() {
               setInspectorOpen(true);
             }}
             title={`Context: ${formatTokens(ctxTokens)} / ${formatTokens(ctxWindow)}`}
-            className="hidden h-7 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
+            className="hidden h-7 items-center gap-1.5 rounded-md px-2 font-mono text-caption text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
           >
             <span className="tabular-nums">{ctxPercent.toFixed(0)}%</span>
           </button>
@@ -266,6 +156,24 @@ export function TitleBar() {
         <UpdatePill />
 
         <div className="mx-1 h-3.5 w-[1px] bg-[var(--border-subtle)]" />
+
+        <button
+          type="button"
+          onClick={() => setMainView((v) => (v === "chat" ? "board" : "chat"))}
+          title={`Orchestrator: board and flow of all sessions (${shortcut("⌘⇧O")})`}
+          aria-pressed={mainView !== "chat"}
+          className={`relative flex h-7 items-center gap-1.5 rounded-md px-2 text-caption transition-colors ${
+            mainView !== "chat"
+              ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+              : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <Workflow className="h-[14px] w-[14px]" strokeWidth={1.65} />
+          <span className="hidden sm:inline">Board</span>
+          {tabs.some((t) => t.id !== activeTabId && sessionStage(t) === "needs_you") && (
+            <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--status-amber)]" />
+          )}
+        </button>
 
         <button
           type="button"
@@ -278,29 +186,11 @@ export function TitleBar() {
 
         <button
           type="button"
-          onClick={() => openSettings("accounts")}
-          title={`Settings: Accounts, Local LLMs, Appearance, MCP & Skills (${shortcut("⌘,")})`}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <SlidersHorizontal className="h-[14px] w-[14px]" strokeWidth={1.65} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void exportActiveSessionMarkdown()}
-          title="Export session to Markdown"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <Download className="h-[14px] w-[14px]" strokeWidth={1.65} />
-        </button>
-
-        <button
-          type="button"
           onClick={() => setTerminalOpen((v) => !v)}
           title={`Toggle Sangi terminal (${shortcut("⌘J")})`}
           className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
             terminalOpen
-              ? "bg-[var(--brand-soft)] text-[var(--brand)]"
+              ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
               : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           }`}
         >
@@ -320,26 +210,27 @@ export function TitleBar() {
           <PanelRight className="h-[15px] w-[15px]" strokeWidth={1.65} />
         </button>
 
-        <button
-          type="button"
-          onClick={() => void reconnectOmp()}
-          title={`OMP status: ${connectionStatus} (click to reconnect)`}
-          className="ml-0.5 flex h-7 w-6 items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)]"
-        >
-          <span
-            className="h-2 w-2 rounded-full"
-            style={{
-              backgroundColor:
-                connectionStatus === "ready"
-                  ? "var(--status-green)"
-                  : connectionStatus === "connecting"
-                    ? "var(--status-amber)"
-                    : connectionStatus === "error"
-                      ? "var(--status-red)"
+        {connectionStatus !== "ready" && (
+          <button
+            type="button"
+            disabled={connectionStatus === "connecting"}
+            onClick={() => void reconnectOmp()}
+            className="ml-1 inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-caption text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                backgroundColor:
+                  connectionStatus === "error"
+                    ? "var(--status-red)"
+                    : connectionStatus === "connecting"
+                      ? "var(--status-amber)"
                       : "var(--text-muted)",
-            }}
-          />
-        </button>
+              }}
+            />
+            {connectionStatus === "connecting" ? "Starting…" : "Reconnect"}
+          </button>
+        )}
       </div>
     </header>
   );

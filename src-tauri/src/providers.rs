@@ -88,7 +88,7 @@ fn models_yml_path() -> Option<PathBuf> {
     Some(omp_agent_dir()?.join("models.yml"))
 }
 
-fn find_cli_on_path(bin_base: &str) -> Option<String> {
+pub fn find_cli_on_path(bin_base: &str) -> Option<String> {
     // npm installs CLIs on Windows as .cmd files
     let extensions: &[&str] = if cfg!(windows) {
         &[".exe", ".cmd", ".bat"]
@@ -622,8 +622,10 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         local_models: Vec::new(),
     });
 
-    // 4. Antigravity CLI (AGY over ACP)
-    let agy_bin = find_cli_on_path("agy");
+    // 4. Antigravity CLI. Google allows its sign-in in its own program only, so Sangi runs that
+    // for agents and does not offer to connect the account to omp.
+    let agy_bin = crate::local_agents::find_program(crate::local_agents::Program::Agy)
+        .map(|p| p.to_string_lossy().into_owned());
     let agy_signed = home
         .as_ref()
         .map(|h| any_path_exists(&[h.join(".gemini").join("antigravity")]))
@@ -641,18 +643,13 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         linked_in_omp: agy_omp.is_some(),
         model_count: agy_omp.map(|p| p.model_count).unwrap_or(0),
         default_selector: agy_omp.and_then(|p| p.default_selector.clone()),
-        omp_login_provider: Some("antigravity-cli".to_string()),
+        omp_login_provider: None,
         import_source: Some("agy".to_string()),
         binary_path: agy_bin.clone(),
-        status_summary: if let Some(p) = agy_omp {
-            format!("Connected in omp · {} models ready", p.model_count)
-        } else if agy_bin.is_some() {
-            "agy CLI found — click Use with Sangi and type `yes` to connect via ACP".to_string()
-        } else if agy_signed {
-            "Antigravity profile detected, but `agy` CLI is not on PATH (install `agy` CLI first)"
-                .to_string()
+        status_summary: if agy_bin.is_some() {
+            "Runs agents in Google's own program".to_string()
         } else {
-            "Requires `agy` CLI installed & signed in (uses omp `antigravity-cli`)".to_string()
+            "Needs Google's `agy` program on this computer".to_string()
         },
         local_base_url: None,
         local_models: Vec::new(),
@@ -847,7 +844,7 @@ mod tests {
         assert_eq!(google.omp_login_provider.as_deref(), Some("google-ai-ultra"));
 
         let agy = agents.iter().find(|a| a.id == "antigravity").unwrap();
-        assert_eq!(agy.omp_login_provider.as_deref(), Some("antigravity-cli"));
+        assert_eq!(agy.omp_login_provider, None);
         assert_eq!(agy.import_source.as_deref(), Some("agy"));
     }
 }
