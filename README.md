@@ -236,7 +236,7 @@ On Windows and Linux, `⌘` is `Ctrl`, `⌥` is `Alt`, and `⇧` is `Shift`.
 | `⌥Enter` | Queue the message for after the running turn (`⌘⌥Enter` if `⌘Enter` sends) |
 | `Esc` | Close a dialog, menu, or agent chat; otherwise stop the running turn |
 
-On Windows and Linux, `Ctrl` shortcuts other than zoom go to the shell while you type in the terminal. While the browser has the keyboard, `Ctrl+T`, `Ctrl+W`, and `Ctrl+L` open a page, close it, and go to the address bar.
+On Windows and Linux, `Ctrl` shortcuts other than zoom and `Ctrl+J` go to the shell while you type in the terminal. While the browser has the keyboard, `Ctrl+T`, `Ctrl+W`, and `Ctrl+L` open a page, close it, and go to the address bar.
 
 ---
 

@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
@@ -31,6 +31,9 @@ struct Terminal {
     /// Of the shell, which leads the session that everything started in the terminal belongs to.
     #[cfg(unix)]
     pid: Option<libc::pid_t>,
+    /// Only the program itself is ended, not what it started.
+    #[cfg(unix)]
+    alone: bool,
     /// Closed once the shell has ended.
     ended: Mutex<Option<Receiver<()>>>,
     pty: Mutex<PtyInstance>,
@@ -39,6 +42,8 @@ struct Terminal {
 #[derive(Default)]
 pub struct TerminalManager {
     instances: Arc<Mutex<HashMap<String, Arc<Terminal>>>>,
+    /// Read while a terminal is ending, so that quitting can wait for it.
+    ending: Arc<RwLock<()>>,
 }
 
 impl TerminalManager {
@@ -56,9 +61,11 @@ impl TerminalManager {
         } else {
             vec!["-l".to_string()]
         };
-        self.spawn_command(app, pty_id, cwd, shell, args, cols, rows)
+        self.spawn_command(app, pty_id, cwd, shell, args, cols, rows, false)
     }
 
+    /// `alone` for a sign-in: the browser it opens may be started by it, and stays open.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn_command(
         &self,
         app: AppHandle,
@@ -68,6 +75,7 @@ impl TerminalManager {
         args: Vec<String>,
         cols: u16,
         rows: u16,
+        alone: bool,
     ) -> Result<(), String> {
         let (data_app, data_id) = (app.clone(), pty_id.clone());
         let exit_id = pty_id.clone();
@@ -78,6 +86,7 @@ impl TerminalManager {
             args,
             cols,
             rows,
+            alone,
             move |data| {
                 let _ = data_app.emit("pty-data", PtyDataPayload { pty_id: data_id.clone(), data });
             },
@@ -96,6 +105,7 @@ impl TerminalManager {
         args: Vec<String>,
         cols: u16,
         rows: u16,
+        #[cfg_attr(windows, allow(unused_variables))] alone: bool,
         on_data: impl Fn(String) + Send + 'static,
         on_exit: impl FnOnce(Option<u32>) + Send + 'static,
     ) -> Result<(), String> {
@@ -137,10 +147,12 @@ impl TerminalManager {
             .take_writer()
             .map_err(|e| format!("Failed to acquire PTY writer: {}", e))?;
 
-        let (ending, ended) = mpsc::channel::<()>();
+        let (running, ended) = mpsc::channel::<()>();
         let terminal = Arc::new(Terminal {
             #[cfg(unix)]
             pid: child.process_id().map(|pid| pid as libc::pid_t),
+            #[cfg(unix)]
+            alone,
             ended: Mutex::new(Some(ended)),
             pty: Mutex::new(PtyInstance { master: pair.master, writer }),
         });
@@ -167,16 +179,19 @@ impl TerminalManager {
             }
         });
 
-        let instances = self.instances.clone();
+        let (instances, ending) = (self.instances.clone(), self.ending.clone());
         std::thread::spawn(move || {
             let exit_code = child.wait().ok().map(|status| status.exit_code());
-            drop(ending);
-            // Windows keeps the output of a shell that has ended open until its terminal is closed
+            drop(running);
+            let busy = ending.read();
             let done = instances.lock().ok().and_then(|mut guard| {
                 let same = guard.get(&pty_id).is_some_and(|t| Arc::as_ptr(t) == this.as_ptr());
                 if same { guard.remove(&pty_id) } else { None }
             });
-            drop(done);
+            // It may have left programs behind. Windows also keeps the output open until its
+            // terminal is closed.
+            end(done.into_iter().collect());
+            drop(busy);
             // The last of the output comes first, unless something else holds on to the terminal
             let _ = read.recv_timeout(Duration::from_millis(500));
             on_exit(exit_code);
@@ -228,24 +243,27 @@ impl TerminalManager {
 
     /// Ends the shell and what runs in it, and waits until they have ended.
     pub fn kill(&self, pty_id: &str) -> Result<(), String> {
+        let _busy = self.ending.read();
         let terminal = self.instances.lock().map_err(|_| "PTY lock poisoned")?.remove(pty_id);
         end(terminal.into_iter().collect());
         Ok(())
     }
 
+    /// Ends all terminals, and waits for those that were ending already.
     pub fn kill_all(&self) {
         let terminals = match self.instances.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
             Err(_) => return,
         };
         end(terminals.into_values().collect());
+        drop(self.ending.write());
     }
 }
 
 fn end(terminals: Vec<Arc<Terminal>>) {
     // Before the terminal is closed, which would submit a command that is only half typed
     #[cfg(unix)]
-    end_sessions(&terminals.iter().filter_map(|t| t.pid).collect::<Vec<_>>());
+    end_sessions(&terminals.iter().filter_map(|t| Some((t.pid?, t.alone))).collect::<Vec<_>>());
     let shells: Vec<_> =
         terminals.iter().filter_map(|t| t.ended.lock().ok()?.take()).collect();
     // On Windows this ends everything attached to it
@@ -257,9 +275,10 @@ fn end(terminals: Vec<Arc<Terminal>>) {
 }
 
 /// Ends all programs of these sessions. Jobs of a shell have process groups of their own, so
-/// neither its group nor a hangup of the terminal reaches them all.
+/// neither its group nor a hangup of the terminal reaches them all. Of those marked to end alone,
+/// only the leader is.
 #[cfg(unix)]
-fn end_sessions(leaders: &[libc::pid_t]) {
+fn end_sessions(leaders: &[(libc::pid_t, bool)]) {
     // A hangup is how terminals close. What takes it as something else is told again, then stopped
     // for good, twice, as it can start another program in between.
     for (signal, patience) in [
@@ -290,14 +309,18 @@ fn end_sessions(leaders: &[libc::pid_t]) {
 
 /// The running programs of these sessions that may be ended.
 #[cfg(unix)]
-fn members(leaders: &[libc::pid_t]) -> Vec<libc::pid_t> {
+fn members(leaders: &[(libc::pid_t, bool)]) -> Vec<libc::pid_t> {
     if leaders.is_empty() {
         return Vec::new();
     }
     all_pids()
         .into_iter()
         .filter(|&pid| pid > 1)
-        .filter(|&pid| unsafe { leaders.contains(&libc::getsid(pid)) && libc::kill(pid, 0) == 0 })
+        .filter(|&pid| unsafe {
+            let session = libc::getsid(pid);
+            leaders.iter().any(|&(leader, alone)| session == leader && (!alone || pid == leader))
+                && libc::kill(pid, 0) == 0
+        })
         .collect()
 }
 
@@ -355,6 +378,16 @@ mod tests {
         program: &str,
         args: &[&str],
     ) -> (Arc<Mutex<String>>, Receiver<Option<u32>>) {
+        start_as(mgr, id, program, args, false)
+    }
+
+    fn start_as(
+        mgr: &TerminalManager,
+        id: &str,
+        program: &str,
+        args: &[&str],
+        alone: bool,
+    ) -> (Arc<Mutex<String>>, Receiver<Option<u32>>) {
         let output = Arc::new(Mutex::new(String::new()));
         let (tx, exit) = mpsc::channel();
         let seen = output.clone();
@@ -365,6 +398,7 @@ mod tests {
             args.iter().map(|a| a.to_string()).collect(),
             80,
             24,
+            alone,
             move |data| seen.lock().unwrap().push_str(&data),
             move |code| tx.send(code).unwrap(),
         )
@@ -446,6 +480,52 @@ mod tests {
 
         mgr.kill_all();
         assert!(within(5, || !others.iter().any(|&pid| runs(pid))), "still running: {others:?}");
+    }
+
+    #[test]
+    fn a_shell_that_ends_by_itself_leaves_nothing_behind() {
+        let mgr = TerminalManager::default();
+        #[cfg(unix)]
+        let (output, exit) = start(
+            &mgr,
+            "t",
+            "sh",
+            &["-c", "set -m; sh -c 'trap \"\" HUP; echo \"left=$$;\"; exec sleep 300' & sleep 1; exit 0"],
+        );
+        #[cfg(windows)]
+        let (output, exit) = start(&mgr, "t", "powershell.exe", &["-NoProfile", "-Command", "$p = Start-Process ping -ArgumentList '-n 300 127.0.0.1' -NoNewWindow -PassThru -RedirectStandardOutput NUL; \"left=$($p.Id);\"; Start-Sleep 1"]);
+        let left = pids(&output, &["left"]);
+        assert!(exit.recv_timeout(Duration::from_secs(20)).is_ok());
+        assert!(within(5, || !runs(left[0])), "still running: {left:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_leaves_the_browser_it_opened() {
+        let mgr = TerminalManager::default();
+        let script = "sh -c 'trap \"\" HUP; echo \"browser=$$;\"; exec sleep 60' & echo \"login=$$;\"; exec sleep 60";
+        let (output, _exit) = start_as(&mgr, "t", "sh", &["-c", script], true);
+        let found = pids(&output, &["login", "browser"]);
+        mgr.kill("t").unwrap();
+        assert!(within(5, || !runs(found[0])));
+        assert!(runs(found[1]), "ended the browser");
+        unsafe { libc::kill(found[1] as libc::pid_t, libc::SIGKILL) };
+    }
+
+    #[test]
+    fn quitting_waits_for_a_terminal_that_is_ending() {
+        let mgr = Arc::new(TerminalManager::default());
+        let programs = busy_shell(&mgr, "t");
+        let closing = mgr.clone();
+        let tab = std::thread::spawn(move || closing.kill("t"));
+        assert!(within(5, || !mgr.instances.lock().unwrap().contains_key("t")));
+        mgr.kill_all();
+        #[cfg(unix)]
+        assert!(!programs.iter().any(|&pid| runs(pid)), "still running: {programs:?}");
+        // Windows ends the rest without Sangi
+        #[cfg(windows)]
+        assert!(within(5, || !programs.iter().any(|&pid| runs(pid))), "still running: {programs:?}");
+        tab.join().unwrap().unwrap();
     }
 
     #[test]

@@ -21,6 +21,7 @@ import {
   listSavedSessions,
   listSessionAgents,
   readSessionAgent,
+  endLeftoverTerminals,
   ompDetect,
   ompSendRpc,
   ompStartSession,
@@ -1928,6 +1929,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     cleanedUp.current = ompStopAll().catch(() => {});
+    void endLeftoverTerminals();
     (async () => {
       const detected = await ompDetect(settingsRef.current.ompPath || undefined);
       if (cancelled) return;
@@ -2245,7 +2247,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const mod = e.metaKey || e.ctrlKey;
       // Loading the window again would lose what is open in it
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) {
-        if (!(e.target as HTMLElement | null)?.closest?.(".xterm")) e.preventDefault();
+        e.preventDefault();
         return;
       }
       if (

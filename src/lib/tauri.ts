@@ -505,6 +505,16 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   return null;
 }
 
+let leftoversEnded: Promise<void> | undefined;
+
+/** Ends the terminals from before the window was loaded again, which nothing shows any more. */
+export function endLeftoverTerminals(): Promise<void> {
+  leftoversEnded ??= isTauriRuntime()
+    ? invoke<void>("pty_kill_all").catch(() => {})
+    : Promise.resolve();
+  return leftoversEnded;
+}
+
 export async function ptySpawn(
   ptyId: string,
   cwd: string,
@@ -512,6 +522,7 @@ export async function ptySpawn(
   rows: number
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  await endLeftoverTerminals();
   return invoke("pty_spawn", { ptyId, cwd, cols, rows });
 }
 
@@ -524,6 +535,7 @@ export async function ptySpawnOmpLogin(
   rows = 18
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  await endLeftoverTerminals();
   return invoke("pty_spawn_omp_login", {
     ptyId,
     cwd,

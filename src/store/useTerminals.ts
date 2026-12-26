@@ -24,7 +24,10 @@ export function useTerminals(folder: string) {
   stateRef.current = state;
 
   const add = useCallback(
-    () => setState((s) => addShell(s, folder, `sangi-term-${crypto.randomUUID()}`)),
+    () => {
+      // At the very first start the session has no folder yet
+      if (folder) setState((s) => addShell(s, folder, `sangi-term-${crypto.randomUUID()}`));
+    },
     [folder]
   );
 
