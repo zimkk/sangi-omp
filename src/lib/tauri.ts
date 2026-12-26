@@ -686,8 +686,8 @@ const physical = (rect: Rect | null) => {
   return { x, y, width: Math.max(0, at(rect.x + rect.width) - x), height: Math.max(0, at(rect.y + rect.height) - y) };
 };
 
-export const browserOpen = (page: string, url: string, rect: Rect | null) =>
-  invoke<void>("browser_open", { page, url, bounds: physical(rect) });
+export const browserOpen = (page: string, url: string, rect: Rect | null, byAgent: boolean) =>
+  invoke<void>("browser_open", { page, url, bounds: physical(rect), byAgent });
 export const browserClose = (page: string) => invoke<void>("browser_close", { page });
 /** Without a place, or hidden, the page goes on out of sight. */
 export const browserPlace = (page: string, rect: Rect | null, hidden = false) =>

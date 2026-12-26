@@ -538,13 +538,14 @@ pub async fn open(
     id: String,
     url: String,
     bounds: Option<Bounds>,
+    by_agent: bool,
 ) -> Result<(), String> {
     if !is_page_address(&url) {
         return Err(format!("The browser cannot open {url}"));
     }
     let handle = app.clone();
     on_main(&app, move || {
-        build(&handle, &id, bounds, false)?
+        build(&handle, &id, bounds, by_agent)?
             .view
             .load_url(&url)
             .map_err(text)
@@ -622,6 +623,10 @@ pub async fn step(app: AppHandle, id: String, action: String) -> Result<(), Stri
                 .map_err(text);
         }
         let page = page(&id)?;
+        // It cannot go anywhere while it waits for an answer
+        if matches!(action.as_str(), "back" | "forward" | "reload") {
+            answer(&handle, &id, &page, false, None);
+        }
         let web = page.view.webview();
         unsafe {
             match action.as_str() {

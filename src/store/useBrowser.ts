@@ -205,11 +205,11 @@ export function useBrowser(store: Store) {
   );
 
   const openPage = useCallback(
-    async (tabId: string, url: string) => {
+    async (tabId: string, url: string, byAgent = false) => {
       const id = `p${++numbers.current}`;
       change((cur) => [...cur, newPage(id, tabId, url)]);
       showPage(tabId, id);
-      const made = browserOpen(id, url, null);
+      const made = browserOpen(id, url, null, byAgent);
       making.current.set(id, made);
       try {
         await made;
@@ -343,11 +343,7 @@ export function useBrowser(store: Store) {
       pages: (tabId) => pagesRef.current.filter((p) => p.tabId === tabId),
       page,
       current: (tabId) => pagesRef.current.find((p) => p.id === shownRef.current[tabId]),
-      open: async (tabId, url) => {
-        const id = await openPage(tabId, url);
-        await browserAgentActive(id, true).catch(() => {});
-        return id;
-      },
+      open: (tabId, url) => openPage(tabId, url, true),
       go,
       step: async (pageId, action) => {
         patch(pageId, () => ({ loading: true, failed: null, refused: null }));
@@ -448,7 +444,9 @@ export function useBrowser(store: Store) {
           return [...cur.slice(0, at), newPage(id, opener.tabId, String(d.url || "about:blank"), opener), ...cur.slice(at)];
         });
         showPage(opener.tabId, id);
-        if ((calls.current.get(opener.tabId) ?? 0) > 0) void browserAgentActive(id, true).catch(() => {});
+        // The agent can have finished, or begun, while this was being made
+        const busy = (calls.current.get(opener.tabId) ?? 0) > 0 || releases.current.has(opener.tabId);
+        void browserAgentActive(id, busy && !heldRef.current[opener.tabId]).catch(() => {});
         return;
       }
       if (!page(id)) return;
@@ -469,7 +467,6 @@ export function useBrowser(store: Store) {
             loads: p.loads + 1,
             failed: null,
             crashed: false,
-            dialog: null,
             refused: null,
             blocked: null,
             stray: false,

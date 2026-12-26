@@ -588,8 +588,9 @@ async fn browser_open(
     page: String,
     url: String,
     bounds: Option<browser::Bounds>,
+    by_agent: bool,
 ) -> Result<(), String> {
-    browser::open(app, page, url, bounds).await
+    browser::open(app, page, url, bounds, by_agent).await
 }
 
 #[tauri::command]

@@ -233,7 +233,13 @@ mod engine {
 
     const MISSING: &str = "The browser is only available on Windows so far.";
 
-    pub async fn open(_: AppHandle, _: String, _: String, _: Option<Bounds>) -> Result<(), String> {
+    pub async fn open(
+        _: AppHandle,
+        _: String,
+        _: String,
+        _: Option<Bounds>,
+        _: bool,
+    ) -> Result<(), String> {
         Err(MISSING.into())
     }
     pub async fn close(_: AppHandle, _: String) -> Result<(), String> {
