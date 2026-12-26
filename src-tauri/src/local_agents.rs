@@ -344,7 +344,7 @@ impl LocalAgents {
         let blank = LocalAgentEvent { run_id: opts.run_id.clone(), message: None, stderr: None, exit: None };
 
         let (app_err, blank_err) = (app.clone(), blank.clone());
-        tokio::spawn(async move {
+        let stderr_done = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 emit(&app_err, LocalAgentEvent { stderr: Some(line), ..blank_err.clone() });
@@ -365,6 +365,7 @@ impl LocalAgents {
                 });
             }
             let code = child.lock().await.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
+            let _ = tokio::time::timeout(crate::omp::LAST_WORDS_WAIT, stderr_done).await;
             // One that was stopped on purpose is no longer listed
             if running.lock().await.remove(&blank.run_id).is_some() {
                 emit(&app, LocalAgentEvent { exit: Some(code), ..blank });

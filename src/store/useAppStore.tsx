@@ -45,6 +45,7 @@ import {
 } from "../lib/subagents";
 import { flowModels, sessionOverlay, teamFiles } from "../lib/team";
 import { DEFAULT_SETTINGS, mergeAppSettings } from "../lib/brandThemes";
+import { lastWords, refusesPreset, type PrintedLine } from "../lib/startProblems";
 import { parseReport } from "../lib/localAgents";
 import { agentModels, type LocalProgram } from "../lib/localTools";
 import { useLocalAgents } from "./useLocalAgents";
@@ -205,6 +206,10 @@ function notice(text: string, level: "info" | "warn" | "error"): ChatEntry {
   return { id: makeId("n"), kind: "system_notice", text, level, timestamp: Date.now() };
 }
 
+const PRESET_NOTICE = "omp could not use the model preset ";
+const isPresetNotice = (e: ChatEntry) =>
+  e.kind === "system_notice" && e.text.startsWith(PRESET_NOTICE);
+
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** What a session is started with. */
@@ -217,6 +222,19 @@ interface BootOptions {
   extraModels?: string[];
   /** Sent as soon as omp is ready. */
   firstPrompt?: { text: string; images?: ImageAttachment[] };
+  /** A model preset omp quit over. The session starts without it. */
+  refusedPreset?: string;
+}
+
+interface Boot {
+  opts: BootOptions;
+  nested: boolean;
+  /** The model preset omp was given. */
+  preset?: string;
+  /** The one in the settings, when omp was not given it because it refused it before. */
+  sparedPreset?: string;
+  started?: boolean;
+  effort?: string;
 }
 
 const withoutMessage = (live: SessionTab["liveAgent"]) =>
@@ -570,9 +588,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   /** Tasks of new sessions, sent once their omp is ready. */
   const firstPrompts = useRef(new Map<string, NonNullable<BootOptions["firstPrompt"]>>());
   /** The latest start of each open tab, and whether it got as far as showing its conversation. */
-  const boots = useRef(
-    new Map<string, { opts: BootOptions; nested: boolean; started?: boolean; effort?: string }>()
-  );
+  const boots = useRef(new Map<string, Boot>());
+  /** The last lines each tab's omp printed outside the protocol. */
+  const printed = useRef(new Map<string, PrintedLine[]>());
   const closedTabs = useRef(new Set<string>());
   /** Settles once the omps of an earlier page load are gone. */
   const cleanedUp = useRef<Promise<void>>(Promise.resolve());
@@ -1014,8 +1032,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const bootTabOmp = useCallback(
     async (tabId: string, cwd: string, opts?: BootOptions) => {
       if (closedTabs.current.has(tabId)) return;
-      const boot = { opts: opts ?? {}, nested: settingsRef.current.nestedAgents };
+      const boot: Boot = { opts: opts ?? {}, nested: settingsRef.current.nestedAgents };
       boots.current.set(tabId, boot);
+      printed.current.delete(tabId);
       const isCurrent = () => boots.current.get(tabId) === boot;
       if (opts?.firstPrompt) firstPrompts.current.set(tabId, opts.firstPrompt);
       else firstPrompts.current.delete(tabId);
@@ -1041,7 +1060,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           isStreaming: false,
           isCompacting: false,
         },
-        entries: finishStreamingEntries(t.entries),
+        entries: finishStreamingEntries(t.entries.filter((e) => !isPresetNotice(e))),
         liveAgent: withoutMessage(t.liveAgent),
       }));
 
@@ -1066,6 +1085,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!isCurrent()) return;
         const thinking = opts?.thinking ?? ((fresh && s.defaultThinking) || undefined);
         const files = teamFiles(team, { nested: boot.nested, thinking, installed });
+        if (s.preset === opts?.refusedPreset) boot.sparedPreset = s.preset;
+        else boot.preset = s.preset;
         const detect = await ompStartSession({
           instanceId: tabId,
           cwd,
@@ -1075,7 +1096,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           smol: s.smolModel || undefined,
           slow: s.slowModel || undefined,
           plan: s.planModel || undefined,
-          preset: s.preset || undefined,
+          preset: boot.preset || undefined,
           thinking,
           noLsp: s.noLsp,
           noPty: s.noPty,
@@ -1182,7 +1203,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   t.title === "New session" && firstUser ? firstUser.text.slice(0, 64) : t.title,
               }));
             })
-            .catch((err) => addNotice(tabId, `Could not load history: ${errorText(err)}`, "error"));
+            .catch((err) => addNotice(tabId, `Could not load history: ${errorText(err)}`, "error"))
+            .finally(() => {
+              if (!boot?.sparedPreset) return;
+              addNotice(
+                tabId,
+                `${PRESET_NOTICE}"${boot.sparedPreset}", so this session started without it. Correct or clear it in Settings → Accounts & Models.`,
+                "warn"
+              );
+            });
           return;
         }
 
@@ -1765,6 +1794,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!mounted) return;
         const tabId = stderrEnv.instanceId;
         appendLog(tabId, "stderr", "stderr", stderrEnv.line);
+        const line = { text: stderrEnv.line, at: Date.now() };
+        printed.current.set(tabId, [...(printed.current.get(tabId) ?? []), line].slice(-50));
         if (
           stderrEnv.line.includes("No default model selected") ||
           stderrEnv.line.includes("ANTHROPIC_API_KEY") ||
@@ -1783,6 +1814,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!mounted) return;
         const tabId = exitEnv.instanceId;
         appendLog(tabId, "stderr", `exit (${exitEnv.code ?? "?"})`, exitEnv.reason);
+        const why = lastWords(printed.current.get(tabId) ?? [], Date.now());
+        const boot = boots.current.get(tabId);
+        const cwd = tabsRef.current.find((t) => t.id === tabId)?.cwd;
+        if (boot?.preset && cwd && refusesPreset(why)) {
+          void bootTabOmp(tabId, cwd, { ...boot.opts, refusedPreset: boot.preset });
+          return;
+        }
         rejectPendingRpc(tabId, "omp exited");
         localAgents.dropTab(tabId);
         // Only sent when omp ended by itself: a session the app stops is not reported
@@ -1790,7 +1828,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateTab(tabId, (t) => ({
           ...disconnected(t),
           connectionStatus: "error",
-          connectionError: t.connectionError ?? `omp stopped by itself${code}.`,
+          connectionError: why
+            ? `omp stopped by itself${code}: ${why}`
+            : (t.connectionError ?? `omp stopped by itself${code}.`),
         }));
       }
     ).then((fn) => {
@@ -1810,6 +1850,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [
     addNotice,
     appendLog,
+    bootTabOmp,
     loadHistory,
     localAgents,
     onToolCall,
@@ -1981,6 +2022,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       await ompStopSession(tabId);
       sendChains.current.delete(tabId);
+      printed.current.delete(tabId);
       firstPrompts.current.delete(tabId);
       planSwitches.current.delete(tabId);
       modeBeforePlan.current.delete(tabId);
@@ -2410,7 +2452,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (boot && !boot.started) {
         // It never got to its conversation, so everything it was asked to start with still holds
         await ompStopSession(tabId);
-        await bootTabOmp(tabId, cur.cwd, { ...boot.opts, model: opts?.model ?? boot.opts.model });
+        await bootTabOmp(tabId, cur.cwd, {
+          ...boot.opts,
+          model: opts?.model ?? boot.opts.model,
+          // It may be right by now
+          refusedPreset: undefined,
+        });
         return;
       }
       // Pick the conversation up where it was; one with no messages has no file to resume
