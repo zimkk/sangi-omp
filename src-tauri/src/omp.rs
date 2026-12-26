@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 pub const MIN_COMPATIBLE_OMP_VERSION: &str = "19.0.0";
 pub const RECOMMENDED_OMP_VERSION: &str = "19.4.11";
@@ -202,6 +203,41 @@ fn check_session_folder(cwd: &str) -> Result<(), String> {
     Err(format!("This session's folder no longer exists: {cwd}"))
 }
 
+/// How long the end of a program waits for the last lines it printed.
+pub(crate) const LAST_WORDS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Passes on what omp prints to stderr, until it ends or another process takes its place.
+fn spawn_stderr_reader(
+    app: AppHandle,
+    instance_id: String,
+    processes: Arc<Mutex<HashMap<String, OmpProcess>>>,
+    generation: u64,
+    stderr: ChildStderr,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = reader.next_line().await {
+            let is_current = {
+                let guard = processes.lock().await;
+                guard.get(&instance_id).map(|p| p.generation == generation).unwrap_or(false)
+            };
+            if !is_current {
+                break;
+            }
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                let _ = app.emit(
+                    "omp-stderr",
+                    OmpStderrPayload {
+                        instance_id: instance_id.clone(),
+                        line: trimmed.to_string(),
+                    },
+                );
+            }
+        }
+    })
+}
+
 impl OmpManager {
     pub async fn stop_all(&self) {
         let mut guard = self.processes.lock().await;
@@ -312,8 +348,16 @@ impl OmpManager {
             );
         }
 
+        let stderr_done = spawn_stderr_reader(
+            app.clone(),
+            opts.instance_id.clone(),
+            self.processes.clone(),
+            generation,
+            stderr,
+        );
+
         // Spawn stdout NDJSON reader with chunk reassembly + stale-generation guard
-        let app_stdout = app.clone();
+        let app_stdout = app;
         let instance_stdout = opts.instance_id.clone();
         let procs_stdout = self.processes.clone();
         tokio::spawn(async move {
@@ -370,6 +414,9 @@ impl OmpManager {
                 let mut child = child_arc.lock().await;
                 child.wait().await.ok().and_then(|s| s.code())
             };
+            // Its last words say why it quit, so they go first. A program it left running can
+            // hold stderr open, so this does not wait for long.
+            let _ = tokio::time::timeout(LAST_WORDS_WAIT, stderr_done).await;
             let should_emit_exit = {
                 let mut guard = procs_stdout.lock().await;
                 if guard
@@ -392,36 +439,6 @@ impl OmpManager {
                         reason: "omp process exited".to_string(),
                     },
                 );
-            }
-        });
-
-        // Spawn stderr reader with stale-generation guard
-        let app_stderr = app;
-        let instance_stderr = opts.instance_id.clone();
-        let procs_stderr = self.processes.clone();
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let is_current = {
-                    let guard = procs_stderr.lock().await;
-                    guard
-                        .get(&instance_stderr)
-                        .map(|p| p.generation == generation)
-                        .unwrap_or(false)
-                };
-                if !is_current {
-                    break;
-                }
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    let _ = app_stderr.emit(
-                        "omp-stderr",
-                        OmpStderrPayload {
-                            instance_id: instance_stderr.clone(),
-                            line: trimmed.to_string(),
-                        },
-                    );
-                }
             }
         });
 

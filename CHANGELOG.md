@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
+### Fixed
+- When omp quits while a session starts, the session shows omp's own reason. Accounts are only mentioned when none is connected.
+- A model preset omp does not know or cannot read no longer keeps every session from starting. The session starts without it and says so.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added

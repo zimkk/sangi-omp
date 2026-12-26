@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, CheckCircle2, Circle, Loader2 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { startProblem } from "../lib/startProblems";
 import { detectInstalledAgents } from "../lib/tauri";
 import { ChatEntries } from "./ChatEntries";
 import { ExtensionUiCard } from "./ExtensionUiCard";
@@ -49,6 +50,7 @@ export function MessageStream({ started }: { started: boolean }) {
       last?.kind === "assistant" &&
       (last.isStreaming || last.toolCalls.some((tc) => tc.status === "running"))
     );
+  const problem = startProblem(connectionError ?? "");
   const [detectedLocalAgents, setDetectedLocalAgents] = useState<DetectedAgentInfo[]>([]);
 
   useEffect(() => {
@@ -143,21 +145,23 @@ export function MessageStream({ started }: { started: boolean }) {
                   <div className="text-body font-medium text-[var(--text-primary)]">
                     This session could not start
                   </div>
-                  <p className="mt-1 text-body leading-relaxed break-words text-[var(--status-red)]">
+                  <p className="mt-1 text-body leading-relaxed break-words whitespace-pre-line text-[var(--status-red)]">
                     {connectionError}
                   </p>
-                  <p className="mt-2 text-body leading-relaxed text-[var(--text-secondary)]">
-                    {detectedLocalAgents.length > 0
-                      ? `If no account is connected yet, link one found on this device: ${detectedLocalAgents.map((a) => a.name.split(" ")[0]).join(", ")}.`
-                      : "If no account is connected yet, sign in or connect a local model server."}
-                  </p>
+                  {problem === "account" && (
+                    <p className="mt-2 text-body leading-relaxed text-[var(--text-secondary)]">
+                      {detectedLocalAgents.length > 0
+                        ? `If no account is connected yet, link one found on this device: ${detectedLocalAgents.map((a) => a.name.split(" ")[0]).join(", ")}.`
+                        : "If no account is connected yet, sign in or connect a local model server."}
+                    </p>
+                  )}
                   <div className="mt-3.5 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => openSettings("accounts")}
+                      onClick={() => openSettings(problem === "omp" ? "harness" : "accounts")}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-body font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
                     >
-                      <span>Open accounts</span>
+                      <span>{problem === "account" ? "Open accounts" : "Open settings"}</span>
                       <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                     <button
@@ -198,7 +202,9 @@ export function MessageStream({ started }: { started: boolean }) {
 
               {connectionStatus === "error" && connectionError && (
                 <div role="alert" className="flex items-center gap-3 text-body">
-                  <span className="min-w-0 break-words text-[var(--status-red)]">{connectionError}</span>
+                  <span className="min-w-0 break-words whitespace-pre-line text-[var(--status-red)]">
+                    {connectionError}
+                  </span>
                   <button
                     type="button"
                     onClick={() => void reconnectOmp()}
