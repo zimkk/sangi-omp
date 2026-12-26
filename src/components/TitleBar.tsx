@@ -27,8 +27,7 @@ export function TitleBar() {
     inspectorOpen,
     setInspectorOpen,
     setInspectorTab,
-    terminalOpen,
-    setTerminalOpen,
+    terminals,
     browser,
     setCommandPaletteOpen,
     tabs,
@@ -186,15 +185,21 @@ export function TitleBar() {
 
         <button
           type="button"
-          onClick={() => setTerminalOpen((v) => !v)}
-          title={`Toggle Sangi terminal (${shortcut("⌘J")})`}
-          className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
-            terminalOpen
+          onClick={() => terminals.setOpen((v) => !v)}
+          title={`Toggle Sangi terminal (${shortcut("⌘J")})${
+            terminals.unseen && `\nStill running: ${terminals.unseen}`
+          }`}
+          aria-pressed={terminals.open}
+          className={`relative flex h-7 w-7 items-center justify-center rounded-md transition ${
+            terminals.open
               ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
               : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           }`}
         >
           <TerminalIcon className="h-[14px] w-[14px]" strokeWidth={1.65} />
+          {terminals.unseen && (
+            <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--status-green)]" />
+          )}
         </button>
 
         {browser.supported && (

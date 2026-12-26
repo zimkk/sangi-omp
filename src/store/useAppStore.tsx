@@ -21,6 +21,7 @@ import {
   listSavedSessions,
   listSessionAgents,
   readSessionAgent,
+  endLeftoverTerminals,
   ompDetect,
   ompSendRpc,
   ompStartSession,
@@ -51,6 +52,7 @@ import { parseReport } from "../lib/localAgents";
 import { agentModels, type LocalProgram } from "../lib/localTools";
 import { useLocalAgents } from "./useLocalAgents";
 import { useBrowser, type BrowserStore } from "./useBrowser";
+import { useTerminals, type TerminalsStore } from "./useTerminals";
 import { splitPicked } from "../lib/browser";
 import { BROWSER_TOOLS, isBrowserTool } from "../lib/browserTools";
 import { modelSelector } from "../lib/modelPicker";
@@ -323,8 +325,7 @@ export interface AppContextValue {
   setInspectorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   inspectorTab: InspectorTab;
   setInspectorTab: React.Dispatch<React.SetStateAction<InspectorTab>>;
-  terminalOpen: boolean;
-  setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  terminals: TerminalsStore;
   browser: BrowserStore;
   /** What fills the space between the sidebar and the inspector. */
   mainView: MainView;
@@ -438,8 +439,6 @@ export interface AppContextValue {
   setComposerDraft: React.Dispatch<React.SetStateAction<string>>;
   composerImages: ImageAttachment[];
   setComposerImages: React.Dispatch<React.SetStateAction<ImageAttachment[]>>;
-  /** Where the terminal works: the active session's folder. */
-  terminalFolder: string;
   insertIntoComposer: (snippet: string) => void;
   refreshGitStatus: () => Promise<void>;
   startFreshSession: (cwdOverride?: string) => Promise<void>;
@@ -503,7 +502,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   }, [inspectorOpen, sidebarOpen]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("changes");
-  const [terminalOpen, setTerminalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -565,7 +563,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
   const [composerDraft, setComposerDraft] = useState("");
   const [composerImages, setComposerImages] = useState<ImageAttachment[]>([]);
-  const [terminalFolder, setTerminalFolder] = useState<string | null>(null);
+  /** A folder that is being deleted, and the one whose terminals are shown instead. */
+  const [leaving, setLeaving] = useState<{ from: string; to: string } | null>(null);
   const [projects, setProjects] = useState(() => parseProjects(localStorage.getItem(STORAGE_PROJECTS)));
   const [mainView, setView] = useState<MainView>("chat");
   const leaveWide = useRef(() => {});
@@ -616,6 +615,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId]
   );
+  const terminals = useTerminals(
+    leaving && samePath(activeTab.cwd, leaving.from) ? leaving.to : activeTab.cwd
+  );
+  const { setOpen: setTerminalOpen, closeFolder: closeTerminalsIn } = terminals;
 
   const checkpoints = useMemo<SessionCheckpoint[]>(
     () =>
@@ -1926,6 +1929,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     cleanedUp.current = ompStopAll().catch(() => {});
+    void endLeftoverTerminals();
     (async () => {
       const detected = await ompDetect(settingsRef.current.ompPath || undefined);
       if (cancelled) return;
@@ -2148,26 +2152,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const mine = tabsRef.current.filter((t) => samePath(t.cwd, tab.cwd));
       try {
         await Promise.all(mine.map((t) => ompStopSession(t.id)));
-        const active = mine.some((t) => t.id === activeTabIdRef.current);
-        // So does the shell in the terminal
-        if (active && tab.review) setTerminalFolder(tab.review.mainPath);
+        // So do the shells of its terminals, and an open drawer would start the next one
+        if (tab.review) setLeaving({ from: tab.cwd, to: tab.review.mainPath });
+        await closeTerminalsIn(tab.cwd);
         await removeWorktree(tab.cwd, force);
       } catch (err) {
         for (const { id } of mine) {
           rejectPendingRpc(id, "The session was stopped");
           updateTab(id, disconnected);
         }
+        setLeaving(null);
         throw err;
-      } finally {
-        setTerminalFolder(null);
       }
       removeWorkspace(tab.cwd);
       if (tab.review && localStorage.getItem(STORAGE_ACTIVE_WORKSPACE) === tab.cwd) {
         localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, tab.review.mainPath);
       }
-      for (const { id } of mine) await closeTab(id);
+      try {
+        for (const { id } of mine) await closeTab(id);
+      } finally {
+        setLeaving(null);
+      }
     },
-    [closeTab, rejectPendingRpc, removeWorkspace, updateTab]
+    [closeTab, closeTerminalsIn, rejectPendingRpc, removeWorkspace, updateTab]
   );
 
   const setPermissionMode = useCallback(
@@ -2240,7 +2247,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const mod = e.metaKey || e.ctrlKey;
       // Loading the window again would lose what is open in it
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) {
-        if (!(e.target as HTMLElement | null)?.closest?.(".xterm")) e.preventDefault();
+        e.preventDefault();
         return;
       }
       if (
@@ -3123,8 +3130,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setInspectorOpen,
         inspectorTab,
         setInspectorTab,
-        terminalOpen,
-        setTerminalOpen,
+        terminals,
         browser,
         settingsOpen,
         setSettingsOpen,
@@ -3198,7 +3204,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setComposerDraft,
         composerImages,
         setComposerImages,
-        terminalFolder: terminalFolder ?? activeTab.cwd,
         insertIntoComposer,
         refreshGitStatus,
         startFreshSession,

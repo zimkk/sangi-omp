@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+### Changed
+- **Terminals keep running**: hiding the terminal, or going to a session in another folder, no longer ends its shells. A dev server stays up, and output and tabs are there when you come back. Terminals belong to their folder. A dot on the terminal button shows that some still run out of sight, and its tooltip says where. A shell ends when you close its tab, restart it, delete its worktree, or quit Sangi.
+
+### Fixed
+- `Ctrl+J` also hides the terminal while you are typing in it, on Windows and Linux.
+- On macOS and Linux, ending a terminal also ends what runs in it, such as a dev server. A sign-in only ends itself, not the browser it opened.
+- Loading the window again ends the terminals from before, instead of leaving them running out of reach.
+- On Windows, a shell that ends by itself says so in its tab.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

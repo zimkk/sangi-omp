@@ -519,6 +519,7 @@ fn pty_spawn_omp_login(
         args,
         cols,
         rows,
+        true,
     )
 }
 
@@ -572,9 +573,15 @@ fn pty_resize(
     state.terminal.resize(&pty_id, cols, rows)
 }
 
-#[tauri::command]
+// Off the main thread: it waits for the programs to end
+#[tauri::command(async)]
 fn pty_kill(state: State<'_, AppState>, pty_id: String) -> Result<(), String> {
     state.terminal.kill(&pty_id)
+}
+
+#[tauri::command(async)]
+fn pty_kill_all(state: State<'_, AppState>) {
+    state.terminal.kill_all()
 }
 
 #[tauri::command]
@@ -754,6 +761,7 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_kill,
+            pty_kill_all,
             providers_status,
             providers_refresh_models,
             providers_probe_local,
