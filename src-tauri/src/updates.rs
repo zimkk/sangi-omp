@@ -144,7 +144,7 @@ pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
         } else {
             // Only an AppImage can replace itself; a .deb belongs to the package manager
             let image = std::env::var_os("APPIMAGE").ok_or_else(|| {
-                "This copy was installed as a package. Download the new .deb from the release page."
+                "This copy was installed as a package. Download the new .deb or .rpm from the release page."
                     .to_string()
             })?;
             cmd.env("SANGI_OMP_DEST", image);
@@ -186,6 +186,13 @@ pub fn open_external(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn the_windows_install_script_is_plain_text() {
+        // Windows PowerShell trips over a byte order mark from the web, and misreads
+        // other characters in a file without one
+        assert!(include_str!("../../scripts/install.ps1").is_ascii());
+    }
 
     #[test]
     fn parse_omp_update_check_reads_both_verdicts() {
