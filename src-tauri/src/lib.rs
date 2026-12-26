@@ -1,4 +1,6 @@
 mod browser;
+#[cfg(windows)]
+mod closing;
 mod frames;
 mod local_agents;
 mod manage;
@@ -779,7 +781,11 @@ pub fn run() {
         })
         .build(context)
         .expect("error while running Sangi")
-        .run(move |_, event| {
+        .run(move |_app, event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::Ready = event {
+                closing::watch(_app);
+            }
             // Waited for here: once this returns the process is gone, and nothing cleans up
             if let tauri::RunEvent::Exit = event {
                 browser::close_all();
