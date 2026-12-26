@@ -10,6 +10,7 @@ import {
   Paperclip,
   Sparkles,
   Square,
+  SquareMousePointer,
   X,
 } from "lucide-react";
 import { agentTitle, parseReport } from "../lib/localAgents";
@@ -17,6 +18,7 @@ import { useApp } from "../store/useAppStore";
 import { pickFiles, searchWorkspaceFiles } from "../lib/tauri";
 import { shortcut } from "../lib/platform";
 import { ModelPicker } from "./ModelPicker";
+import { splitPicked, withPicked } from "../lib/browser";
 import { PopoverPanel, useDismiss } from "./Popover";
 import { ProjectBar } from "./ProjectBar";
 import {
@@ -37,7 +39,7 @@ const FALLBACK_COMMANDS: SlashCommand[] = [
   { name: "effort", description: "Set reasoning effort level", source: "builtin" },
   { name: "compact", description: "Compact conversation context", source: "builtin" },
   { name: "context", description: "Show context token usage", source: "builtin" },
-  { name: "tools", description: "Show enabled omp tools", source: "builtin" },
+  { name: "tools", description: "Show enabled tools", source: "builtin" },
   { name: "usage", description: "Show token usage & limits", source: "builtin" },
   { name: "commit", description: "Commit agent changes", source: "builtin" },
   { name: "review", description: "Launch interactive code review", source: "custom" },
@@ -84,7 +86,9 @@ type Popover = "model" | "effort" | "mode" | "workflows";
 /** An agent's report waits here like a message of the user. */
 const queuedText = (text: string) => {
   const report = parseReport(text);
-  return report ? `Report of ${agentTitle({ id: report.agentId, local: true })}` : text;
+  if (report) return `Report of ${agentTitle({ id: report.agentId, local: true })}`;
+  const message = splitPicked(text);
+  return message.text || message.labels.join(", ");
 };
 
 export function Composer({ started }: { started: boolean }) {
@@ -267,7 +271,8 @@ export function Composer({ started }: { started: boolean }) {
     setAttachNote(null);
     setAtQuery(null);
     setPopover(null);
-    if (!(await sendPrompt(text, mode, attached))) {
+    const elements = attached.flatMap((img) => img.element ?? []);
+    if (!(await sendPrompt(withPicked(text, elements), mode, attached))) {
       // Hand the message back, unless something new was typed meanwhile
       setComposerDraft((cur) => cur || text);
       setImages((cur) => (cur.length > 0 ? cur : attached));
@@ -481,16 +486,28 @@ export function Composer({ started }: { started: boolean }) {
                   key={img.id}
                   className="relative flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 pr-2"
                 >
-                  <img
-                    src={img.dataUrl}
-                    alt={img.name}
-                    className="h-8 w-8 rounded object-cover"
-                  />
-                  <span className="max-w-[110px] truncate font-mono text-micro text-[var(--text-secondary)]">
+                  {img.base64 && (
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="h-8 w-8 rounded object-cover"
+                    />
+                  )}
+                  {img.element && (
+                    <SquareMousePointer
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]"
+                      strokeWidth={1.7}
+                    />
+                  )}
+                  <span
+                    title={img.element?.selector}
+                    className={`truncate text-micro text-[var(--text-secondary)] ${img.element ? "max-w-[200px]" : "max-w-[110px] font-mono"}`}
+                  >
                     {img.name}
                   </span>
                   <button
                     type="button"
+                    aria-label={`Remove ${img.name}`}
                     onClick={() => setImages((prev) => prev.filter((x) => x.id !== img.id))}
                     className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
@@ -514,8 +531,8 @@ export function Composer({ started }: { started: boolean }) {
                   ? `Message to steer, or ${shortcut("⌥Enter")} to queue…`
                   : "Ask anything…  / commands  @ files"
                 : connectionStatus === "connecting"
-                  ? "Starting omp…"
-                  : "omp is not connected"
+                  ? "Starting Sangi…"
+                  : "Sangi is not connected"
             }
             aria-label="Message"
             data-composer=""
@@ -536,9 +553,12 @@ export function Composer({ started }: { started: boolean }) {
           />
 
           {/* Whisper-quiet borderless footer strip */}
-          <div ref={footerRef} className="flex items-center justify-between px-3 pb-2.5 pt-1">
-            <div className="flex min-w-0 items-center gap-1">
-              <div className="relative">
+          <div
+            ref={footerRef}
+            className="flex flex-wrap items-center justify-between gap-y-0.5 px-3 pt-1 pb-2.5"
+          >
+            <div className="flex max-w-full min-w-0 items-center gap-1">
+              <div className="relative min-w-0">
                 <button
                   type="button"
                   aria-haspopup="listbox"
@@ -549,15 +569,15 @@ export function Composer({ started }: { started: boolean }) {
                       : "Select model"
                   }
                   onClick={() => togglePopover("model")}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  className="flex h-7 max-w-full items-center gap-1 rounded-lg px-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <span className="max-w-[200px] truncate">
+                  <span className="max-w-[200px] min-w-0 truncate">
                     {ompState.model?.name || ompState.model?.id || "Select model"}
                   </span>
                   {switchingModel ? (
-                    <Loader2 className="h-3 w-3 animate-spin opacity-60" strokeWidth={1.7} />
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin opacity-60" strokeWidth={1.7} />
                   ) : (
-                    <ChevronDown className="h-3 w-3 opacity-60" strokeWidth={1.7} />
+                    <ChevronDown className="h-3 w-3 shrink-0 opacity-60" strokeWidth={1.7} />
                   )}
                 </button>
                 {popover === "model" && (
@@ -568,7 +588,7 @@ export function Composer({ started }: { started: boolean }) {
               </div>
 
               {thinkingLevels.length > 0 && (
-                <div className="relative">
+                <div className="relative shrink-0">
                   <button
                     type="button"
                     disabled={!isReady}
@@ -587,6 +607,8 @@ export function Composer({ started }: { started: boolean }) {
                           key={lvl}
                           type="button"
                           data-item
+                          role="menuitemradio"
+                          aria-checked={effort === lvl}
                           onClick={() => {
                             void selectThinkingLevel(lvl);
                             closePopover();
@@ -608,7 +630,7 @@ export function Composer({ started }: { started: boolean }) {
                 </div>
               )}
 
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   aria-haspopup="menu"
@@ -632,6 +654,8 @@ export function Composer({ started }: { started: boolean }) {
                           key={m}
                           type="button"
                           data-item
+                          role="menuitemradio"
+                          aria-checked={permissionMode === m}
                           onClick={() => {
                             setPermissionMode(m);
                             closePopover();
@@ -660,7 +684,7 @@ export function Composer({ started }: { started: boolean }) {
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               <div className="relative">
                 <button
                   type="button"
@@ -740,7 +764,7 @@ export function Composer({ started }: { started: boolean }) {
                     hasContent ? void handleSubmit("steer") : void abortTurn()
                   }
                   title={hasContent ? "Steer agent" : "Stop (Esc)"}
-                  className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
+                  className="sangi-ring relative ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
                 >
                   {hasContent ? (
                     <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={2} />

@@ -284,7 +284,7 @@ export function FlowCanvas({
                 </span>
                 <span className="block w-full truncate font-mono text-micro text-[var(--text-secondary)]">
                   {member && `${member.name} · `}
-                  {model ? modelBadge(model).name : node.status === "lead" ? "" : "omp's choice"}
+                  {model ? modelBadge(model).name : node.status === "lead" ? "" : "Sangi's choice"}
                   {node.agent?.local && ` in ${PROGRAM_LABELS[node.agent.local.kind]}`}
                 </span>
                 <span className="flex w-full min-w-0 items-center gap-1.5 text-caption text-[var(--text-muted)]">

@@ -40,7 +40,7 @@ export function antigravityStatus(programs: LocalProgram[]): { ready: boolean; t
   const count = antigravityModels(programs).length;
   return {
     ready: true,
-    text: `${count} ${count === 1 ? "model" : "models"} for the agents of your team, run in Google's own program. Not for the lead: Google refuses this sign-in in omp.`,
+    text: `${count} ${count === 1 ? "model" : "models"} for the agents of your team, run in Google's own program. Not for the lead: Google does not allow this sign-in there.`,
   };
 }
 

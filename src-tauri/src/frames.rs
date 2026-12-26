@@ -34,13 +34,13 @@ impl FrameJoiner {
             *self = Self { id: id.to_string(), count, ..Self::default() };
         }
         if id.is_empty() || id != self.id || index != Some(self.next) || count != self.count {
-            return Err("A message from omp arrived incomplete".to_string());
+            return Err("A message from the engine arrived incomplete".to_string());
         }
         let data = STANDARD
             .decode(part["data"].as_str().unwrap_or_default())
-            .map_err(|e| format!("Unreadable message from omp: {e}"))?;
+            .map_err(|e| format!("Unreadable message from the engine: {e}"))?;
         if total > MAX_BYTES || self.bytes.len() + data.len() > total {
-            return Err("A message from omp was too large".to_string());
+            return Err("A message from the engine was too large".to_string());
         }
         self.bytes.extend(data);
         self.next += 1;
@@ -48,11 +48,11 @@ impl FrameJoiner {
             return Ok(None);
         }
         if self.bytes.len() != total {
-            return Err("A message from omp arrived incomplete".to_string());
+            return Err("A message from the engine arrived incomplete".to_string());
         }
         serde_json::from_slice(&self.bytes)
             .map(Some)
-            .map_err(|e| format!("Unreadable message from omp: {e}"))
+            .map_err(|e| format!("Unreadable message from the engine: {e}"))
     }
 }
 

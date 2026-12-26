@@ -91,7 +91,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                 ? "Loading models…"
                 : connectionStatus === "ready"
                   ? "No models yet. Sign in to an account to add some."
-                  : "omp is not connected"}
+                  : "Sangi is not connected"}
           </div>
         )}
         {groups.map((group) => (
@@ -99,7 +99,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
             <div className="px-2 py-1 text-micro font-medium text-[var(--text-muted)]">
               {group.label}
               {group.models.some((m) => m.provider === "antigravity-cli") && group.key !== "recent" && (
-                <span className="block font-normal">Google refuses these in omp. Use them for agents instead.</span>
+                <span className="block font-normal">Google only allows these for agents, not for the lead.</span>
               )}
             </div>
             {group.models.map((m) => {
@@ -144,7 +144,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                     {m.roles.slice(0, 2).map((role) => (
                       <span
                         key={role}
-                        title={`omp uses this model for the ${role} role`}
+                        title={`Sangi uses this model for the ${role} role`}
                         className="shrink-0 rounded border border-[var(--border-subtle)] px-1 text-micro font-normal text-[var(--text-muted)]"
                       >
                         {role}

@@ -10,6 +10,7 @@ import {
 } from "../lib/localAgents";
 import type { Raw } from "../lib/localPrograms";
 import { localJob, localTools, type LocalProgram } from "../lib/localTools";
+import { isBrowserTool, type ToolContent } from "../lib/browserTools";
 import { autoApprovalValue } from "../lib/ompProtocol";
 import { isRunning, type AgentTranscript } from "../lib/subagents";
 import {
@@ -34,6 +35,9 @@ interface Store {
   addNotice: (tabId: string, text: string, level: "info" | "warn" | "error") => void;
   requestRpc: <T>(tabId: string, payload: Raw, timeoutMs?: number) => Promise<T>;
   sendRawRpc: (tabId: string, payload: Raw) => Promise<void>;
+  /** The lead's tools for the browser, when it may use it. */
+  browserTools: () => object[];
+  runBrowserTool: (tabId: string, name: string, args: Raw, wanted: () => boolean) => Promise<ToolContent[]>;
 }
 
 /** Agents that run in the providers' own programs: starts them for the lead and shows them. */
@@ -44,7 +48,7 @@ export function useLocalAgents(store: Store) {
   const programsRef = useRef<LocalProgram[]>([]);
   const looked = useRef<Promise<void>>(Promise.resolve());
   const installed = useRef<LocalKind[]>([]);
-  /** For which programs each session has its tools. */
+  /** Which tools each session has: for these programs, and for the browser. */
   const registered = useRef(new Map<string, string>());
   const deliveries = useRef(new Map<string, Promise<void>>());
   const saves = useRef(new Map<string, Promise<void>>());
@@ -179,15 +183,28 @@ export function useLocalAgents(store: Store) {
     [agents, deliver]
   );
 
-  /** Gives the lead its tools for them. Goes out before any prompt. */
+  const toolset = useCallback(
+    () => [...installed.current, ...(latest.current.browserTools().length > 0 ? ["browser"] : [])].join(),
+    []
+  );
+
+  /** Gives the lead the app's own tools. Goes out before any prompt. */
   const registerTools = useCallback((tabId: string) => {
-    const tools = localTools(installed.current);
+    const tools = [...localTools(installed.current), ...latest.current.browserTools()];
     const before = registered.current.get(tabId);
-    registered.current.set(tabId, installed.current.join());
+    registered.current.set(tabId, toolset());
     if (tools.length === 0 && !before) return;
     // Versions of omp without them still have their own agents
     latest.current.requestRpc(tabId, { type: "set_host_tools", tools }).catch(() => {});
-  }, []);
+  }, [toolset]);
+
+  /** Gives sessions that are open what has been added since, or takes it from them. */
+  const updateTools = useCallback(() => {
+    for (const tab of latest.current.tabsRef.current) {
+      if (tab.connectionStatus !== "ready") continue;
+      if ((registered.current.get(tab.id) ?? "") !== toolset()) registerTools(tab.id);
+    }
+  }, [registerTools, toolset]);
 
   const look = useCallback(async () => {
     // In a fixed order, to see whether they have changed
@@ -207,12 +224,9 @@ export function useLocalAgents(store: Store) {
     programsRef.current = programsRef.current.filter((p) => installed.current.includes(p.kind));
     setPrograms(programsRef.current);
     // One that was installed meanwhile is of use to open sessions too
-    for (const tab of latest.current.tabsRef.current) {
-      if (tab.connectionStatus !== "ready") continue;
-      if ((registered.current.get(tab.id) ?? "") !== installed.current.join()) registerTools(tab.id);
-    }
+    updateTools();
     await Promise.all(installed.current.map(ask));
-  }, [ask, look, registerTools]);
+  }, [ask, look, updateTools]);
 
   useEffect(() => {
     looked.current = look();
@@ -313,27 +327,28 @@ export function useLocalAgents(store: Store) {
   /** Carries out a tool call of the lead that omp hands to the app. */
   const onToolCall = useCallback(
     async (tabId: string, ev: Raw) => {
-      let text: string;
+      let content: ToolContent[];
       let isError = false;
       const era = agents.era(tabId);
       openCalls.current.add(ev.id);
       try {
-        text = await runTool(
-          tabId,
-          String(ev.toolName),
-          (ev.arguments ?? {}) as Raw,
-          typeof ev.toolCallId === "string" ? ev.toolCallId : undefined,
-          () => openCalls.current.has(ev.id) && agents.era(tabId) === era
-        );
+        const name = String(ev.toolName);
+        const args = (ev.arguments ?? {}) as Raw;
+        const wanted = () => openCalls.current.has(ev.id) && agents.era(tabId) === era;
+        if (isBrowserTool(name)) {
+          content = await latest.current.runBrowserTool(tabId, name, args, wanted);
+        } else {
+          const callId = typeof ev.toolCallId === "string" ? ev.toolCallId : undefined;
+          content = [{ type: "text", text: await runTool(tabId, name, args, callId, wanted) }];
+        }
       } catch (err) {
-        text = errorText(err);
+        content = [{ type: "text", text: errorText(err) }];
         isError = true;
       } finally {
         openCalls.current.delete(ev.id);
       }
-      const result = { content: [{ type: "text", text }] };
       await latest.current
-        .sendRawRpc(tabId, { type: "host_tool_result", id: ev.id, result, isError })
+        .sendRawRpc(tabId, { type: "host_tool_result", id: ev.id, result: { content }, isError })
         .catch(() => {});
     },
     [agents, runTool]
@@ -362,6 +377,7 @@ export function useLocalAgents(store: Store) {
     refreshPrograms,
     usablePrograms,
     registerTools,
+    updateTools,
     onToolCall,
     cancelCall,
     takeBack,

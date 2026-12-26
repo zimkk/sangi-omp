@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Blocks,
   BookOpen,
@@ -32,10 +32,13 @@ import { ompDetect, ompInstallCli, openExternalUrl } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
 import { modelSelector, providerLabel } from "../lib/modelPicker";
 import { shortcut } from "../lib/platform";
+import { useCover } from "../lib/covers";
 import { SangiVoxelLogo } from "./SangiLogo";
 import { AccountsPanel } from "./AccountsPanel";
 import { ProjectSettingsPanel } from "./ProjectSettings";
 import { LayoutSettings } from "./LayoutSettings";
+import { BrowserSettings } from "./BrowserSettings";
+import { cleanVersion } from "../lib/updates";
 import { UpdatesPanel } from "./Updates";
 import { useUpdates } from "../store/useUpdates";
 import { ToolsExtensionsPanel } from "./WorkspaceSettingsPanels";
@@ -62,7 +65,7 @@ const NAV_ITEMS: NavItem[] = [
     id: "general",
     group: "Workspace",
     label: "General",
-    keywords: "general permissions ask plan auto bypass composer enter thinking export shortcuts",
+    keywords: "general permissions ask plan auto bypass composer enter thinking export shortcuts browser sites cookies sign-ins",
     icon: Sliders,
   },
   {
@@ -88,28 +91,28 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "accounts",
-    group: "AI & Harness",
+    group: "AI & Engine",
     label: "Accounts & Models",
     keywords: "auto detect claude codex google antigravity agy copilot oauth subscription login ollama lm studio local llm models.yml smol slow plan preset",
     icon: KeyRound,
   },
   {
     id: "tools",
-    group: "AI & Harness",
+    group: "AI & Engine",
     label: "Tools & Extensions",
     keywords: "mcp servers skills skill.md agents.md claude.md instructions rules workflows templates",
     icon: Blocks,
   },
   {
     id: "harness",
-    group: "AI & Harness",
-    label: "Harness (omp)",
-    keywords: "omp binary path profile lsp pty offline env environment variables restart",
+    group: "AI & Engine",
+    label: "Engine",
+    keywords: "harness omp oh my pi binary path profile lsp pty offline env environment variables restart",
     icon: Cpu,
   },
   {
     id: "updates",
-    group: "AI & Harness",
+    group: "AI & Engine",
     label: "Updates",
     keywords: "update upgrade version release new latest check omp cli app",
     icon: RefreshCcwDot,
@@ -141,6 +144,7 @@ const SHORTCUTS = [
   { keys: [MOD_KEY, "B"], desc: "Toggle sidebar" },
   { keys: [MOD_KEY, "I"], desc: "Toggle inspector (Git / Plan / Files / Agents)" },
   { keys: [MOD_KEY, "J"], desc: "Toggle terminal" },
+  { keys: [MOD_KEY, SHIFT_KEY, "B"], desc: "Toggle browser" },
   { keys: [MOD_KEY, SHIFT_KEY, "O"], desc: "Board of all sessions" },
   { keys: [MOD_KEY, "T"], desc: "New tab" },
   { keys: [MOD_KEY, "+"], desc: "Zoom in" },
@@ -275,6 +279,7 @@ export function SettingRow({
 
 export function SettingsModal() {
   const {
+    browser,
     settings,
     updateSettings,
     setSettingsOpen,
@@ -321,6 +326,9 @@ export function SettingsModal() {
     return Array.from(byProvider);
   }, [availableModels]);
 
+  const cover = useRef<HTMLDivElement>(null);
+  useCover(cover);
+
   const patchSetting = <K extends keyof AppSettings>(
     key: K,
     value: AppSettings[K],
@@ -358,11 +366,11 @@ export function SettingsModal() {
       return;
     }
     setInstallingOmp(true);
-    setInstallMsg("Installing compatible Oh My Pi (omp)…");
+    setInstallMsg("Installing the engine…");
     try {
       const res = await ompInstallCli();
       setProbe(res);
-      setInstallMsg(`✓ Ready: ${res.version || "omp"} (${res.path || "PATH"})`);
+      setInstallMsg(`✓ Ready (${res.path || "found"})`);
       await reconnectOmp();
     } catch (err) {
       setInstallMsg(err instanceof Error ? err.message : String(err));
@@ -409,6 +417,7 @@ export function SettingsModal() {
 
   return (
     <div
+      ref={cover}
       onClick={() => setSettingsOpen(false)}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-5 backdrop-blur-xs"
     >
@@ -471,7 +480,7 @@ export function SettingsModal() {
           </nav>
 
           <div className="mt-2 border-t border-[var(--border-subtle)] px-2 pt-2.5 font-mono text-micro text-[var(--text-muted)]">
-            <div className="text-[var(--text-secondary)]">Sangi-omp v{appUpdateState.current}</div>
+            <div className="text-[var(--text-secondary)]">Sangi v{appUpdateState.current}</div>
             <div className="truncate opacity-85">
               by{" "}
               <a
@@ -496,7 +505,7 @@ export function SettingsModal() {
                 rel="noreferrer"
                 className="truncate hover:text-[var(--text-primary)] hover:underline"
               >
-                github.com/zimkk/sangi-omp
+                Source code
               </a>
             </div>
           </div>
@@ -621,7 +630,7 @@ export function SettingsModal() {
                   <SettingCard title="Limits">
                     <SettingRow
                       title="Spending limit per session"
-                      description="In USD, subagents included. omp stops before the next request once it is reached. 0 is no limit."
+                      description="In USD, subagents included. Sangi stops before the next request once it is reached. 0 is no limit."
                       control={
                         <NumberField
                           label="Spending limit per session in USD"
@@ -634,7 +643,7 @@ export function SettingsModal() {
                     />
                     <SettingRow
                       title="Agents at once"
-                      description="How many subagents a session may run at the same time. 0 leaves it to omp, or 6 with a team or a plan."
+                      description="How many subagents a session may run at the same time. 0 leaves it to Sangi, or 6 with a team or a plan."
                       control={
                         <NumberField
                           label="Subagents at once"
@@ -657,6 +666,8 @@ export function SettingsModal() {
                     />
                   </SettingCard>
 
+                  {browser.supported && <BrowserSettings patchSetting={patchSetting} />}
+
                   <SettingCard title="Session & Approvals">
                     <SettingRow
                       title="Export active session"
@@ -675,7 +686,7 @@ export function SettingsModal() {
                     />
                     <SettingRow
                       title="Reset remembered approvals"
-                      description="Clear saved file & folder tool approvals inside omp."
+                      description="Clear saved file & folder tool approvals."
                       control={
                         <button
                           type="button"
@@ -850,7 +861,7 @@ export function SettingsModal() {
                     </div>
                     <SettingRow
                       title="Show voxel background watermark"
-                      description="Faded isometric Sangi-omp logo on the empty start screen."
+                      description="Faded isometric Sangi logo on the empty start screen."
                       control={
                         <ToggleSwitch
                           checked={settings.watermarkEnabled}
@@ -1020,7 +1031,7 @@ export function SettingsModal() {
 
                   <SettingCard
                     title="Role Models & Presets"
-                    description="Optional provider/model overrides for specialized omp roles."
+                    description="Optional provider/model overrides for specialized roles."
                   >
                     <datalist id="omp-models">
                       {availableModels.map((m) => (
@@ -1038,7 +1049,7 @@ export function SettingsModal() {
                           onChange={(e) => patchSetting("defaultModel", e.target.value)}
                           className="max-w-[240px] rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body text-[var(--text-primary)] outline-none"
                         >
-                          <option value="">omp's own default</option>
+                          <option value="">Sangi's own default</option>
                           {settings.defaultModel &&
                             !availableModels.some(
                               (m) => modelSelector(m) === settings.defaultModel
@@ -1136,12 +1147,12 @@ export function SettingsModal() {
                 </>
               )}
 
-              {/* 6. HARNESS (OMP) */}
+              {/* 6. ENGINE */}
               {section === "harness" && (
                 <>
                   <SettingCard
-                    title="Oh My Pi (omp) Binary & Profile"
-                    description="Sangi-omp spawns real omp --mode rpc-ui sessions per tab."
+                    title="Engine"
+                    description="What runs your sessions. Built on the open-source Oh My Pi (omp); Sangi installs and updates it for you."
                   >
                     <div className="space-y-3 p-4">
                       <div>
@@ -1174,7 +1185,7 @@ export function SettingsModal() {
                             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-body font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" />
-                            {installingOmp ? "Installing…" : probe?.found ? "Check for updates" : "Install omp"}
+                            {installingOmp ? "Installing…" : probe?.found ? "Check for updates" : "Install"}
                           </button>
                         </div>
 
@@ -1190,7 +1201,7 @@ export function SettingsModal() {
                               <>
                                 <CheckCircle2 className="h-3.5 w-3.5 text-[var(--status-green)]" />
                                 <span className="text-[var(--text-secondary)]">
-                                  {probe.version || "omp"} · {probe.path}
+                                  {cleanVersion(probe.version) ?? "Found"} · {probe.path}
                                 </span>
                               </>
                             ) : (
@@ -1230,8 +1241,8 @@ export function SettingsModal() {
                       }
                     />
                     <SettingRow
-                      title="omp Extensions"
-                      description="Load the extensions installed in omp. Some of them switch agents off."
+                      title="Extensions"
+                      description="Load the extensions you installed for the engine. Some of them switch agents off."
                       control={
                         <ToggleSwitch
                           checked={settings.ompExtensions}
@@ -1241,7 +1252,7 @@ export function SettingsModal() {
                     />
                     <SettingRow
                       title="Interactive PTY Bash"
-                      description="Run omp's bash tool inside a PTY."
+                      description="Run shell commands inside a PTY."
                       control={
                         <ToggleSwitch
                           checked={!settings.noPty}
@@ -1263,7 +1274,7 @@ export function SettingsModal() {
 
                   <SettingCard
                     title="Environment Overrides"
-                    description="Optional KEY=VALUE pairs injected into spawned omp processes."
+                    description="Optional KEY=VALUE pairs for your sessions."
                   >
                     <div className="space-y-2.5 p-4">
                       <div className="flex items-center justify-between">
@@ -1298,7 +1309,7 @@ export function SettingsModal() {
 
                       {envRows.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-[var(--border-subtle)] py-3.5 text-center text-caption text-[var(--text-muted)]">
-                          No overrides — uses your omp OAuth vault and shell environment.
+                          No overrides — uses your saved sign-ins and shell environment.
                         </div>
                       ) : (
                         <div className="space-y-1.5">

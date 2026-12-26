@@ -97,20 +97,28 @@ const LOGO_VOXELS: VoxelSpec[] = [
 export function SangiVoxelLogo({
   className = "h-5 w-5",
   animated = false,
+  working = false,
 }: {
   className?: string;
+  /** Drifts gently. */
   animated?: boolean;
+  /** Its blocks hop one after the other: something is going on. */
+  working?: boolean;
 }) {
   return (
     <svg
       viewBox="0 0 64 64"
       fill="none"
-      className={`${className} ${animated ? "sangi-voxel-animated" : ""}`}
+      className={`${className} ${working ? "sangi-voxel-working" : animated ? "sangi-voxel-animated" : ""}`}
       aria-hidden="true"
     >
       {LOGO_VOXELS.map((v, i) =>
         renderIsoCube(
-          animated ? v : { ...v, animClass: undefined },
+          working
+            ? { ...v, animClass: `sangi-hop sangi-hop-${i}` }
+            : animated
+              ? v
+              : { ...v, animClass: undefined },
           32,
           36,
           12.5,

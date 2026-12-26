@@ -214,7 +214,7 @@ pub async fn get_providers_status(omp_custom_path: Option<String>) -> ProvidersS
 
 pub async fn refresh_omp_models(omp_custom_path: Option<String>) -> Result<String, String> {
     let omp_bin = resolve_omp_binary(omp_custom_path.as_deref())
-        .ok_or_else(|| "omp binary not found".to_string())?;
+        .ok_or_else(|| "Sangi's engine was not found".to_string())?;
     let mut cmd = Command::new(&omp_bin);
     cmd.args(["models", "refresh"])
         .env("PATH", augmented_path());
@@ -226,7 +226,7 @@ pub async fn refresh_omp_models(omp_custom_path: Option<String>) -> Result<Strin
     let out = cmd
         .output()
         .await
-        .map_err(|e| format!("Failed running omp models refresh: {}", e))?;
+        .map_err(|e| format!("Could not refresh the models: {}", e))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -545,7 +545,7 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         import_source: Some("claude".to_string()),
         binary_path: claude_bin,
         status_summary: if let Some(p) = claude_omp {
-            format!("Connected in omp · {} models ready", p.model_count)
+            format!("Connected · {} models ready", p.model_count)
         } else if claude_signed {
             "Claude account detected locally — click Use with Sangi to link OAuth".to_string()
         } else {
@@ -578,9 +578,9 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         import_source: Some("codex".to_string()),
         binary_path: codex_bin,
         status_summary: if let Some(p) = codex_omp {
-            format!("Connected in omp · {} models ready", p.model_count)
+            format!("Connected · {} models ready", p.model_count)
         } else if codex_signed {
-            "Codex session detected locally — link to Sangi via omp OAuth".to_string()
+            "Codex session detected locally — sign in to link it to Sangi".to_string()
         } else {
             "Sign in with ChatGPT Plus / Pro subscription".to_string()
         },
@@ -612,7 +612,7 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         import_source: None,
         binary_path: gemini_bin,
         status_summary: if let Some(p) = gemini_omp {
-            format!("Connected in omp · {} models ready", p.model_count)
+            format!("Connected · {} models ready", p.model_count)
         } else if gemini_signed {
             "Google credentials detected locally — sign in via Google OAuth".to_string()
         } else {
@@ -681,7 +681,7 @@ pub async fn detect_installed_agents(omp_custom_path: Option<String>) -> Vec<Det
         import_source: None,
         binary_path: gh_bin,
         status_summary: if let Some(p) = copilot_omp {
-            format!("Connected in omp · {} models ready", p.model_count)
+            format!("Connected · {} models ready", p.model_count)
         } else if copilot_signed {
             "GitHub credentials detected locally".to_string()
         } else {

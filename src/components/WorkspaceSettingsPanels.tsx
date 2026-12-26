@@ -64,7 +64,7 @@ export function McpSettingsPanel() {
         enabled: true,
       });
       setMcpName("");
-      setMsg("Saved to mcp.json & reloading omp MCP runtime…");
+      setMsg("Saved to mcp.json & reloading MCP servers…");
       await refresh();
       void sendPrompt("/mcp reload");
     } catch (err) {
@@ -273,7 +273,7 @@ export function SkillsSettingsPanel() {
   const [skillDesc, setSkillDesc] = useState("");
   const [skillScope, setSkillScope] = useState<"project" | "user">("project");
   const [skillBody, setSkillBody] = useState(
-    "# Instructions\n\nDescribe when and how omp should use this skill."
+    "# Instructions\n\nDescribe when and how Sangi should use this skill."
   );
 
   const refresh = useCallback(async () => {

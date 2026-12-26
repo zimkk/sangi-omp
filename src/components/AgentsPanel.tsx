@@ -14,8 +14,8 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 export function StatusDot({ color, pulse }: { color: string; pulse?: boolean }) {
   return (
     <span
-      className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? "animate-pulse" : ""}`}
-      style={{ backgroundColor: `var(${color})` }}
+      className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? "sangi-ping" : ""}`}
+      style={{ backgroundColor: `var(${color})`, color: `var(${color})` }}
     />
   );
 }
@@ -60,7 +60,7 @@ export function ModelBadge({ agent }: { agent: Subagent }) {
         <span className="truncate font-mono text-[var(--brand)]">{name}</span>
         <span
           className={`truncate ${replaces ? "text-[var(--status-amber)]" : "text-[var(--text-muted)]"}`}
-          title={`Runs in the ${PROGRAM_LABELS[kind]} program on this computer${replaces ? `, because omp could not run ${replaces}` : ""}`}
+          title={`Runs in the ${PROGRAM_LABELS[kind]} program on this computer${replaces ? `, because Sangi could not run ${replaces}` : ""}`}
         >
           {replaces ? `fallback in ${PROGRAM_LABELS[kind]}` : `in ${PROGRAM_LABELS[kind]}`}
         </span>

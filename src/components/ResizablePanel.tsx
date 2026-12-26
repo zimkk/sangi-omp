@@ -18,6 +18,13 @@ const EDGES = {
     handle: "inset-y-0 -left-[4px] w-[8px] cursor-col-resize",
     line: "inset-y-0 left-[3px] w-[2px]",
   },
+  browser: {
+    label: "Resize browser",
+    vertical: false,
+    grow: -1,
+    handle: "inset-y-0 -left-[4px] w-[8px] cursor-col-resize",
+    line: "inset-y-0 left-[3px] w-[2px]",
+  },
   terminal: {
     label: "Resize terminal",
     vertical: true,
@@ -34,9 +41,12 @@ const EDGES = {
 export function ResizablePanel({
   panel,
   onCollapse,
+  fill = false,
   children,
 }: {
   panel: PanelId;
+  /** Takes all the room there is instead of its own size. */
+  fill?: boolean;
   onCollapse?: () => void;
   children: React.ReactNode;
 }) {
@@ -64,14 +74,15 @@ export function ResizablePanel({
 
   return (
     <div
-      className="relative shrink-0"
-      style={edge.vertical ? { height: size } : { width: size }}
+      className={fill ? "relative min-w-0 flex-1" : "relative shrink-0"}
+      style={fill ? undefined : edge.vertical ? { height: size } : { width: size }}
     >
       <div className={`h-full w-full transition-opacity ${collapsing ? "opacity-40" : ""}`}>
         {children}
       </div>
       <div
         role="separator"
+        hidden={fill}
         tabIndex={0}
         aria-label={edge.label}
         aria-orientation={edge.vertical ? "horizontal" : "vertical"}

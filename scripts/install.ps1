@@ -1,34 +1,33 @@
-﻿# Sangi-omp Installer (Windows PowerShell)
-# 1. Checks if Oh My Pi (`omp`) is already installed -> skips if present
-# 2. If missing, automatically downloads & installs a compatible `omp` CLI first
-# 3. Downloads and launches the latest native Sangi-omp MSI installer from GitHub Releases
+﻿# Sangi Installer (Windows PowerShell)
+# 1. Checks whether the engine Sangi runs on, Oh My Pi (`omp`), is installed
+# 2. If not, installs it first
+# 3. Downloads and launches the latest native Sangi MSI installer from GitHub Releases
 
 $ErrorActionPreference = "Stop"
 $Repo = "zimkk/sangi-omp"
 
 Write-Host ""
-Write-Host "◆ Sangi-omp Installer" -ForegroundColor DarkYellow
+Write-Host "◆ Sangi Installer" -ForegroundColor DarkYellow
 
 # Step 1: Ensure Oh My Pi (`omp`) prerequisite
 $OmpCmd = Get-Command omp -ErrorAction SilentlyContinue
 if ($OmpCmd) {
-    $OmpVer = (& omp --version 2>$null | Select-Object -First 1)
-    Write-Host "✓ Found Oh My Pi ($OmpVer) at $($OmpCmd.Source) — skipping omp install." -ForegroundColor Green
+    Write-Host "✓ The engine is already installed ($($OmpCmd.Source))." -ForegroundColor Green
 } else {
-    Write-Host "→ Oh My Pi (omp) not found. Installing compatible omp CLI first…" -ForegroundColor Yellow
+    Write-Host "→ Installing the engine Sangi runs on…" -ForegroundColor Yellow
     irm https://omp.sh/install.ps1 | iex
     $env:Path = "$env:LOCALAPPDATA\omp;$env:USERPROFILE\.local\bin;$env:USERPROFILE\.bun\bin;$env:Path"
     $OmpCmd = Get-Command omp -ErrorAction SilentlyContinue
     if (-not $OmpCmd) {
-        Write-Error "Failed to locate omp after installation. Install manually from https://omp.sh and re-run."
+        Write-Error "The engine was not found after installing it. Install omp yourself from https://omp.sh and run this again."
         exit 1
     }
-    Write-Host "✓ Installed Oh My Pi at $($OmpCmd.Source)" -ForegroundColor Green
+    Write-Host "✓ Installed the engine ($($OmpCmd.Source))." -ForegroundColor Green
 }
 
-# Step 2: Download & launch latest Sangi-omp MSI installer
-Write-Host "→ Fetching latest Sangi-omp release…"
-$Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "Sangi-omp-Installer" }
+# Step 2: Download & launch latest Sangi MSI installer
+Write-Host "→ Fetching latest Sangi release…"
+$Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "Sangi-Installer" }
 # Set by the app when it updates itself: "msi" or "nsis", the type it was installed with
 $UpdateKind = $env:SANGI_OMP_UPDATE
 $Asset = $null
@@ -49,7 +48,7 @@ Write-Host "→ Downloading $($Asset.name)…"
 $ProgressPreference = "SilentlyContinue"
 Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $InstallerPath
 
-Write-Host "✓ Launching Sangi-omp installer…" -ForegroundColor Green
+Write-Host "✓ Launching Sangi installer…" -ForegroundColor Green
 if ($UpdateKind) {
     # The app closes itself once this returns, so the installer can replace it
     Start-Process -FilePath $InstallerPath

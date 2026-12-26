@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   preset: "",
   defaultThinking: "",
   extraEnvText: "",
+  browserTools: true,
+  browserSites: [],
   themePreference: "dark",
   brandAccent: "ember",
   watermarkEnabled: true,
@@ -45,6 +47,10 @@ export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): 
     ...DEFAULT_SETTINGS,
     ...raw,
     team: parseTeam(raw.team),
+    browserTools: raw.browserTools !== false,
+    browserSites: Array.isArray(raw.browserSites)
+      ? raw.browserSites.filter((site) => typeof site === "string" && site)
+      : [],
     maxAgents:
       typeof raw.maxAgents === "number" && Number.isFinite(raw.maxAgents)
         ? Math.min(32, Math.max(0, Math.round(raw.maxAgents)))
@@ -66,7 +72,7 @@ export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): 
   };
 }
 
-/** Curated Sangi-omp Obsidian & Ember terminal palettes */
+/** Curated Sangi Obsidian & Ember terminal palettes */
 export const SANGI_TERM_THEME_DARK = {
   background: "#09080c",
   foreground: "#f0ece6",

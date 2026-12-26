@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Download, Loader2, RefreshCw, Settings, Terminal, XCircle } from "lucide-react";
+import { CheckCircle2, Download, RefreshCw, Settings, Terminal, XCircle } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { isTauriRuntime, ompInstallCli, subscribeOmpInstallLogs } from "../lib/tauri";
 import { OmpInstallGuard, resolveOmpSetupGateMode } from "../lib/ompSetup";
+import { useCover } from "../lib/covers";
+import { WorkingMark } from "./Activity";
 import { SangiVoxelLogo } from "./SangiLogo";
 import type { OmpInstallLogPayload } from "../types/omp";
 
@@ -12,7 +14,6 @@ export function OmpSetupGate() {
   const [status, setStatus] = useState<"idle" | "installing" | "installed" | "error">("idle");
   const [logs, setLogs] = useState<OmpInstallLogPayload[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [installedVersion, setInstalledVersion] = useState<string | null>(null);
 
   const guardRef = useRef<OmpInstallGuard>(new OmpInstallGuard());
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -39,9 +40,8 @@ export function OmpSetupGate() {
         unlisten = await subscribeOmpInstallLogs((entry) => {
           setLogs((prev) => [...prev.slice(-120), entry]);
         });
-        const res = await ompInstallCli(forceUpgrade);
+        await ompInstallCli(forceUpgrade);
         guardRef.current.markSucceeded(attemptId);
-        setInstalledVersion(res.version || "omp");
         setStatus("installed");
         // Immediately boot the real `omp --mode rpc-ui` session & dismiss gate
         await reconnectOmp();
@@ -64,31 +64,37 @@ export function OmpSetupGate() {
     }
   }, [mode, runInstall]);
 
+  const cover = useRef<HTMLDivElement>(null);
+  useCover(cover, mode !== "hidden");
+
   if (mode === "hidden") return null;
 
   const isUpgrade = mode === "upgrade_recommended";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-canvas)]/95 p-6 backdrop-blur-md">
+    <div
+      ref={cover}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-canvas)]/95 p-6 backdrop-blur-md"
+    >
       <div
         style={{ boxShadow: "var(--shadow-popover)" }}
         className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
       >
         <div className="flex flex-col items-center px-6 pt-7 pb-5 text-center">
-          <SangiVoxelLogo className="mb-3.5 h-12 w-12" animated={status === "installing"} />
+          <SangiVoxelLogo className="mb-3.5 h-12 w-12" animated working={status === "installing"} />
           <h2 className="text-[17px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
             {status === "installed"
-              ? "Oh My Pi (omp) Ready"
+              ? "Sangi is ready"
               : isUpgrade
-                ? "Compatible Oh My Pi (omp) Recommended"
-                : "Setting up Oh My Pi (omp)"}
+                ? "Sangi needs an update"
+                : "Setting up Sangi"}
           </h2>
           <p className="mt-1.5 max-w-[420px] text-body leading-relaxed text-[var(--text-secondary)]">
             {status === "installed"
-              ? `Verified ${installedVersion || "omp"} — launching your Sangi-omp workspace…`
+              ? "Everything is in place. Opening your workspace…"
               : isUpgrade
-                ? `Detected ${ompDetectInfo?.version || "an older omp build"}. Sangi-omp works best with omp >= v${ompDetectInfo?.minVersion || "19.0.0"}.`
-                : `Sangi-omp runs directly on the Oh My Pi (omp) CLI. Installing a compatible version (>= v${ompDetectInfo?.minVersion || "19.0.0"}) automatically…`}
+                ? "Its engine is older than this version of Sangi expects. The update takes about a minute."
+                : "Getting the engine that runs your sessions. This happens once and takes about a minute."}
           </p>
         </div>
 
@@ -97,11 +103,11 @@ export function OmpSetupGate() {
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 font-mono text-caption text-[var(--text-muted)]">
             <span className="inline-flex items-center gap-1.5">
               <Terminal className="h-3 w-3" style={{ color: "var(--brand)" }} />
-              <span>omp prerequisite installer</span>
+              <span>Details</span>
             </span>
             {status === "installing" && (
               <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                <Loader2 className="h-3 w-3 animate-spin" style={{ color: "var(--brand)" }} />
+                <WorkingMark className="h-2.5 w-2.5" />
                 installing…
               </span>
             )}
@@ -123,8 +129,8 @@ export function OmpSetupGate() {
             {logs.length === 0 ? (
               <div className="text-[var(--text-muted)]">
                 {isUpgrade
-                  ? "Click Update omp below to install the latest compatible release from https://omp.sh."
-                  : "Preparing official Oh My Pi installer (https://omp.sh)…"}
+                  ? "Nothing has run yet."
+                  : "Preparing…"}
               </div>
             ) : (
               logs.map((entry, i) => (
@@ -163,7 +169,7 @@ export function OmpSetupGate() {
             className="inline-flex items-center gap-1.5 text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             <Settings className="h-3.5 w-3.5" />
-            Configure custom binary path
+            Use an engine of my own
           </button>
 
           <div className="flex items-center gap-2">
@@ -184,7 +190,7 @@ export function OmpSetupGate() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-body font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
                 <Download className="h-3.5 w-3.5" />
-                Update omp
+                Update Sangi
               </button>
             )}
 
@@ -195,7 +201,7 @@ export function OmpSetupGate() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3.5 py-1.5 text-body font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Retry Auto-Install
+                Try again
               </button>
             )}
           </div>

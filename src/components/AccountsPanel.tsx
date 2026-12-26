@@ -107,7 +107,7 @@ function EmbeddedLoginTerminal({
     let disposed = false;
 
     if (!isTauriRuntime()) {
-      term.writeln("Run inside Tauri desktop app (`bun run tauri:dev`) for interactive omp login.");
+      term.writeln("Run inside Tauri desktop app (`bun run tauri:dev`) for interactive sign-in.");
     } else {
       subscribePtyEvents(
         (env) => {
@@ -123,7 +123,7 @@ function EmbeddedLoginTerminal({
             setExitCode(code);
             if (res.succeeded) {
               term.writeln(
-                "\r\n\x1b[32m✓ Authentication complete — refreshing Sangi-omp models…\x1b[0m"
+                "\r\n\x1b[32m✓ Authentication complete — refreshing Sangi models…\x1b[0m"
               );
             } else {
               term.writeln(
@@ -150,7 +150,7 @@ function EmbeddedLoginTerminal({
           term.cols,
           term.rows
         ).catch((err) => {
-          term.writeln(`\x1b[31mFailed to start omp login: ${String(err)}\x1b[0m`);
+          term.writeln(`\x1b[31mFailed to start the sign-in: ${String(err)}\x1b[0m`);
         });
       });
 
@@ -217,7 +217,7 @@ function EmbeddedLoginTerminal({
       </div>
       <div ref={hostRef} className="h-56 w-full p-2" />
       <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-caption text-[var(--text-muted)]">
-        Complete sign-in in your browser (or paste the callback code here). Tokens stay in omp's encrypted credential vault.
+        Complete sign-in in your browser (or paste the callback code here). Tokens stay in Sangi's encrypted vault on this computer.
       </div>
     </div>
   );
@@ -298,12 +298,12 @@ export function AccountsPanel() {
   const handleLoginCompleted = useCallback(
     async (succeeded: boolean, exitCode: number | null) => {
       if (succeeded) {
-        setFeedback("Signed in successfully — refreshing model catalog and reconnecting omp…");
+        setFeedback("Signed in successfully — refreshing model catalog and reconnecting…");
         await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
         await refreshAll();
         await reconnectOmp();
         setLoginState(loginControllerRef.current.reset());
-        setFeedback("✓ Account authenticated and connected to Sangi-omp.");
+        setFeedback("✓ Account authenticated and connected to Sangi.");
       } else {
         setFeedback(`OAuth login exited (code ${exitCode ?? "?"}). You can retry anytime.`);
       }
@@ -341,7 +341,7 @@ export function AccountsPanel() {
           maxTokens: 8192,
         });
         setFeedback(
-          `Registered ${agent.localModels.length} model(s) from ${agent.name} in ${path}. Reconnecting omp…`
+          `Registered ${agent.localModels.length} model(s) from ${agent.name} in ${path}. Reconnecting…`
         );
         await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
         await refreshAll();
@@ -376,7 +376,7 @@ export function AccountsPanel() {
         contextWindow: 65536,
         maxTokens: 8192,
       });
-      setFeedback(`Saved custom local provider in ${path}. Reconnecting omp…`);
+      setFeedback(`Saved custom local provider in ${path}. Reconnecting…`);
       await refreshAll();
       await reconnectOmp();
     } catch (err) {
@@ -428,7 +428,7 @@ export function AccountsPanel() {
             <p className="mt-0.5 text-caption text-[var(--text-muted)]">
               {scanning
                 ? "Scanning local CLI installations, OAuth sessions, and localhost LLM engines…"
-                : `${readyCount} signed-in or active agent${readyCount === 1 ? "" : "s"} detected · ${status?.totalModels ?? 0} models ready in omp`}
+                : `${readyCount} signed-in or active agent${readyCount === 1 ? "" : "s"} detected · ${status?.totalModels ?? 0} models ready`}
             </p>
           </div>
         </div>
@@ -644,7 +644,7 @@ export function AccountsPanel() {
             <button
               type="submit"
               disabled={!customUrl.trim() || !customModelId.trim()}
-              title="Add to ~/.omp/agent/models.yml"
+              title="Add to Sangi"
               className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-bg)] px-2.5 text-[var(--accent-fg)] disabled:opacity-35"
             >
               <Plus className="h-3.5 w-3.5" />

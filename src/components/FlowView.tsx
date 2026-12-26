@@ -82,7 +82,7 @@ function StepFields({
         <span>Agent</span>
         <div className="flex">
           <ModelSelect
-            label="omp's choice"
+            label="Sangi's choice"
             forAgent
             value={step.member ? `member:${step.member}` : (step.model ?? "")}
             only={models}

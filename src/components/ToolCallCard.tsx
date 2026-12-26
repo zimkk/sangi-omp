@@ -1,8 +1,10 @@
 import React, { useState } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { WorkingMark } from "./Activity";
 import { DiffView } from "./DiffView";
 import { useApp } from "../store/useAppStore";
-import { formatDuration } from "../lib/format";
+import { browserToolSummary, isBrowserTool } from "../lib/browserTools";
+import { formatDuration, justNow } from "../lib/format";
 import { agentTitle } from "../lib/localAgents";
 import { agentLine, assignments, isRunning } from "../lib/subagents";
 import { StatusDot, agentColor, modelBadge, useNow } from "./AgentsPanel";
@@ -16,8 +18,13 @@ function editedFiles(input: string): string {
     : input.split("\n")[0].slice(0, 64);
 }
 
-function toolSummary(name: string, args: Record<string, unknown>): { label: string; detail: string } {
+function toolSummary(
+  name: string,
+  args: Record<string, unknown>,
+  output?: string
+): { label: string; detail: string } {
   const str = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : "");
+  if (isBrowserTool(name)) return browserToolSummary(name, args, output);
 
   switch (name) {
     case "read":
@@ -141,28 +148,27 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
   const hasDiff = Boolean(tool.diff && tool.diff.trim());
   const isTask =
     ["task", "local_agent"].includes(tool.toolName) && assignments(tool.args).length > 0;
-  const [expanded, setExpanded] = useState(hasDiff || isTask || tool.status === "error");
-  const { label, detail } = toolSummary(tool.toolName, tool.args);
+  const [expanded, setExpanded] = useState(
+    hasDiff || isTask || tool.status === "error" || tool.toolName === "browser_screenshot"
+  );
+  const { label, detail } = toolSummary(tool.toolName, tool.args, tool.output);
   // Restored history does not say how long a tool took
   const elapsed = (tool.finishedAt ?? tool.startedAt) - tool.startedAt;
   const duration = elapsed > 0 ? formatDuration(elapsed) : "";
 
   return (
-    <div className="my-0.5">
+    <div className={`my-0.5 ${justNow(tool.startedAt) ? "sangi-rise" : ""}`}>
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body transition hover:bg-[var(--bg-surface-hover)]"
       >
         {tool.status === "running" ? (
-          <Loader2
-            className="h-3 w-3 shrink-0 animate-spin"
-            style={{ color: "var(--brand)" }}
-            strokeWidth={2}
-          />
+          <WorkingMark />
         ) : (
           <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            // As wide as the running mark, so the line does not shift when it ends
+            className="sangi-settle mx-[3px] h-1.5 w-1.5 shrink-0 rounded-full"
             style={{
               backgroundColor:
                 tool.status === "error" ? "var(--status-red)" : "var(--status-green)",
@@ -170,7 +176,13 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
           />
         )}
 
-        <span className="shrink-0 font-medium text-[var(--text-primary)]">{label}</span>
+        <span
+          className={`shrink-0 font-medium ${
+            tool.status === "running" ? "sangi-shimmer" : "text-[var(--text-primary)]"
+          }`}
+        >
+          {label}
+        </span>
 
         {detail && (
           <span className="min-w-0 flex-1 truncate font-mono text-caption text-[var(--text-muted)]">

@@ -102,7 +102,7 @@ function Instructions({ root }: { root: string }) {
               }}
               className={`${BUTTON} text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]`}
             >
-              Ask omp to write them
+              Ask Sangi to write them
             </button>
           )}
           <button
@@ -154,7 +154,7 @@ function Memory({ root, onRestartNeeded }: { root: string; onRestartNeeded: () =
     <SettingCard>
       <SettingRow
         title="Memory"
-        description="omp notes what it learns here and gives it to the next sessions of this project, worktrees included. It may also save reusable skills. Kept on this computer."
+        description="Sangi notes what it learns here and gives it to the next sessions of this project, worktrees included. It may also save reusable skills. Kept on this computer."
         control={
           <ToggleSwitch
             label="Project memory"
@@ -254,7 +254,7 @@ function Memory({ root, onRestartNeeded }: { root: string; onRestartNeeded: () =
           {on && items.length === 0 && (
             <p className="flex items-center gap-1.5 px-2 py-2 text-caption text-[var(--text-muted)]">
               <Check className="h-3 w-3" />
-              Nothing yet. Ask omp to remember something, or add it here.
+              Nothing yet. Ask Sangi to remember something, or add it here.
             </p>
           )}
         </div>

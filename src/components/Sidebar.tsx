@@ -7,6 +7,7 @@ import {
   SquarePen,
   Sun,
 } from "lucide-react";
+import { version as APP_VERSION } from "../../package.json";
 import { useApp } from "../store/useAppStore";
 import { UpdateNotice } from "./Updates";
 import { shortcut } from "../lib/platform";
@@ -18,7 +19,6 @@ export function Sidebar() {
     theme,
     toggleTheme,
     openNewTab,
-    ompDetectInfo,
     openSettings,
     setInspectorTab,
     setInspectorOpen,
@@ -34,9 +34,6 @@ export function Sidebar() {
           <div className="flex items-baseline gap-1.5">
             <span className="text-lead font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
               Sangi
-            </span>
-            <span className="font-mono text-micro font-medium" style={{ color: "var(--brand)" }}>
-              omp
             </span>
           </div>
         </div>
@@ -94,7 +91,7 @@ export function Sidebar() {
       {/* Micro Footer */}
       <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5">
         <span className="truncate font-mono text-micro text-[var(--text-muted)]">
-          {ompDetectInfo?.version || "omp"}
+          Sangi {APP_VERSION}
         </span>
         <div className="flex items-center gap-0.5">
           <button

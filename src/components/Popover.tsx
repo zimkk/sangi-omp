@@ -1,9 +1,22 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCover } from "../lib/covers";
 
 const TITLE_BAR = 48;
 const EDGE = 16;
+const SIDE = 8;
 
-/** Closes a menu on a click outside `ref` or on Escape. */
+/** What the part of the window that `el` is in leaves it from left to right. */
+function column(el: HTMLElement): { left: number; right: number } {
+  for (let up = el.parentElement; up; up = up.parentElement) {
+    if (getComputedStyle(up).overflowX === "visible") continue;
+    // Focus moving into a menu that sticks out has scrolled it sideways
+    up.scrollLeft = 0;
+    return up.getBoundingClientRect();
+  }
+  return { left: 0, right: window.innerWidth };
+}
+
+/** Closes a menu on a click outside `ref`, also one in a web page or another program, or on Escape. */
 export function useDismiss(
   ref: React.RefObject<HTMLElement | null>,
   open: boolean,
@@ -22,9 +35,12 @@ export function useDismiss(
       e.preventDefault();
       close.current(true);
     };
+    const onBlur = () => close.current(false);
+    window.addEventListener("blur", onBlur);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
+      window.removeEventListener("blur", onBlur);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
@@ -33,7 +49,7 @@ export function useDismiss(
 
 /**
  * A button's menu, which must be in a `relative` box with it. Opens on the side with room and
- * never grows past the window. Arrow keys move through its buttons unless `ownKeys` is set.
+ * never grows past the window or the column it is in. Arrow keys move through its buttons unless `ownKeys` is set.
  */
 export function PopoverPanel({
   align = "left",
@@ -47,16 +63,22 @@ export function PopoverPanel({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState({ above: true, max: 480 });
+  const [place, setPlace] = useState({ above: true, max: 480, shift: 0, wide: undefined as number | undefined });
+  useCover(ref);
 
   useLayoutEffect(() => {
     const panel = ref.current;
-    const box = panel?.parentElement?.getBoundingClientRect();
-    if (!panel || !box) return;
+    if (!panel?.parentElement) return;
+    const side = column(panel);
+    const box = panel.parentElement.getBoundingClientRect();
     const over = box.top - TITLE_BAR;
     const under = window.innerHeight - box.bottom - EDGE;
     const above = panel.scrollHeight <= over || over >= under;
-    setPlace({ above, max: Math.max(140, above ? over : under) });
+    const wide = side.right - side.left - 2 * SIDE;
+    const width = Math.min(panel.offsetWidth, wide);
+    const left = align === "left" ? box.left : box.right - width;
+    const shift = Math.max(side.left + SIDE, Math.min(left, side.right - SIDE - width)) - left;
+    setPlace({ above, max: Math.max(140, above ? over : under), shift, wide });
     if (!ownKeys) {
       const start =
         panel.querySelector<HTMLElement>("input") ??
@@ -64,7 +86,7 @@ export function PopoverPanel({
         items(panel)[0];
       start?.focus({ preventScroll: true });
     }
-  }, [ownKeys]);
+  }, [align, ownKeys]);
 
   return (
     <div
@@ -73,6 +95,8 @@ export function PopoverPanel({
         {
           boxShadow: "var(--shadow-popover)",
           maxHeight: place.max,
+          maxWidth: place.wide,
+          [align === "left" ? "marginLeft" : "marginRight"]: align === "left" ? place.shift : -place.shift,
           "--popover-max": `${place.max}px`,
         } as React.CSSProperties
       }

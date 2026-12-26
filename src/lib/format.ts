@@ -28,6 +28,12 @@ export function formatDuration(ms: number | undefined): string {
   return `${mins}m ${secs}s`;
 }
 
+/** What the engine says about itself, for people who know it as Sangi. */
+export const inSangi = (text: string) => text.replace(/\bOh My Pi\b( \(omp\))?|\bomp\b(?!\/|\.| login)/gi, "Sangi");
+
+/** Whether something has only now appeared, so that restored history does not animate. */
+export const justNow = (ts: number) => Date.now() - ts < 1500;
+
 export function formatRelativeTime(ts: number): string {
   const diff = Date.now() - ts;
   if (diff < 60_000) return "just now";

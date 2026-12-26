@@ -153,7 +153,7 @@ export class AgyProgram implements Program {
     await this.calls.call("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "sangi-omp", title: "Sangi-omp", version: "1" },
+      clientInfo: { name: "sangi-omp", title: "Sangi", version: "1" },
     });
     let options: Raw[] = [];
     const values = (id: string) =>
@@ -381,7 +381,7 @@ export class CodexProgram implements Program {
   private async run(prompt: string) {
     const { cwd, resume, model, effort, access, readOnly, extraDirs } = this.opts;
     await this.calls.call("initialize", {
-      clientInfo: { name: "sangi_omp", title: "Sangi-omp", version: "1" },
+      clientInfo: { name: "sangi_omp", title: "Sangi", version: "1" },
     });
     this.calls.notify("initialized", {});
     const closed = readOnly || access === "plan";

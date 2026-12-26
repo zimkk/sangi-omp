@@ -3,7 +3,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import hljs from "highlight.js";
 import { Check, Copy } from "lucide-react";
+import { isLocal } from "../lib/browser";
 import { openExternalUrl } from "../lib/tauri";
+import { useApp } from "../store/useAppStore";
 
 interface CodeBlockProps {
   language?: string;
@@ -59,6 +61,7 @@ function CodeBlock({ language, code }: CodeBlockProps) {
 }
 
 export function MarkdownView({ content }: { content: string }) {
+  const { activeTabId, browser } = useApp();
   return (
     <div className="sangi-prose break-words">
       <ReactMarkdown
@@ -88,7 +91,12 @@ export function MarkdownView({ content }: { content: string }) {
                 title={href}
                 onClick={(e) => {
                   e.preventDefault();
-                  if (href && /^https?:/i.test(href)) void openExternalUrl(href).catch(() => {});
+                  if (!href || !/^https?:/i.test(href)) return;
+                  // What runs on this computer is mostly what is being built here
+                  if (browser.supported && isLocal(href) && !e.ctrlKey && !e.metaKey) {
+                    browser.setOpen(true);
+                    void browser.openPage(activeTabId, href).catch(() => {});
+                  } else void openExternalUrl(href).catch(() => {});
                 }}
               >
                 {children}

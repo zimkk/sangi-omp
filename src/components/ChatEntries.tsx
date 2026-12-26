@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { BookmarkPlus, Check, ChevronRight, Copy, Loader2, RotateCcw, Terminal } from "lucide-react";
+import { splitPicked } from "../lib/browser";
+import { BookmarkPlus, Check, ChevronRight, Copy, Loader2, RotateCcw, SquareMousePointer, Terminal } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { formatDuration } from "../lib/format";
 import { agentTitle, parseReport } from "../lib/localAgents";
@@ -101,18 +102,13 @@ function ThinkingBlock({
           className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`}
           strokeWidth={1.7}
         />
-        <span>{isStreaming ? "Thinking" : "Thought"}</span>
+        <span className={isStreaming ? "sangi-shimmer" : ""}>
+          {isStreaming ? "Thinking" : "Thought"}
+        </span>
         {durationMs !== undefined && (
           <span className="tabular-nums font-mono text-caption opacity-70">
             {formatDuration(durationMs)}
           </span>
-        )}
-        {isStreaming && (
-          <Loader2
-            className="h-3 w-3 animate-spin"
-            style={{ color: "var(--brand)" }}
-            strokeWidth={1.8}
-          />
         )}
       </button>
       {open && (
@@ -152,7 +148,7 @@ export function ChatEntries({
 
       if (entry.kind === "user") {
         const relay = parseRelay(entry.text);
-        const text = relay?.message ?? entry.text;
+        const { text, labels } = splitPicked(relay?.message ?? entry.text);
         return (
           <div key={entry.id} className="group flex flex-col items-end">
             <div className="max-w-[85%] rounded-2xl bg-[var(--bg-user-msg)] px-4 py-2.5 text-lead leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
@@ -170,6 +166,19 @@ export function ChatEntries({
               )}
               {relay && (
                 <div className="mb-1 text-caption text-[var(--text-muted)]">To {relay.agentId}</div>
+              )}
+              {labels.length > 0 && (
+                <div className="mb-1.5 flex flex-wrap gap-1.5">
+                  {labels.map((label, i) => (
+                    <span
+                      key={i}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[var(--brand-soft)] px-1.5 py-0.5 text-caption text-[var(--brand)]"
+                    >
+                      <SquareMousePointer className="h-3 w-3 shrink-0" strokeWidth={1.7} />
+                      <span className="truncate">{label}</span>
+                    </span>
+                  ))}
+                </div>
               )}
               {renderUserTextWithMentions(text)}
             </div>
@@ -259,19 +268,10 @@ export function ChatEntries({
             </div>
           )}
 
-          {entry.text ? (
-            <div className="mt-1.5">
+          {entry.text && (
+            <div className={`mt-1.5 ${entry.isStreaming ? "sangi-writing" : ""}`}>
               <MarkdownView content={entry.text} />
             </div>
-          ) : (
-            entry.isStreaming &&
-            entry.toolCalls.length === 0 &&
-            !entry.thinking && (
-              <div className="flex items-center gap-2 py-1 text-body text-[var(--text-muted)]">
-                <SangiVoxelLogo className="h-4 w-4" animated />
-                <span>Thinking…</span>
-              </div>
-            )
           )}
 
           {!entry.isStreaming && entry.text && (

@@ -1,3 +1,4 @@
+mod browser;
 mod frames;
 mod local_agents;
 mod manage;
@@ -303,7 +304,9 @@ async fn workspace_git_create_worktree(
 pub(crate) fn agent_dir(profile: Option<&str>) -> Option<std::path::PathBuf> {
     let agent = omp_agent_dir()?;
     match (profile.filter(|p| !p.trim().is_empty()), agent.parent()) {
-        (Some(profile), Some(root)) => Some(root.join("profiles").join(profile.trim()).join("agent")),
+        (Some(profile), Some(root)) => {
+            Some(root.join("profiles").join(profile.trim()).join("agent"))
+        }
         _ => Some(agent),
     }
 }
@@ -501,7 +504,7 @@ fn pty_spawn_omp_login(
     rows: u16,
 ) -> Result<(), String> {
     let binary = resolve_omp_binary(omp_path.as_deref())
-        .ok_or_else(|| "omp binary not found".to_string())?;
+        .ok_or_else(|| "Sangi's engine was not found".to_string())?;
     let mut args = vec!["login".to_string()];
     if let Some(p) = provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         args.push(p.to_string());
@@ -572,6 +575,86 @@ fn pty_kill(state: State<'_, AppState>, pty_id: String) -> Result<(), String> {
     state.terminal.kill(&pty_id)
 }
 
+#[tauri::command]
+fn browser_supported(app: AppHandle) -> bool {
+    // Asked when the window loads. Pages from before a reload are known to nobody any more.
+    let _ = app.run_on_main_thread(browser::close_all);
+    cfg!(windows)
+}
+
+#[tauri::command]
+async fn browser_open(
+    app: AppHandle,
+    page: String,
+    url: String,
+    bounds: Option<browser::Bounds>,
+) -> Result<(), String> {
+    browser::open(app, page, url, bounds).await
+}
+
+#[tauri::command]
+async fn browser_close(app: AppHandle, page: String) -> Result<(), String> {
+    browser::close(app, page).await
+}
+
+#[tauri::command]
+async fn browser_place(
+    app: AppHandle,
+    page: String,
+    bounds: Option<browser::Bounds>,
+    hidden: bool,
+) -> Result<(), String> {
+    browser::place(app, page, bounds, hidden).await
+}
+
+#[tauri::command]
+async fn browser_zoom(app: AppHandle, page: String, factor: f64) -> Result<(), String> {
+    browser::zoom(app, page, factor).await
+}
+
+#[tauri::command]
+async fn browser_go(app: AppHandle, page: String, url: String) -> Result<(), String> {
+    browser::go(app, page, url).await
+}
+
+#[tauri::command]
+async fn browser_step(app: AppHandle, page: String, action: String) -> Result<(), String> {
+    browser::step(app, page, action).await
+}
+
+#[tauri::command]
+async fn browser_agent(app: AppHandle, page: String, active: bool) -> Result<(), String> {
+    browser::agent(app, page, active).await
+}
+
+#[tauri::command]
+async fn browser_cdp(
+    app: AppHandle,
+    page: String,
+    method: String,
+    params: Value,
+) -> Result<Value, String> {
+    browser::cdp(app, page, method, params).await
+}
+
+#[tauri::command]
+async fn browser_logs(app: AppHandle, page: String) -> Result<browser::Logs, String> {
+    browser::logs(app, page).await
+}
+
+/// The web servers that run on this computer.
+#[tauri::command]
+async fn browser_local_servers() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(browser::local_servers)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn browser_clear(app: AppHandle) -> Result<(), String> {
+    browser::clear(app).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     session_files::remove_stale();
@@ -585,6 +668,13 @@ pub fn run() {
     let local_cleanup = local_agents.clone();
     let term_cleanup = terminal_manager.clone();
 
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    // The bundle keeps its old name, by which older versions find it when they update
+    #[cfg(target_os = "macos")]
+    {
+        context.package_info_mut().name = "Sangi".into();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -668,12 +758,30 @@ pub fn run() {
             providers_read_models_yml,
             providers_write_models_yml,
             providers_detect_agents,
+            browser_supported,
+            browser_open,
+            browser_close,
+            browser_place,
+            browser_zoom,
+            browser_go,
+            browser_step,
+            browser_agent,
+            browser_cdp,
+            browser_logs,
+            browser_clear,
+            browser_local_servers,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while running Sangi-omp")
+        .on_window_event(|_, event| {
+            if let tauri::WindowEvent::Moved(_) = event {
+                browser::window_moved();
+            }
+        })
+        .build(context)
+        .expect("error while running Sangi")
         .run(move |_, event| {
             // Waited for here: once this returns the process is gone, and nothing cleans up
             if let tauri::RunEvent::Exit = event {
+                browser::close_all();
                 term_cleanup.kill_all();
                 tauri::async_runtime::block_on(async {
                     local_cleanup.stop_all().await;
