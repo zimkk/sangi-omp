@@ -11,6 +11,8 @@ import {
 import { agentTitle } from "../lib/localAgents";
 import type { ChatEntry, SessionTab, Subagent } from "../types/omp";
 import { ModelBadge, StatusDot, agentColor, agentDuration, agentUsed, useNow } from "./AgentsPanel";
+import { entryActivity } from "../lib/activity";
+import { ActivityLine } from "./Activity";
 import { ChatEntries } from "./ChatEntries";
 import { ExtensionUiCard } from "./ExtensionUiCard";
 
@@ -81,7 +83,7 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
   useEffect(() => {
     const el = scrollRef.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [entries]);
+  }, [entries, running]);
 
   const send = async () => {
     const text = draft.trim();
@@ -160,7 +162,12 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
           {transcript === null && !error ? (
             <Loader2 className="h-4 w-4 animate-spin text-[var(--text-muted)]" />
           ) : (
-            <ChatEntries entries={entries} />
+            <>
+              <ChatEntries entries={entries} />
+              {running && !tab.pendingUiRequests.some((q) => q.raw.localAgent === agent.id) && (
+                <ActivityLine label={entryActivity(entries)} since={agent.startedAt} />
+              )}
+            </>
           )}
         </div>
       </div>

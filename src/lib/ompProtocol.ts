@@ -71,7 +71,7 @@ export function describeStop(
   if (msg.local === true) return { text: raw || "It gave no reason.", level: "error" };
   const hint =
     msg.provider === "antigravity-cli"
-      ? "\n\nGoogle refuses Antigravity's sign-in in omp. Choose another model to lead, and give this one to an agent of your team: there it runs in Google's own program."
+      ? "\n\nGoogle does not allow Antigravity's sign-in for the lead. Choose another model to lead, and give this one to an agent of your team: there it runs in Google's own program."
       : "";
   // Provider errors arrive as `401 {"type":"error","error":{"message":"…"}}`
   const m = raw.match(/^(\d{3})\s+(\{[\s\S]*\})$/);
@@ -284,7 +284,7 @@ export function parseToolApproval(raw: Record<string, unknown>): ToolApproval | 
   return { tool: m[1], target: target ? target[1].trim() : null };
 }
 
-function isInsideWorkspace(path: string, cwd: string): boolean {
+export function isInsideWorkspace(path: string, cwd: string): boolean {
   const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
   const target = norm(path);
   if (!target || target.split("/").includes("..") || /^~|^[a-z][a-z0-9+.-]+:\/\//i.test(target)) {
@@ -304,17 +304,19 @@ const FILE_EDIT_TOOLS = new Set(["write", "edit", "ast_edit"]);
 /**
  * The option to answer an omp tool approval with on the user's behalf, or null to ask them.
  * Bypass accepts every tool; Auto-edits accepts file edits inside the workspace only.
+ * `gated` are tools of the app that ask for themselves, so that nobody is asked twice.
  */
 export function autoApprovalValue(
   mode: PermissionMode,
   raw: Record<string, unknown>,
-  cwd: string
+  cwd: string,
+  gated: (tool: string) => boolean = () => false
 ): string | null {
-  if (mode !== "yolo" && mode !== "auto_edits") return null;
   const approval = parseToolApproval(raw);
   if (!approval) return null;
   if (!Array.isArray(raw.options) || !raw.options.includes("Approve")) return null;
-  if (mode === "yolo") return "Approve";
+  if (mode === "yolo" || gated(approval.tool)) return "Approve";
+  if (mode !== "auto_edits") return null;
   return FILE_EDIT_TOOLS.has(approval.tool) &&
     approval.target !== null &&
     isInsideWorkspace(approval.target, cwd)

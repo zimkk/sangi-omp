@@ -1,10 +1,22 @@
 # Changelog
 
-All notable changes to **Sangi-omp** will be documented in this file.
+All notable changes to **Sangi** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-26
+
+### Added
+- **Built-in browser** (Windows): a real browser in a pane beside the chat (`⌘⇧B` or the globe in the title bar), with tabs, page zoom, phone and tablet sizes, developer tools, and its own saved sign-ins. Links to projects on this computer open in it, and the start page lists what is running.
+- **Agents that use the browser**: they open pages, read them, click, type, scroll, take screenshots, and read the console and network. They ask you once per site and never for a project on this computer. A bar shows when an agent is using a page, with **Take over**.
+- **Point and ask**: pick anything on a page and its picture and details go with your message.
+- **Activity line**: under the chat, what the agent is doing right now, for how long, and afterwards how long it worked. New motion for thinking, running tools, working tabs and agents, and replies as they are written. It is reduced when your system asks for less motion.
+
+### Changed
+- **Sangi-omp is now Sangi.** The update takes the place of the old copy and keeps your settings and sessions. On Windows, pin it to the taskbar again if you had it pinned.
+- One update to think about: Sangi says when it needs an update and brings its engine along.
 
 ## [0.3.1] - 2026-12-26
 

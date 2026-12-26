@@ -16,6 +16,7 @@ import {
   ompUpdate,
   subscribeOmpInstallLogs,
 } from "../lib/tauri";
+import { isBusy } from "../lib/orchestration";
 import { cleanVersion, fetchAppUpdate } from "../lib/updates";
 import { useApp } from "./useAppStore";
 
@@ -43,7 +44,8 @@ interface UpdatesContextValue {
   notices: UpdateTarget[];
   dismiss: (target: UpdateTarget) => void;
   checkNow: () => Promise<void>;
-  update: (target: UpdateTarget) => Promise<void>;
+  /** Brings the engine up to date first, as updating the app may close it. */
+  updateAll: () => Promise<void>;
   restart: () => Promise<void>;
 }
 
@@ -117,15 +119,19 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
   }, [checkNow, ompFound, settings.autoCheckUpdates]);
 
   const update = useCallback(
-    async (target: UpdateTarget) => {
-      if (busyRef.current) return;
-      if (target === "app" && tabsRef.current.some((t) => t.ompState.isStreaming)) {
+    async (target: UpdateTarget): Promise<boolean> => {
+      if (busyRef.current) return false;
+      if (target === "app" && tabsRef.current.some(isBusy)) {
         patch("app", { error: "Finish or stop the running tasks first: updating closes the app." });
-        return;
+        return false;
       }
       busyRef.current = true;
-      patch(target, { phase: "updating", error: null, message: "Starting…" });
-      const unlisten = await subscribeOmpInstallLogs((log) => patch(target, { message: log.line }));
+      patch(target, { phase: "updating", error: null, message: "Downloading and installing…" });
+      // The engine's own updater speaks of itself by its own name
+      const unlisten =
+        target === "app"
+          ? await subscribeOmpInstallLogs((log) => patch(target, { message: log.line }))
+          : () => {};
       try {
         if (target === "omp") {
           const result = await ompUpdate(ompPathRef.current || undefined);
@@ -134,7 +140,7 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
             available: null,
             phase: "idle",
             message:
-              `Updated to ${cleanVersion(result.version) ?? "the latest version"}.` +
+              `Sangi is up to date (engine ${cleanVersion(result.version) ?? "updated"}).` +
               (waiting > 0 ? " Sessions still running move to it when they are reconnected." : ""),
           });
         } else {
@@ -146,8 +152,10 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
             patch("app", { phase: "restart", message: "Installed. Restart to use it." });
           }
         }
+        return true;
       } catch (err) {
         patch(target, { phase: "idle", message: null, error: errorText(err) });
+        return false;
       } finally {
         unlisten();
         busyRef.current = false;
@@ -156,8 +164,14 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
     [patch, restartIdleSessions]
   );
 
+  const updateAll = useCallback(async () => {
+    // One that fails must not keep back the other, which may be what fixes it
+    if (states.omp.available) await update("omp");
+    if (states.app.available) await update("app");
+  }, [states.app.available, states.omp.available, update]);
+
   const restart = useCallback(async () => {
-    if (tabsRef.current.some((t) => t.ompState.isStreaming)) {
+    if (tabsRef.current.some(isBusy)) {
       patch("app", { error: "Finish or stop the running tasks first." });
       return;
     }
@@ -191,10 +205,10 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
       ),
       dismiss,
       checkNow,
-      update,
+      updateAll,
       restart,
     };
-  }, [states, ompDetectInfo?.version, lastChecked, dismissed, dismiss, checkNow, update, restart]);
+  }, [states, ompDetectInfo?.version, lastChecked, dismissed, dismiss, checkNow, updateAll, restart]);
 
   return <UpdatesContext.Provider value={value}>{children}</UpdatesContext.Provider>;
 }

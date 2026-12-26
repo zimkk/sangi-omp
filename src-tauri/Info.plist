@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The bundle itself keeps the name Sangi-omp.app, which the updater of 0.3.1 and earlier looks for -->
+  <key>CFBundleName</key>
+  <string>Sangi</string>
+  <key>CFBundleDisplayName</key>
+  <string>Sangi</string>
+</dict>
+</plist>

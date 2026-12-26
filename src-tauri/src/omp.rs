@@ -271,7 +271,7 @@ impl OmpManager {
         check_session_folder(&opts.cwd)?;
 
         let binary = resolve_omp_binary(opts.omp_path.as_deref())
-            .ok_or_else(|| "Could not locate `omp` binary. Install Oh My Pi or configure its path in Settings.".to_string())?;
+            .ok_or_else(|| "Sangi's engine was not found. Install it, or set where it is, in Settings under Engine.".to_string())?;
 
         let mut cmd = Command::new(&binary);
         cmd.args(build_omp_args(&opts));
@@ -316,20 +316,20 @@ impl OmpManager {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Failed to spawn omp ({}): {}", binary.display(), e))?;
+            .map_err(|e| format!("Could not start Sangi's engine ({}): {}", binary.display(), e))?;
 
         let stdin = child
             .stdin
             .take()
-            .ok_or_else(|| "Failed to attach stdin to omp process".to_string())?;
+            .ok_or_else(|| "Failed to attach stdin to the engine".to_string())?;
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| "Failed to attach stdout to omp process".to_string())?;
+            .ok_or_else(|| "Failed to attach stdout to the engine".to_string())?;
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| "Failed to attach stderr to omp process".to_string())?;
+            .ok_or_else(|| "Failed to attach stderr to the engine".to_string())?;
 
         let generation = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let child_arc = Arc::new(Mutex::new(child));
@@ -436,7 +436,7 @@ impl OmpManager {
                     OmpExitPayload {
                         instance_id: instance_stdout,
                         code: exit_code,
-                        reason: "omp process exited".to_string(),
+                        reason: "The engine exited".to_string(),
                     },
                 );
             }
@@ -465,7 +465,7 @@ impl OmpManager {
             guard
                 .get(instance_id)
                 .map(|p| p.stdin.clone())
-                .ok_or_else(|| format!("No active omp process for instance `{}`", instance_id))?
+                .ok_or_else(|| format!("This session is not running ({})", instance_id))?
         };
 
         let mut line =
@@ -476,11 +476,11 @@ impl OmpManager {
         stdin
             .write_all(line.as_bytes())
             .await
-            .map_err(|e| format!("Failed writing to omp stdin: {}", e))?;
+            .map_err(|e| format!("Could not reach the engine: {}", e))?;
         stdin
             .flush()
             .await
-            .map_err(|e| format!("Failed flushing omp stdin: {}", e))?;
+            .map_err(|e| format!("Could not reach the engine: {}", e))?;
         Ok(())
     }
 
@@ -721,7 +721,7 @@ pub async fn detect_omp(custom_path: Option<String>) -> OmpDetectResult {
             min_version: MIN_COMPATIBLE_OMP_VERSION.to_string(),
             recommended_version: RECOMMENDED_OMP_VERSION.to_string(),
             error: Some(
-                "Oh My Pi (`omp`) CLI is not installed yet. Sangi-omp can install a compatible version automatically."
+                "Sangi's engine is not installed yet. Sangi can install it for you."
                     .to_string(),
             ),
         },
@@ -817,7 +817,7 @@ pub async fn install_omp_cli(
     let (prog, args) = build_omp_install_command(target_version.as_deref());
     emit_log(
         "info",
-        format!("Installing compatible Oh My Pi (omp >= v{})…", MIN_COMPATIBLE_OMP_VERSION),
+        format!("Installing the engine ({} or later)…", MIN_COMPATIBLE_OMP_VERSION),
     );
     emit_log("info", format!("$ {} {}", prog, args.join(" ")));
 
@@ -825,7 +825,7 @@ pub async fn install_omp_cli(
     cmd.args(&args);
     run_logged(&app, cmd).await.map_err(|e| {
         format!(
-            "Oh My Pi installer failed: {}. Check network connectivity or install manually from https://omp.sh.",
+            "The installation failed: {}. Check your connection, or install omp yourself from https://omp.sh.",
             e
         )
     })?;
@@ -833,7 +833,7 @@ pub async fn install_omp_cli(
     let after = detect_omp(None).await;
     if !after.found {
         return Err(
-            "Installer finished, but `omp` was not found in PATH or ~/.local/bin. You can browse to the installed binary in Settings."
+            "The installation finished, but the engine was not found. You can set where it is in Settings under Engine."
                 .to_string(),
         );
     }
@@ -905,7 +905,7 @@ mod tests {
             .send_rpc("non-existent-tab", serde_json::json!({"type": "get_state"}))
             .await
             .unwrap_err();
-        assert!(err.contains("No active omp process"));
+        assert!(err.contains("not running"));
     }
 
     #[test]
@@ -1041,7 +1041,7 @@ mod tests {
         }
         assert!(saw_ready, "Expected `ready` event from real omp --mode rpc-ui");
 
-        // 2. Send core Sangi-omp RPC commands and assert real responses
+        // 2. Send core Sangi RPC commands and assert real responses
         let commands = [
             serde_json::json!({"id": "t_state", "type": "get_state"}),
             serde_json::json!({"id": "t_models", "type": "get_available_models"}),

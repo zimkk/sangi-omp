@@ -1,3 +1,5 @@
+import type { PickedElement } from "../lib/browser";
+
 export interface OmpDetectResult {
   found: boolean;
   path: string | null;
@@ -72,7 +74,10 @@ export interface ImageAttachment {
   name: string;
   mimeType: string;
   dataUrl: string;
+  /** Empty when there is no picture, only what is known about `element`. */
   base64: string;
+  /** What the user pointed at in the browser, which goes to the agent with the message. */
+  element?: PickedElement;
 }
 
 export interface QueuedPrompt {
@@ -546,6 +551,10 @@ export interface SessionTab {
   liveAgent?: LiveAgent;
   /** The lead has ended its turn and goes on once an agent reports back. */
   awaitingAgents?: boolean;
+  /** When the run going on now began. */
+  workingSince?: number;
+  /** How long the run that ended last took, in milliseconds. */
+  workedFor?: number;
   /** The main checkout when `cwd` is in a git worktree, else `cwd`. */
   projectRoot?: string;
   /** Branch the worktree of this session will start from; the checked out one by default. */
@@ -609,6 +618,10 @@ export interface AppSettings {
   /** Alerts when a session in the background finishes or needs an answer. */
   notifications: boolean;
   autoCheckUpdates: boolean;
+  /** Gives the lead tools for the browser pane. */
+  browserTools: boolean;
+  /** Sites agents may use in the browser without asking. */
+  browserSites: string[];
   smolModel: string;
   slowModel: string;
   planModel: string;

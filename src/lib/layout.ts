@@ -1,4 +1,4 @@
-export type PanelId = "sidebar" | "inspector" | "terminal";
+export type PanelId = "sidebar" | "inspector" | "terminal" | "browser";
 export type ChatWidth = "default" | "wide" | "full";
 
 export interface LayoutState {
@@ -6,6 +6,7 @@ export interface LayoutState {
   sidebar: number;
   inspector: number;
   terminal: number;
+  browser: number;
   chatWidth: ChatWidth;
   zoom: number;
 }
@@ -14,12 +15,13 @@ export const DEFAULT_LAYOUT: LayoutState = {
   sidebar: 252,
   inspector: 420,
   terminal: 255,
+  browser: 620,
   chatWidth: "default",
   zoom: 1,
 };
 
-export const PANEL_MIN: Record<PanelId, number> = { sidebar: 200, inspector: 320, terminal: 120 };
-const PANEL_MAX: Record<PanelId, number> = { sidebar: 520, inspector: 1400, terminal: 2000 };
+export const PANEL_MIN: Record<PanelId, number> = { sidebar: 200, inspector: 320, terminal: 120, browser: 320 };
+const PANEL_MAX: Record<PanelId, number> = { sidebar: 520, inspector: 1400, terminal: 2000, browser: 3000 };
 
 /** Room always left for the chat. */
 const CHAT_MIN_WIDTH = 380;
@@ -43,24 +45,35 @@ export function clampPanel(panel: PanelId, size: number): number {
 /** The sizes to show: what the user chose, reduced until the chat keeps its minimum room. */
 export function fitPanels(
   layout: LayoutState,
-  open: { sidebar: boolean; inspector: boolean },
+  open: { sidebar: boolean; inspector: boolean; browser?: boolean },
   viewport: { width: number; height: number }
 ): Record<PanelId, number> {
   const room = viewport.width - CHAT_MIN_WIDTH;
   const inspectorMin = open.inspector ? PANEL_MIN.inspector : 0;
-  const sidebar = clamp(layout.sidebar, PANEL_MIN.sidebar, Math.min(PANEL_MAX.sidebar, room - inspectorMin));
+  const browserMin = open.browser ? PANEL_MIN.browser : 0;
+  const sidebar = clamp(layout.sidebar, PANEL_MIN.sidebar, Math.min(PANEL_MAX.sidebar, room - inspectorMin - browserMin));
+  const beside = room - (open.sidebar ? sidebar : 0);
   const inspector = clamp(
     layout.inspector,
     PANEL_MIN.inspector,
-    Math.min(PANEL_MAX.inspector, room - (open.sidebar ? sidebar : 0))
+    Math.min(PANEL_MAX.inspector, beside - browserMin)
+  );
+  const browser = clamp(
+    layout.browser,
+    PANEL_MIN.browser,
+    Math.min(PANEL_MAX.browser, beside - (open.inspector ? inspector : 0))
   );
   const terminal = clamp(
     layout.terminal,
     PANEL_MIN.terminal,
     Math.min(PANEL_MAX.terminal, viewport.height - CHAT_MIN_HEIGHT)
   );
-  return { sidebar, inspector, terminal };
+  return { sidebar, inspector, terminal, browser };
 }
+
+/** Whether the inspector and the browser fit next to each other without squeezing the chat. */
+export const fitsBoth = (width: number, sidebar: number): boolean =>
+  width - sidebar >= CHAT_MIN_WIDTH + PANEL_MIN.inspector + PANEL_MIN.browser;
 
 export function stepZoom(zoom: number, direction: 1 | -1): number {
   const levels = direction > 0 ? ZOOM_LEVELS : [...ZOOM_LEVELS].reverse();
@@ -81,6 +94,7 @@ export function parseLayout(raw: string | null): LayoutState {
     sidebar: size("sidebar"),
     inspector: size("inspector"),
     terminal: size("terminal"),
+    browser: size("browser"),
     chatWidth:
       typeof saved.chatWidth === "string" && Object.hasOwn(CHAT_WIDTHS, saved.chatWidth)
         ? (saved.chatWidth as ChatWidth)

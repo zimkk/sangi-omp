@@ -451,7 +451,7 @@ export function InspectorDrawer() {
                   <button
                     type="button"
                     onClick={() => void sendPrompt("/commit")}
-                    title="Generate & commit with omp (/commit)"
+                    title="Let Sangi write the message and commit (/commit)"
                     className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-caption text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   >
                     <Sparkles className="h-3 w-3" strokeWidth={1.65} />

@@ -1,6 +1,6 @@
-# Contributing to Sangi-omp
+# Contributing to Sangi
 
-Thank you for your interest in contributing to **Sangi-omp**! We welcome bug reports, UX refinements, cross-platform fixes, and new `omp` harness integrations.
+Thank you for your interest in contributing to **Sangi**! We welcome bug reports, UX refinements, cross-platform fixes, and new `omp` harness integrations.
 
 ## Tech Stack
 
@@ -58,4 +58,4 @@ cargo test --lib --manifest-path src-tauri/Cargo.toml
 - **Keep changes focused**: Small, single-purpose PRs are easier to review and merge.
 - **Test new behavior**: Add unit tests in `src/__tests__/` for frontend logic and `#[cfg(test)]` modules for Rust commands.
 - **Respect cross-platform support**: Avoid macOS-only shell assumptions; use Rust `std::path`, `portable-pty`, and `dirs` so macOS, Windows, and Linux stay first-class.
-- **Never bypass `omp`**: Keep Sangi-omp a genuine native client of `omp --mode rpc-ui` and `omp`'s credential vault.
+- **Never bypass `omp`**: Keep Sangi a genuine native client of `omp --mode rpc-ui` and `omp`'s credential vault.

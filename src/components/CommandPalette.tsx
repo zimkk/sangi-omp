@@ -3,6 +3,7 @@ import {
   Download,
   FileCode,
   FolderOpen,
+  Globe,
   Layers,
   MessageSquare,
   Moon,
@@ -19,6 +20,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { useCover } from "../lib/covers";
 import { searchWorkspaceFiles } from "../lib/tauri";
 import { baseName } from "../lib/format";
 import { projectFolder } from "../lib/projects";
@@ -46,6 +48,7 @@ export function CommandPalette() {
     startFreshSession,
     addWorkspaceViaDialog,
     setTerminalOpen,
+    browser,
     setInspectorOpen,
     setInspectorTab,
     setMainView,
@@ -64,6 +67,9 @@ export function CommandPalette() {
     insertIntoComposer,
   } = useApp();
 
+  const cover = useRef<HTMLDivElement>(null);
+  useCover(cover);
+  const { supported: hasBrowser, setOpen: setBrowserOpen } = browser;
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -143,7 +149,7 @@ export function CommandPalette() {
       {
         id: "act-manage-harness",
         group: "Settings & Agents",
-        label: "Settings → Harness (omp binary, profile & env)",
+        label: "Settings → Engine (binary, profile & environment)",
         icon: Zap,
         run: () => openSettings("harness"),
       },
@@ -197,6 +203,19 @@ export function CommandPalette() {
         icon: Terminal,
         run: () => setTerminalOpen((v) => !v),
       },
+      ...(hasBrowser
+        ? [
+            {
+              id: "act-browser",
+              group: "Panels",
+              label: "Toggle Browser",
+              hint: shortcut("⌘⇧B"),
+              keywords: "web page preview localhost",
+              icon: Globe,
+              run: () => setBrowserOpen((v) => !v),
+            },
+          ]
+        : []),
       {
         id: "act-export",
         group: "Actions",
@@ -216,7 +235,7 @@ export function CommandPalette() {
       {
         id: "act-settings",
         group: "Preferences",
-        label: "Open Sangi-omp Settings",
+        label: "Open Sangi Settings",
         hint: shortcut("⌘,"),
         icon: Settings,
         run: () => openSettings("general"),
@@ -234,7 +253,7 @@ export function CommandPalette() {
 
     const cmdItems: PaletteItem[] = availableCommands.map((cmd) => ({
       id: `cmd-${cmd.name}`,
-      group: "OMP Commands",
+      group: "Commands",
       label: `/${cmd.name}`,
       hint: cmd.description,
       icon: Terminal,
@@ -286,6 +305,7 @@ export function CommandPalette() {
     cyclePermissionMode,
     exportActiveSessionMarkdown,
     files,
+    hasBrowser,
     insertIntoComposer,
     openSettings,
     openNewTab,
@@ -295,6 +315,7 @@ export function CommandPalette() {
     savedSessions,
     selectModel,
     sendPrompt,
+    setBrowserOpen,
     setInspectorOpen,
     setInspectorTab,
     setTerminalOpen,
@@ -323,6 +344,7 @@ export function CommandPalette() {
 
   return (
     <div
+      ref={cover}
       onClick={() => setCommandPaletteOpen(false)}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[12vh] backdrop-blur-xs"
     >

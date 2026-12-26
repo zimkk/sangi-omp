@@ -8,6 +8,9 @@ declare module "bun:test" {
     toEqual(expected: unknown): void;
     toMatchObject(expected: Record<string, unknown>): void;
     toContain(expected: unknown): void;
+    toStartWith(expected: string): void;
+    toHaveLength(expected: number): void;
+    toBeCloseTo(expected: number, digits?: number): void;
     toBeTruthy(): void;
     toBeFalsy(): void;
     toBeNull(): void;

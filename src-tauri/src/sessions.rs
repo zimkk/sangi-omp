@@ -211,7 +211,7 @@ pub fn list_saved_sessions(cwd_filter: Option<String>, limit: usize) -> Vec<Save
 
 pub fn delete_saved_session(path_str: &str) -> Result<(), String> {
     let root = omp_sessions_root()
-        .ok_or_else(|| "Could not determine omp sessions directory".to_string())?
+        .ok_or_else(|| "Could not determine the sessions directory".to_string())?
         .canonicalize()
         .map_err(|e| format!("Sessions directory not accessible: {}", e))?;
 
@@ -220,7 +220,7 @@ pub fn delete_saved_session(path_str: &str) -> Result<(), String> {
         .map_err(|e| format!("Session file not found: {}", e))?;
 
     if !target.starts_with(&root) {
-        return Err("Refusing to delete file outside omp sessions directory".to_string());
+        return Err("Refusing to delete file outside the sessions directory".to_string());
     }
     if target.extension().and_then(|e| e.to_str()) != Some("jsonl") {
         return Err("Refusing to delete non-JSONL session file".to_string());

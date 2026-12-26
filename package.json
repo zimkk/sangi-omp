@@ -1,11 +1,11 @@
 {
   "name": "sangi-omp",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "author": "Hassan \"zimkk\" Nazir (https://github.com/zimkk)",
   "license": "MIT",
   "packageManager": "bun@1.4.5",
-  "description": "Sangi-omp — Cross-platform desktop UI app for Oh My Pi (omp), built in Rust",
+  "description": "Sangi: a desktop workspace for AI coding agents, built in Rust",
   "homepage": "https://github.com/zimkk/sangi-omp#readme",
   "repository": {
     "type": "git",

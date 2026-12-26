@@ -4,13 +4,16 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
   CHAT_WIDTHS,
   DEFAULT_LAYOUT,
+  PANEL_MIN,
   clampPanel,
   fitPanels,
+  fitsBoth,
   parseLayout,
   stepZoom,
   type ChatWidth,
@@ -39,7 +42,8 @@ const LayoutContext = createContext<LayoutContextValue | null>(null);
 const readViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 export function LayoutProvider({ children }: { children: React.ReactNode }) {
-  const { sidebarOpen, inspectorOpen } = useApp();
+  const { sidebarOpen, inspectorOpen, setInspectorOpen, browser } = useApp();
+  const { open: browserOpen, setOpen: setBrowserOpen } = browser;
   const [layout, setLayout] = useState(() => parseLayout(localStorage.getItem(STORAGE_LAYOUT)));
   const [viewport, setViewport] = useState(readViewport);
 
@@ -48,6 +52,17 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  // The one opened last stays where both do not fit
+  const cramped = !fitsBoth(viewport.width, sidebarOpen ? PANEL_MIN.sidebar : 0);
+  const both = useRef({ inspector: inspectorOpen, browser: browserOpen });
+  useEffect(() => {
+    const before = both.current;
+    both.current = { inspector: inspectorOpen, browser: browserOpen };
+    if (!cramped || !inspectorOpen || !browserOpen) return;
+    if (before.browser && !before.inspector) setBrowserOpen(false);
+    else setInspectorOpen(false);
+  }, [browserOpen, cramped, inspectorOpen, setBrowserOpen, setInspectorOpen]);
 
   // Saved once a drag settles, not on every pixel of it
   useEffect(() => {
@@ -95,7 +110,11 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<LayoutContextValue>(
     () => ({
       layout,
-      sizes: fitPanels(layout, { sidebar: sidebarOpen, inspector: inspectorOpen }, viewport),
+      sizes: fitPanels(
+        layout,
+        { sidebar: sidebarOpen, inspector: inspectorOpen, browser: browserOpen },
+        viewport
+      ),
       resizePanel: (panel, size) => patch({ [panel]: clampPanel(panel, size) }),
       resetPanel: (panel) => patch({ [panel]: DEFAULT_LAYOUT[panel] }),
       setChatWidth: (chatWidth) => patch({ chatWidth }),
@@ -103,7 +122,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
       resetZoom,
       resetLayout: () => setLayout(DEFAULT_LAYOUT),
     }),
-    [layout, sidebarOpen, inspectorOpen, viewport, patch, zoomBy, resetZoom]
+    [layout, sidebarOpen, inspectorOpen, browserOpen, viewport, patch, zoomBy, resetZoom]
   );
 
   return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>;

@@ -6,7 +6,7 @@ const both = { sidebar: true, inspector: true };
 describe("layout", () => {
   it("shows the chosen sizes when the window has room", () => {
     const layout = { ...DEFAULT_LAYOUT, sidebar: 320, inspector: 600, terminal: 400 };
-    expect(fitPanels(layout, both, { width: 1600, height: 900 })).toEqual({
+    expect(fitPanels(layout, both, { width: 1600, height: 900 })).toMatchObject({
       sidebar: 320,
       inspector: 600,
       terminal: 400,
@@ -39,7 +39,7 @@ describe("layout", () => {
   });
 
   it("restores a saved layout and repairs a damaged one", () => {
-    const saved = { sidebar: 300, inspector: 500, terminal: 300, chatWidth: "wide", zoom: 1.25 };
+    const saved = { sidebar: 300, inspector: 500, terminal: 300, browser: 700, chatWidth: "wide", zoom: 1.25 };
     expect(JSON.stringify(parseLayout(JSON.stringify(saved)))).toBe(JSON.stringify(saved));
     expect(parseLayout(null)).toEqual(DEFAULT_LAYOUT);
     expect(parseLayout("{broken")).toEqual(DEFAULT_LAYOUT);

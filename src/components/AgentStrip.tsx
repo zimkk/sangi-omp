@@ -25,8 +25,8 @@ export function AgentStrip() {
           <div role="alert" className="flex flex-wrap items-center gap-2 text-body text-[var(--status-amber)]">
             <span className="min-w-0 flex-1">
               {settings.ompExtensions
-                ? "The lead cannot start agents here. One of your omp extensions has switched them off."
-                : "The lead cannot start agents here: omp does not offer them in this session."}
+                ? "The lead cannot start agents here. One of your extensions has switched them off."
+                : "The lead cannot start agents here: this session does not offer them."}
             </span>
             {settings.ompExtensions && (
               <button

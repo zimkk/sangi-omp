@@ -2,6 +2,7 @@ import React from "react";
 import {
   Command,
   GitBranch,
+  Globe,
   Loader2,
   PanelLeft,
   PanelRight,
@@ -12,6 +13,8 @@ import {
   Workflow,
 } from "lucide-react";
 import { sessionStage } from "../lib/orchestration";
+import { isAtWork } from "../lib/activity";
+import { WorkingMark } from "./Activity";
 import { useApp } from "../store/useAppStore";
 import { UpdatePill } from "./Updates";
 import { isMacPlatform, shortcut } from "../lib/platform";
@@ -26,6 +29,7 @@ export function TitleBar() {
     setInspectorTab,
     terminalOpen,
     setTerminalOpen,
+    browser,
     setCommandPaletteOpen,
     tabs,
     activeTabId,
@@ -72,7 +76,7 @@ export function TitleBar() {
         <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto py-1">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
-            const streaming = Boolean(tab.ompState.isStreaming);
+            const streaming = isAtWork(tab);
             const hasApproval = tab.pendingUiRequests.length > 0;
             return (
               <div
@@ -91,11 +95,7 @@ export function TitleBar() {
                   {hasApproval ? (
                     <ShieldAlert className="h-3 w-3 shrink-0 text-[var(--status-amber)]" strokeWidth={1.8} />
                   ) : streaming ? (
-                    <Loader2
-                      className="h-3 w-3 shrink-0 animate-spin"
-                      style={{ color: "var(--brand)" }}
-                      strokeWidth={1.9}
-                    />
+                    <WorkingMark />
                   ) : tab.isWorktree ? (
                     <GitBranch className="h-3 w-3 shrink-0 text-[var(--status-blue)]" strokeWidth={1.7} />
                   ) : (
@@ -196,6 +196,25 @@ export function TitleBar() {
         >
           <TerminalIcon className="h-[14px] w-[14px]" strokeWidth={1.65} />
         </button>
+
+        {browser.supported && (
+          <button
+            type="button"
+            onClick={() => browser.setOpen((v) => !v)}
+            title={`Toggle browser (${shortcut("⌘⇧B")})`}
+            aria-pressed={browser.open}
+            className={`relative flex h-7 w-7 items-center justify-center rounded-md transition ${
+              browser.open
+                ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Globe className="h-[14px] w-[14px]" strokeWidth={1.65} />
+            {!browser.open && browser.working[activeTabId] && (
+              <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--brand)]" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

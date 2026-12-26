@@ -1,4 +1,4 @@
-//! Update checks and installs for the omp CLI and for Sangi-omp itself.
+//! Update checks and installs for the engine (the omp CLI) and for Sangi itself.
 
 use crate::omp::{
     augmented_path, detect_omp, emit_install_log, resolve_omp_binary, run_logged, OmpDetectResult,
@@ -58,7 +58,7 @@ fn hide_console(cmd: &mut Command) {
 
 pub async fn check_omp_update(custom_path: Option<String>) -> Result<OmpUpdateCheck, String> {
     let binary =
-        resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "omp is not installed".to_string())?;
+        resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "Sangi's engine is not installed".to_string())?;
     let mut cmd = Command::new(&binary);
     cmd.args(["update", "--check"])
         .env("PATH", augmented_path())
@@ -68,15 +68,15 @@ pub async fn check_omp_update(custom_path: Option<String>) -> Result<OmpUpdateCh
     hide_console(&mut cmd);
     let output = tokio::time::timeout(Duration::from_secs(45), cmd.output())
         .await
-        .map_err(|_| "omp did not finish checking for updates in time".to_string())?
-        .map_err(|e| format!("Failed to run omp: {}", e))?;
+        .map_err(|_| "Sangi did not finish checking for updates in time".to_string())?
+        .map_err(|e| format!("Failed to run Sangi's engine: {}", e))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     parse_omp_update_check(&stdout).ok_or_else(|| {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.lines().chain(stdout.lines()).find(|l| !l.trim().is_empty());
         detail
             .map(|l| l.trim().to_string())
-            .unwrap_or_else(|| "omp could not check for updates".to_string())
+            .unwrap_or_else(|| "Sangi could not check for updates".to_string())
     })
 }
 
@@ -86,12 +86,12 @@ pub async fn update_omp(
     custom_path: Option<String>,
 ) -> Result<OmpDetectResult, String> {
     let binary =
-        resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "omp is not installed".to_string())?;
+        resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "Sangi's engine is not installed".to_string())?;
     let mut cmd = Command::new(&binary);
     cmd.arg("update").env("NO_COLOR", "1");
     let last_line = run_logged(&app, cmd)
         .await
-        .map_err(|e| format!("omp update failed: {}", e))?;
+        .map_err(|e| format!("The update failed: {}", e))?;
     emit_install_log(&app, "info", last_line);
     Ok(detect_omp(custom_path).await)
 }
@@ -109,7 +109,7 @@ fn windows_installer_kind(
     }
 }
 
-/// Downloads the latest Sangi-omp release and installs it with the install script that
+/// Downloads the latest Sangi release and installs it with the install script that
 /// ships in this repository.
 pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -137,7 +137,7 @@ pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
         if cfg!(target_os = "macos") {
             if !exe.starts_with("/Applications/Sangi-omp.app") {
                 return Err(
-                    "Sangi-omp is not running from the Applications folder. Download the new version from the release page."
+                    "Sangi is not running from the Applications folder. Download the new version from the release page."
                         .to_string(),
                 );
             }
@@ -154,7 +154,7 @@ pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
 
     let result = run_logged(&app, cmd).await;
     let _ = std::fs::remove_dir_all(&dir);
-    result.map_err(|e| format!("Sangi-omp update failed: {}", e))?;
+    result.map_err(|e| format!("The update failed: {}", e))?;
     Ok(AppUpdateResult {
         must_quit: cfg!(windows),
     })
@@ -210,11 +210,11 @@ mod tests {
     fn windows_installer_kind_follows_the_install_location() {
         let local = Path::new("/users/me/local");
         assert_eq!(
-            windows_installer_kind(Path::new("/users/me/local/Sangi-omp/a.exe"), Some(local)),
+            windows_installer_kind(Path::new("/users/me/local/Sangi/a.exe"), Some(local)),
             "nsis"
         );
         assert_eq!(
-            windows_installer_kind(Path::new("/program files/Sangi-omp/a.exe"), Some(local)),
+            windows_installer_kind(Path::new("/program files/Sangi/a.exe"), Some(local)),
             "msi"
         );
         assert_eq!(windows_installer_kind(Path::new("/x/a.exe"), None), "msi");

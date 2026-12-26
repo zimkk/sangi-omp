@@ -1,15 +1,15 @@
 <div align="center">
 
 <picture>
-  <img src="./docs/assets/banner.svg" alt="Sangi-omp — Cross-Platform Desktop UI App for Oh My Pi (omp), Built in Rust" width="100%" />
+  <img src="./docs/assets/banner.svg" alt="Sangi: a desktop workspace for AI coding agents" width="100%" />
 </picture>
 
 <br />
 <br />
 
-**A native, cross-platform desktop UI app for [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi) — built in Rust.**
+**A native desktop workspace for AI coding agents, built in Rust.**
 
-*Zero Electron bloat. Multi-tab parallel `omp` agents, multi-provider OAuth + Local LLMs, VS Code–grade Git Source Control, native PTY terminals, and MCP & Skills management — powered by Rust, Tauri v2, React 19, and Bun.*
+*Zero Electron bloat. Parallel agents, every provider you are signed in to and local LLMs, a built-in browser, VS Code–grade Git Source Control, native PTY terminals, and MCP & Skills management — powered by Rust, Tauri v2, React 19, and Bun.*
 
 <p>
   <a href="https://github.com/zimkk/sangi-omp/releases/latest"><img src="https://img.shields.io/github/v/release/zimkk/sangi-omp?style=flat-square&label=Download&color=e86f4a" alt="Latest Release" /></a>
@@ -26,13 +26,11 @@
 
 ---
 
-## Why Sangi-omp?
+## Why Sangi?
 
-**Oh My Pi (`omp`)** is one of the most capable terminal AI coding harnesses available — with multi-provider OAuth, local LLM routing, MCP, LSP, subagents, skills, and native RPC (`omp --mode rpc-ui`).
+One place to work with every AI coding agent you use, on your own accounts, without Electron bloat. Sangi runs on the open-source [Oh My Pi (`omp`)](https://github.com/can1357/oh-my-pi) engine, which it installs and keeps up to date for you.
 
-**Sangi-omp** gives `omp` a dedicated, distraction-free native desktop cockpit without Electron bloat:
-
-- **100% Real `omp` Backend** — Spawns real `omp --mode rpc-ui` processes over NDJSON stdio per tab. No API wrapper, no proxy, no credential duplication — your tokens stay inside `omp`'s encrypted credential vault.
+- **A real agent engine**: each tab runs its own `omp --mode rpc-ui` process over NDJSON stdio. No API wrapper, no proxy, no credential duplication — your tokens stay in the engine's encrypted credential vault.
 - **Native Rust Performance** — Built on Tauri v2, Tokio async I/O, `portable-pty`, and `ignore` — tiny memory footprint and instant startup across **macOS, Windows, and Linux**.
 - **Signature Obsidian & Ember Craft** — Original 30° isometric voxel identity, optional animated start-screen watermark, 5 live brand accents (`Ember`, `Amber`, `Jade`, `Cobalt`, `Mono`), and Alabaster Light / Obsidian Dark / System themes.
 
@@ -42,21 +40,22 @@
 
 | Category | Capabilities |
 | :--- | :--- |
-| **Parallel `omp` Agent Tabs** | Run multiple concurrent `omp --mode rpc-ui` sessions (`⌘T`) across repositories or isolated **Git Worktrees** (**Worktree** under the prompt) with live streaming indicators, tool call diffs, thinking timers, and per-turn **Checkpoints & Rewind**. |
+| **Parallel Agent Tabs** | Run multiple concurrent sessions (`⌘T`) across repositories or isolated **Git Worktrees** (**Worktree** under the prompt) with live streaming indicators, tool call diffs, thinking timers, and per-turn **Checkpoints & Rewind**. |
 | **Multi-Provider OAuth & Local LLMs** | Auto-detects installed & signed-in agents on your machine. Use **Claude Pro/Max**, **OpenAI Codex / ChatGPT**, **Google AI Ultra**, **Antigravity CLI (`agy`)**, **GitHub Copilot**, and **Local LLMs** (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**, custom OpenAI-compatible servers) **simultaneously** — switch models mid-chat or assign `--smol`, `--slow`, and `--plan` roles. |
 | **VS Code–Grade Git Source Control** | Built-in **Git Inspector (`⌘I`)** with Staged vs. Unstaged diffs, per-file & batch Stage/Unstage/Discard, Branch Switcher & Creator, Pull/Push, Stash/Pop, Commit Box (`⌘Enter`) + AI Commit (`/commit`), Recent Commit History diffs, and **Unified / Side-by-Side Split Diff** views. |
 | **Native `sangi://shell` Terminal** | Cross-platform Rust `portable-pty` + `xterm.js` multi-tab terminal drawer (`⌘J`) with curated Obsidian & Ember ANSI palettes, live in-place font/cursor customization (never kills your running shell), and one-click **Send to Sangi** to pipe terminal errors straight to the agent. |
-| **Safety & Permission Modes** | Cycle **`Ask` → `Plan` → `Auto-edits` → `Bypass`** (`⇧Tab`) to decide what runs without asking: `Ask` confirms every tool that needs approval, `Plan` uses `omp`'s native plan mode, and `Auto-edits` accepts file edits inside the workspace only. Includes image paste/drag-and-drop (`⌘V`), `@file` fuzzy mentions, `/` live `omp` slash commands, `!bash` inline execution, and `⌥Enter` follow-up queuing. |
-| **Model Picker** | Search every model your providers offer, with recent models first, provider groups, context windows, and `omp` role tags. Star a model to start new sessions on it. |
+| **Safety & Permission Modes** | Cycle **`Ask` → `Plan` → `Auto-edits` → `Bypass`** (`⇧Tab`) to decide what runs without asking: `Ask` confirms every tool that needs approval, `Plan` uses the engine's native plan mode, and `Auto-edits` accepts file edits inside the workspace only. Includes image paste/drag-and-drop (`⌘V`), `@file` fuzzy mentions, `/` live slash commands, `!bash` inline execution, and `⌥Enter` follow-up queuing. |
+| **Model Picker** | Search every model your providers offer, with recent models first, provider groups, context windows, and role tags. Star a model to start new sessions on it. |
 | **Resizable Layout** | Drag the edges of the sidebar, inspector, and terminal, zoom the whole interface (`⌘+` / `⌘-`), and choose the chat width. Your layout is remembered. |
 | **Board & Model Comparison** | See all sessions by status (`⌘⇧O`) and answer their requests in one place. Run one task on up to four models in separate **Git Worktrees**, compare changes and cost, then review, merge, or discard each one. Warns when two sessions change the same file. |
 | **Live Flow Designer** | Draw a plan as connected steps, give each to an agent or a model, choose who leads, and watch the agents work through it in real time. Drag, zoom, message or stop any agent, and add steps while it runs. |
 | **Limits & Alerts** | Cap what a session may spend and how many agents run at once, and get notified when a background session finishes or needs you. |
 | **Agent Teams** | Any model leads, and hands work to a **Team** you set up: Claude writes the code while Codex reviews it and another agent checks a video, all at once. Every agent has its own live chat: read it, write to it, or stop it, and see its model, tokens, and cost. |
-| **Agents in Their Own Programs** | Agents on Antigravity models run in Google's `agy`. When `omp` cannot run another agent, the lead can start it in its provider's own CLI instead (`codex` or `claude`, when installed and signed in). They look and work like every other agent: live chat, messages, approvals, stop, and a label that says where they run. |
-| **Projects & Memory** | Pick the folder, branch, and **Worktree** right under the prompt. Each project keeps its own instructions and an optional memory that omp gives to every new session, worktrees included, and that you can edit. |
+| **Agents in Their Own Programs** | Agents on Antigravity models run in Google's `agy`. When Sangi cannot run another agent itself, the lead can start it in its provider's own CLI instead (`codex` or `claude`, when installed and signed in). They look and work like every other agent: live chat, messages, approvals, stop, and a label that says where they run. |
+| **Projects & Memory** | Pick the folder, branch, and **Worktree** right under the prompt. Each project keeps its own instructions and an optional memory that every new session gets, worktrees included, and that you can edit. |
 | **Session Folders & Workspaces** | Group threads into folders by dragging them, and let one session work in several folders at once. |
-| **In-App Updates** | Shows when a new version of Sangi-omp or the `omp` CLI is available, with an **Update** button for each. |
+| **In-App Updates** | Shows when Sangi needs an update and installs it with one click, engine included. |
+| **Built-in Browser** (Windows) | A real browser in a pane beside the chat (`⌘⇧B`): tabs, page zoom, phone and tablet sizes, developer tools, and its own saved sign-ins. Agents can open pages, read, click, type, take screenshots, and read the console and network. They ask you once per site, never for a project on this computer, and you can take over at any moment. Point at anything on a page to show it to the agent. |
 | **MCP, Skills & Rules Manager** | Unified **Settings (`⌘,`)** with project/user/Claude MCP server CRUD & `/mcp reload`, inline `AGENTS.md` & `CLAUDE.md` editor, `SKILL.md` browser & generator, reusable prompt workflows, and session import (`--from-claude`, `--from-codex`, `--from-agy`). |
 
 ---
@@ -94,7 +93,7 @@ flowchart LR
 ## 📦 Download & Install
 
 ### One-Line Auto-Installer (Recommended)
-Automatically checks for **Oh My Pi (`omp`)** first — skips it if already installed, or installs a compatible `omp` CLI automatically before installing **Sangi-omp**:
+Installs **Sangi** and, if it is not there yet, the engine it runs on:
 
 **macOS & Linux**
 ```bash
@@ -107,27 +106,29 @@ irm https://raw.githubusercontent.com/zimkk/sangi-omp/main/scripts/install.ps1 |
 ```
 
 ### Direct Native Installers
-Or grab the prebuilt installer directly from **[GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest)** — if `omp` isn't installed yet on first launch, Sangi-omp's built-in setup screen automatically downloads and configures a compatible `omp` CLI for you:
+Or grab the prebuilt installer directly from **[GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest)** — on first launch Sangi sets up the engine for you:
 
 | Platform | Installer |
 | :--- | :--- |
 | **macOS (Apple Silicon M1–M5)** | `Sangi-omp_*_aarch64.dmg` |
 | **macOS (Intel)** | `Sangi-omp_*_x64.dmg` |
-| **Windows (x64)** | `Sangi-omp_*_x64_en-US.msi` / `*-setup.exe` |
-| **Linux (x64)** | `Sangi-omp_*.AppImage` / `.deb` |
+| **Windows (x64)** | `Sangi_*_x64_en-US.msi` / `*-setup.exe` |
+| **Linux (x64)** | `Sangi_*.AppImage` / `.deb` |
 
 > **macOS unsigned app note:** If you download the `.dmg` manually and Gatekeeper warns about an unidentified developer, run `xattr -cr /Applications/Sangi-omp.app` once after dragging it to `/Applications` (the one-line installer handles this automatically).
 
 ### Updating
 
-Sangi-omp checks for new versions of itself and the `omp` CLI at startup and every six hours. When one is available, an **Update available** card appears in the sidebar; nothing is installed until you choose **Update**. Open **Settings → Updates** to check on demand or turn automatic checks off.
+Sangi checks for updates at startup and every six hours. When there is one, a **Sangi needs an update** card appears in the sidebar; nothing is installed until you choose **Update**. Open **Settings → Updates** to check on demand or turn automatic checks off.
 
-- **`omp` CLI:** updated with its own `omp update`.
-- **Windows:** downloads and opens the new installer, and closes Sangi-omp.
+- **The engine:** updated in place, without closing Sangi.
+- **Windows:** downloads and opens the new installer, and closes Sangi.
 - **macOS (in `/Applications`) and Linux AppImage:** installs the new version, then offers a restart.
 - **Linux `.deb` / `.rpm`:** download the new package from [GitHub Releases](https://github.com/zimkk/sangi-omp/releases/latest).
 
-> Version 0.1.1 and earlier have no updater, so install 0.2.0 once using any method above.
+> Up to version 0.3 the app was called Sangi-omp. The update replaces it and keeps your settings and sessions. On Windows, pin Sangi to the taskbar again if you had it pinned.
+>
+> Version 0.1.1 and earlier have no updater, so install the latest version once using any method above.
 
 ---
 
@@ -161,13 +162,13 @@ bun run tauri:build
 ### Run Unit & Live `omp` Integration Tests
 
 ```bash
-# TypeScript frontend tests (181 tests)
+# TypeScript frontend tests
 bun test
 
 # Typecheck + production bundle
 bun run build
 
-# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test (50 tests)
+# Rust backend unit tests + live `omp --mode rpc-ui` roundtrip test
 cargo test --lib --manifest-path src-tauri/Cargo.toml
 ```
 
@@ -197,11 +198,12 @@ Open **Settings (`⌘,`) → Accounts & Models** to auto-detect your installed a
 | `⌘K` | Global Command Palette (actions, workspaces, sessions, `/commands`, `@files`, models) |
 | `⌘,` | Open Settings |
 | `⌘M` | Open Accounts & Models |
-| `⌘T` / `⌘W` | New parallel `omp` tab / Close active tab |
+| `⌘T` / `⌘W` | New parallel tab / Close active tab |
 | `⌘N` | Fresh session in active tab |
 | `⌘B` | Toggle left sidebar |
 | `⌘⇧O` | Open the board of all sessions, or go back to chat |
 | `⌘I` | Toggle right inspector (Git Changes, Plan & Artifacts, Files, Agents, Session & RPC Log) |
+| `⌘⇧B` | Open or close the browser |
 | `⌘J` | Toggle integrated `sangi://shell` terminal |
 | `⌘+` / `⌘-` / `⌘0` | Zoom the interface in / out / reset |
 | `⇧Tab` | Cycle permission mode (`Ask` → `Plan` → `Auto-edits` → `Bypass`) |

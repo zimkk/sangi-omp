@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, Circle, Loader2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { startProblem } from "../lib/startProblems";
 import { detectInstalledAgents } from "../lib/tauri";
+import { sessionActivity } from "../lib/activity";
+import { ActivityLine, WorkedFor, WorkingMark } from "./Activity";
 import { ChatEntries } from "./ChatEntries";
 import { ExtensionUiCard } from "./ExtensionUiCard";
 import { SangiVoxelLogo } from "./SangiLogo";
@@ -29,7 +31,7 @@ export function MessageStream({ started }: { started: boolean }) {
     pendingUiRequests,
     respondToUiRequest,
     todoPhases,
-    ompState,
+    activeTab,
     connectionStatus,
     connectionError,
     sendPrompt,
@@ -41,15 +43,7 @@ export function MessageStream({ started }: { started: boolean }) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
-  // The run is going but no reply or tool shows it yet
-  const last = entries[entries.length - 1];
-  const isWaiting =
-    Boolean(ompState.isStreaming) &&
-    pendingUiRequests.length === 0 &&
-    !(
-      last?.kind === "assistant" &&
-      (last.isStreaming || last.toolCalls.some((tc) => tc.status === "running"))
-    );
+  const activity = sessionActivity(activeTab);
   const problem = startProblem(connectionError ?? "");
   const [detectedLocalAgents, setDetectedLocalAgents] = useState<DetectedAgentInfo[]>([]);
 
@@ -78,7 +72,7 @@ export function MessageStream({ started }: { started: boolean }) {
   useEffect(() => {
     const el = scrollRef.current;
     if (el && followRef.current) el.scrollTop = el.scrollHeight;
-  }, [entries, pendingUiRequests, isWaiting]);
+  }, [entries, pendingUiRequests, activity]);
 
   const flatTodos = todoPhases.flatMap((phase) =>
     (phase.tasks ?? []).map((t) => ({
@@ -104,11 +98,7 @@ export function MessageStream({ started }: { started: boolean }) {
                 {t.status === "completed" ? (
                   <CheckCircle2 className="h-3 w-3 text-[var(--status-green)]" strokeWidth={1.75} />
                 ) : t.status === "in_progress" ? (
-                  <Loader2
-                    className="h-3 w-3 animate-spin"
-                    style={{ color: "var(--brand)" }}
-                    strokeWidth={1.75}
-                  />
+                  <WorkingMark className="h-2.5 w-2.5" />
                 ) : (
                   <Circle className="h-3 w-3 text-[var(--text-muted)]" strokeWidth={1.75} />
                 )}
@@ -131,9 +121,12 @@ export function MessageStream({ started }: { started: boolean }) {
       >
         <div className="mx-auto max-w-[var(--chat-width,760px)]">
           {!started ? (
-            /* Sangi-omp branded serene empty state */
+            /* Sangi branded serene empty state */
             <div className="flex flex-col items-center text-center">
-              <SangiVoxelLogo className="mb-3.5 h-12 w-12" animated />
+              <SangiVoxelLogo className="mb-3.5 h-12 w-12"
+                animated
+                working={connectionStatus === "connecting"}
+              />
 
               <h1 className="text-[22px] font-medium tracking-[-0.03em] text-[var(--text-primary)]">
                 What are we building,{" "}
@@ -193,11 +186,15 @@ export function MessageStream({ started }: { started: boolean }) {
             <div className={settings.messageDensity === "compact" ? "space-y-3" : "space-y-5"}>
               <ChatEntries entries={entries} onRewind={(id) => void rewindToCheckpoint(id)} />
 
-              {isWaiting && (
-                <div className="flex items-center gap-2 py-1 pl-0.5 text-body text-[var(--text-muted)]">
-                  <SangiVoxelLogo className="h-4 w-4" animated />
-                  <span>Working…</span>
-                </div>
+              {activity ? (
+                <ActivityLine
+                  label={activity}
+                  since={activeTab.workingSince}
+                  hint={activeTab.ompState.isStreaming ? "Esc to stop" : undefined}
+                />
+              ) : (
+                (activeTab.workedFor ?? 0) >= 3000 &&
+                pendingUiRequests.length === 0 && <WorkedFor ms={activeTab.workedFor!} />
               )}
 
               {connectionStatus === "error" && connectionError && (

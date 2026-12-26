@@ -31,7 +31,8 @@ import {
   subscribeOmpEvents,
   writeWorkspaceFile,
 } from "../lib/tauri";
-import { parseExtraEnv } from "../lib/format";
+import { inSangi, parseExtraEnv } from "../lib/format";
+import { clockRun } from "../lib/activity";
 import { attemptBranch, isBusy, samePath } from "../lib/orchestration";
 import { parseProjects, patchProject, projectKey, type ProjectSettings } from "../lib/projects";
 import {
@@ -49,6 +50,9 @@ import { lastWords, refusesPreset, type PrintedLine } from "../lib/startProblems
 import { parseReport } from "../lib/localAgents";
 import { agentModels, type LocalProgram } from "../lib/localTools";
 import { useLocalAgents } from "./useLocalAgents";
+import { useBrowser, type BrowserStore } from "./useBrowser";
+import { splitPicked } from "../lib/browser";
+import { BROWSER_TOOLS, isBrowserTool } from "../lib/browserTools";
 import { modelSelector } from "../lib/modelPicker";
 import {
   autoApprovalValue,
@@ -206,7 +210,7 @@ function notice(text: string, level: "info" | "warn" | "error"): ChatEntry {
   return { id: makeId("n"), kind: "system_notice", text, level, timestamp: Date.now() };
 }
 
-const PRESET_NOTICE = "omp could not use the model preset ";
+const PRESET_NOTICE = "Sangi could not use the model preset ";
 const isPresetNotice = (e: ChatEntry) =>
   e.kind === "system_notice" && e.text.startsWith(PRESET_NOTICE);
 
@@ -321,6 +325,7 @@ export interface AppContextValue {
   setInspectorTab: React.Dispatch<React.SetStateAction<InspectorTab>>;
   terminalOpen: boolean;
   setTerminalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  browser: BrowserStore;
   /** What fills the space between the sidebar and the inspector. */
   mainView: MainView;
   setMainView: React.Dispatch<React.SetStateAction<MainView>>;
@@ -562,7 +567,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [composerImages, setComposerImages] = useState<ImageAttachment[]>([]);
   const [terminalFolder, setTerminalFolder] = useState<string | null>(null);
   const [projects, setProjects] = useState(() => parseProjects(localStorage.getItem(STORAGE_PROJECTS)));
-  const [mainView, setMainView] = useState<MainView>("chat");
+  const [mainView, setView] = useState<MainView>("chat");
+  const leaveWide = useRef(() => {});
+  /** Whatever is asked for is shown, also when the browser had taken its room. */
+  const setMainView = useCallback((next: React.SetStateAction<MainView>) => {
+    leaveWide.current();
+    setView(next);
+  }, []);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -622,7 +633,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateTab = useCallback((tabId: string, updater: (t: SessionTab) => SessionTab) => {
-    setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
+    setTabs((prev) =>
+      prev.map((t) => (t.id === tabId ? clockRun(t, updater(t), Date.now()) : t))
+    );
   }, []);
 
   const addNotice = useCallback(
@@ -717,7 +730,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           timeoutMs > 0
             ? setTimeout(() => {
                 pendingRpc.current.delete(id);
-                reject(new Error(`omp did not answer ${String(payload.type)} in time`));
+                reject(new Error(`Sangi did not answer ${String(payload.type)} in time`));
               }, timeoutMs)
             : undefined;
         pendingRpc.current.set(id, {
@@ -741,7 +754,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [sendRawRpc]
   );
 
-  const local = useLocalAgents({ tabsRef, settingsRef, updateTab, addNotice, requestRpc, sendRawRpc });
+  const {
+    browser,
+    supportedRef: browserSupported,
+    runTool: runBrowserTool,
+    answerAsk: answerSite,
+    allowAll: allowSites,
+    dropTab: closePagesOf,
+    onKey: onPageKey,
+    wantsPane,
+  } = useBrowser({ tabsRef, settingsRef, updateTab, updateSettings: (next) => updateSettings(next) });
+  const setBrowserOpen = browser.setOpen;
+  const browserRef = useRef(browser);
+  browserRef.current = browser;
+  leaveWide.current = () => browser.setWide(false);
+  /** The browser asks for sites itself, but only while its tools are the app's. */
+  const asksItself = useCallback(
+    (tool: string) =>
+      browserSupported.current && settingsRef.current.browserTools && isBrowserTool(tool),
+    [browserSupported]
+  );
+
+  const local = useLocalAgents({
+    tabsRef,
+    settingsRef,
+    updateTab,
+    addNotice,
+    requestRpc,
+    sendRawRpc,
+    browserTools: () =>
+      browserSupported.current && settingsRef.current.browserTools ? BROWSER_TOOLS : [],
+    runBrowserTool,
+  });
   const {
     agents: localAgents,
     cancelCall,
@@ -750,8 +794,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     reportRead,
     takeBack,
     transcript: localTranscript,
+    updateTools,
     usablePrograms,
   } = local;
+
+  useEffect(updateTools, [browser.supported, settings.browserTools, updateTools]);
 
   // A program is told its permissions when it starts, so a stricter mode has to reach it here
   const modes = tabs.map((t) => `${t.id}:${t.permissionMode}`).join();
@@ -1038,7 +1085,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const isCurrent = () => boots.current.get(tabId) === boot;
       if (opts?.firstPrompt) firstPrompts.current.set(tabId, opts.firstPrompt);
       else firstPrompts.current.delete(tabId);
-      rejectPendingRpc(tabId, "omp was restarted");
+      rejectPendingRpc(tabId, "Sangi was restarted");
       localAgents.dropTab(tabId);
       const team = settingsRef.current.team;
       updateTab(tabId, (t) => ({
@@ -1331,7 +1378,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (type === "available_commands_update" && Array.isArray(ev.commands)) {
           updateTab(tabId, (t) => ({
             ...t,
-            availableCommands: ev.commands as SlashCommand[],
+            availableCommands: (ev.commands as SlashCommand[]).map((c) => ({
+              ...c,
+              description: inSangi(c.description ?? ""),
+            })),
           }));
           return;
         }
@@ -1757,11 +1807,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           if (method === "open_url") {
             const url = String(ev.launchUrl ?? ev.url ?? "");
-            if (url) addNotice(tabId, `omp asks you to open ${url}`, "info");
+            if (url) addNotice(tabId, `Sangi asks you to open ${url}`, "info");
             return;
           }
 
-          const autoValue = autoApprovalValue(tabSnapshot.permissionMode, ev, tabSnapshot.cwd);
+          const autoValue = autoApprovalValue(
+            tabSnapshot.permissionMode,
+            ev,
+            tabSnapshot.cwd,
+            asksItself
+          );
           if (autoValue !== null) {
             void sendRawRpc(tabId, { type: "extension_ui_response", id, value: autoValue });
             return;
@@ -1821,7 +1876,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           void bootTabOmp(tabId, cwd, { ...boot.opts, refusedPreset: boot.preset });
           return;
         }
-        rejectPendingRpc(tabId, "omp exited");
+        rejectPendingRpc(tabId, "The session ended");
         localAgents.dropTab(tabId);
         // Only sent when omp ended by itself: a session the app stops is not reported
         const code = exitEnv.code === null || exitEnv.code === undefined ? "" : ` (code ${exitEnv.code})`;
@@ -1829,8 +1884,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...disconnected(t),
           connectionStatus: "error",
           connectionError: why
-            ? `omp stopped by itself${code}: ${why}`
-            : (t.connectionError ?? `omp stopped by itself${code}.`),
+            ? `Sangi stopped by itself${code}: ${why}`
+            : (t.connectionError ?? `Sangi stopped by itself${code}.`),
         }));
       }
     ).then((fn) => {
@@ -2005,6 +2060,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       rejectPendingRpc(tabId, "The tab was closed");
       localAgents.dropTab(tabId);
+      closePagesOf(tabId);
       closedTabs.current.add(tabId);
       boots.current.delete(tabId);
       if (openAgentRef.current?.tabId === tabId) {
@@ -2028,7 +2084,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       modeBeforePlan.current.delete(tabId);
       if (replacement) await bootTabOmp(replacement.id, replacement.cwd);
     },
-    [bootTabOmp, localAgents, rejectPendingRpc]
+    [bootTabOmp, closePagesOf, localAgents, rejectPendingRpc]
   );
 
   const startTask = useCallback(
@@ -2098,7 +2154,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await removeWorktree(tab.cwd, force);
       } catch (err) {
         for (const { id } of mine) {
-          rejectPendingRpc(id, "omp was stopped");
+          rejectPendingRpc(id, "The session was stopped");
           updateTab(id, disconnected);
         }
         throw err;
@@ -2132,6 +2188,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         permissionMode: mode,
         pendingUiRequests: t.pendingUiRequests.filter((r) => !answers.has(r.id)),
       }));
+      if (mode === "yolo") allowSites(tabId);
       if (cur.connectionStatus !== "ready") return;
       for (const [id, value] of answers) {
         if (localAgents.answer(id, value === "Approve")) continue;
@@ -2141,7 +2198,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         void setOmpPlanMode(tabId, mode === "plan");
       }
     },
-    [localAgents, sendRawRpc, setOmpPlanMode, updateTab]
+    [allowSites, localAgents, sendRawRpc, setOmpPlanMode, updateTab]
   );
 
   const cyclePermissionMode = useCallback(() => {
@@ -2163,9 +2220,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mainViewRef.current === "chat" &&
       !agentShown() &&
       (isComposer(target) || target === document.body);
+    /** In the browser these are about pages, as in any other. */
+    const pageKey = async (key: string) => {
+      const tabId = activeTabIdRef.current;
+      const shownPage = browserRef.current.shown[tabId];
+      if (key === "w") {
+        if (!shownPage) return setBrowserOpen(false);
+        await browserRef.current.closePage(shownPage);
+        const next = browserRef.current.shown[tabId];
+        if (next) return browserRef.current.step(next, "focus");
+      } else if (key === "t") browserRef.current.showPage(tabId, "");
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLInputElement>("[data-address-bar]")?.focus()
+      );
+    };
+    const isPageKey = (key: string, shiftKey: boolean) => !shiftKey && /^[wtl]$/.test(key);
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const mod = e.metaKey || e.ctrlKey;
+      // Loading the window again would lose what is open in it
+      if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) {
+        if (!(e.target as HTMLElement | null)?.closest?.(".xterm")) e.preventDefault();
+        return;
+      }
+      if (
+        mod &&
+        isPageKey(e.key.toLowerCase(), e.shiftKey) &&
+        (e.target as HTMLElement | null)?.closest?.('section[aria-label="Browser"]')
+      ) {
+        e.preventDefault();
+        void pageKey(e.key.toLowerCase()).catch(() => {});
+        return;
+      }
       // Ctrl+W, Ctrl+K, Esc… belong to the shell while the terminal has focus
       if (
         !e.metaKey &&
@@ -2187,6 +2273,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (mod && e.key.toLowerCase() === "w") {
         e.preventDefault();
         void closeTab(activeTabIdRef.current);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        if (browserSupported.current) setBrowserOpen((v) => !v);
       } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
@@ -2212,6 +2301,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCommandPaletteOpen(false);
         } else if (settingsOpen) {
           setSettingsOpen(false);
+        } else if (browserRef.current.picking) {
+          e.preventDefault();
+          browserRef.current.stopPicking();
         } else if (mainViewRef.current === "chat" && agentShown()) {
           e.preventDefault();
           showAgent(activeTabIdRef.current, null);
@@ -2225,17 +2317,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
     window.addEventListener("keydown", handler);
+    // The same shortcuts, pressed while a page of the browser has the keyboard
+    onPageKey.current = async (key, shiftKey) => {
+      if (key === "n") return;
+      // All but the panels beside the page go on in the app, which then needs the keyboard
+      if (shiftKey || !/^[bi]$/.test(key)) {
+        const shownPage = browserRef.current.shown[activeTabIdRef.current] ?? "";
+        await browserRef.current.step(shownPage, "leave").catch(() => {});
+      }
+      if (isPageKey(key, shiftKey)) return pageKey(key).catch(() => {});
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: true, cancelable: true })
+      );
+    };
     return () => window.removeEventListener("keydown", handler);
   }, [
+    browserSupported,
     closeTab,
     commandPaletteOpen,
     cyclePermissionMode,
     localAgents,
+    onPageKey,
     openNewTab,
     sendRawRpc,
+    setBrowserOpen,
     settingsOpen,
     showAgent,
   ]);
+
+  wantsPane.current = (tabId) => {
+    if (tabId !== activeTabIdRef.current || mainViewRef.current !== "chat") return false;
+    setBrowserOpen(true);
+    return true;
+  };
 
   const updateSettings = useCallback((next: AppSettings) => {
     // At once, for a reconnect in the same click
@@ -2541,7 +2655,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         message: trimmed,
         ...(images && images.length > 0
           ? {
-              images: images.map((img) => ({
+              images: images.filter((img) => img.base64).map((img) => ({
                 type: "image",
                 mimeType: img.mimeType,
                 data: img.base64,
@@ -2566,13 +2680,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const isCommand = trimmed.startsWith("/");
       show({
-        images: images?.map((img) => ({ name: img.name, dataUrl: img.dataUrl })),
+        images: images?.filter((img) => img.base64).map((img) => ({ name: img.name, dataUrl: img.dataUrl })),
         checkpointId: makeId("cp"),
         awaitingEcho: true,
       });
       updateTab(tabId, (t) => ({
         ...t,
-        title: !isCommand && t.title === "New session" ? trimmed.slice(0, 64) || t.title : t.title,
+        title: !isCommand && t.title === "New session"
+            ? splitPicked(trimmed).text.slice(0, 64) || t.title
+            : t.title,
         ompState: { ...t.ompState, isStreaming: isCommand ? t.ompState.isStreaming : true },
       }));
 
@@ -2822,6 +2938,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const tabId =
         tabsRef.current.find((t) => t.pendingUiRequests.some((r) => r.id === id))?.id ??
         activeTabIdRef.current;
+      if (answerSite(id, String(response.value ?? ""))) return;
       if (!localAgents.answer(id, response.value === "Approve")) {
         await sendRawRpc(tabId, {
           type: "extension_ui_response",
@@ -2835,7 +2952,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }));
       scheduleSync(tabId);
     },
-    [localAgents, scheduleSync, sendRawRpc, updateTab]
+    [answerSite, localAgents, scheduleSync, sendRawRpc, updateTab]
   );
 
   const rewound = useRef("");
@@ -2854,7 +2971,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           messages: Array<{ entryId: string; text: string }>;
         }>(tabId, { type: "get_branch_messages" });
         const entryId = findBranchEntry(sent.map((e) => e.text), index, messages);
-        if (!entryId) throw new Error("omp no longer has this message");
+        if (!entryId) throw new Error("Sangi no longer has this message");
 
         // omp continues in a new session that ends just before the message
         const result = await requestRpc<{ text?: string; cancelled?: boolean }>(tabId, {
@@ -2872,6 +2989,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           subagents: [],
           awaitingAgents: false,
         }));
+        // How long the run took that is no longer there
+        updateTab(tabId, (t) => ({ ...t, workedFor: undefined }));
         const text = sent[index].text;
         const { current: last } = rewound;
         rewound.current = text;
@@ -2923,7 +3042,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const report = parseReport(e.text);
         lines.push(report ? `## ${report.agentId}\n\n${report.report}\n` : `## User\n\n${e.text}\n`);
       } else if (e.kind === "assistant") {
-        lines.push(`## Sangi-omp\n`);
+        lines.push(`## Sangi\n`);
         if (e.thinking) {
           lines.push(`<details><summary>Thinking</summary>\n\n${e.thinking}\n\n</details>\n`);
         }
@@ -3006,6 +3125,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setInspectorTab,
         terminalOpen,
         setTerminalOpen,
+        browser,
         settingsOpen,
         setSettingsOpen,
         settingsSection,

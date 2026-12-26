@@ -9,6 +9,8 @@ import {
 } from "@tauri-apps/plugin-notification";
 import type { LocalEvent, LocalStartOptions } from "./localAgents";
 import type { LocalProgram } from "./localTools";
+import type { Rect } from "./browser";
+import type { BrowserLogs } from "./browserTools";
 import type { PastAgent } from "./subagents";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -51,7 +53,7 @@ export async function ompDetect(customPath?: string): Promise<OmpDetectResult> {
       compatible: false,
       minVersion: "19.0.0",
       recommendedVersion: "19.4.11",
-      error: "Running in browser preview mode. Launch via `bun run tauri:dev` for live Rust + omp runtime.",
+      error: "Running in browser preview mode. Launch via `bun run tauri:dev` for the live runtime.",
     };
   }
   return invoke<OmpDetectResult>("omp_detect", {
@@ -64,7 +66,7 @@ export async function ompInstallCli(
   targetVersion?: string
 ): Promise<OmpDetectResult> {
   if (!isTauriRuntime()) {
-    throw new Error("Tauri desktop runtime is required to install omp automatically.");
+    throw new Error("Tauri desktop runtime is required to install the engine.");
   }
   return invoke<OmpDetectResult>("omp_install_cli", {
     force,
@@ -81,7 +83,7 @@ export async function ompUpdate(customPath?: string): Promise<OmpDetectResult> {
   return invoke("omp_update", { customPath: customPath?.trim() || null });
 }
 
-/** Installs the latest Sangi-omp. `mustQuit` means the app has to close for that to finish. */
+/** Installs the latest Sangi. `mustQuit` means the app has to close for that to finish. */
 export async function appUpdate(): Promise<{ mustQuit: boolean }> {
   return invoke("app_update");
 }
@@ -109,7 +111,7 @@ export async function subscribeOmpInstallLogs(
 
 export async function ompStartSession(options: OmpStartOptions): Promise<OmpDetectResult> {
   if (!isTauriRuntime()) {
-    throw new Error("Tauri Rust runtime is required to spawn omp --mode rpc-ui.");
+    throw new Error("Tauri Rust runtime is required to start a session.");
   }
   return invoke<OmpDetectResult>("omp_start_session", { options });
 }
@@ -495,7 +497,7 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   const selected = await openDialog({
     directory: true,
     multiple: false,
-    title: "Select workspace folder for Sangi-omp",
+    title: "Select workspace folder for Sangi",
   });
   if (typeof selected === "string" && selected.trim()) {
     return selected;
@@ -659,3 +661,49 @@ export async function setWebviewZoom(scale: number): Promise<void> {
   if (!isTauriRuntime()) return;
   await getCurrentWebview().setZoom(scale);
 }
+
+/** What happens in a page of the browser pane. */
+export interface BrowserEvent {
+  page: string;
+  kind: string;
+  data: Record<string, unknown> | string | null;
+}
+
+export async function browserSupported(): Promise<boolean> {
+  return isTauriRuntime() && invoke<boolean>("browser_supported");
+}
+
+export async function subscribeBrowser(onEvent: (event: BrowserEvent) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<BrowserEvent>("browser-event", (e) => onEvent(e.payload));
+}
+
+/** Places are given in the window's own pixels. */
+const physical = (rect: Rect | null) => {
+  if (!rect) return null;
+  const at = (v: number) => Math.round(v * window.devicePixelRatio);
+  const [x, y] = [at(rect.x), at(rect.y)];
+  return { x, y, width: Math.max(0, at(rect.x + rect.width) - x), height: Math.max(0, at(rect.y + rect.height) - y) };
+};
+
+export const browserOpen = (page: string, url: string, rect: Rect | null, byAgent: boolean) =>
+  invoke<void>("browser_open", { page, url, bounds: physical(rect), byAgent });
+export const browserClose = (page: string) => invoke<void>("browser_close", { page });
+/** Without a place, or hidden, the page goes on out of sight. */
+export const browserPlace = (page: string, rect: Rect | null, hidden = false) =>
+  invoke<void>("browser_place", { page, bounds: physical(rect), hidden });
+export const browserZoom = (page: string, factor: number) =>
+  invoke<void>("browser_zoom", { page, factor });
+export const browserGo = (page: string, url: string) => invoke<void>("browser_go", { page, url });
+export const browserStep = (
+  page: string,
+  action: "back" | "forward" | "reload" | "stop" | "focus" | "leave" | "devtools"
+) => invoke<void>("browser_step", { page, action });
+export const browserAgentActive = (page: string, active: boolean) =>
+  invoke<void>("browser_agent", { page, active });
+export const browserCdp = <T>(page: string, method: string, params: Record<string, unknown> = {}) =>
+  invoke<T>("browser_cdp", { page, method, params });
+export const browserLogs = (page: string) => invoke<BrowserLogs>("browser_logs", { page });
+export const browserClear = () => invoke<void>("browser_clear");
+/** Addresses on this computer where something that serves pages is running. */
+export const browserLocalServers = () => invoke<string[]>("browser_local_servers");

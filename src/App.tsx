@@ -6,6 +6,7 @@ import { MessageStream } from "./components/MessageStream";
 import { AgentChat } from "./components/AgentChat";
 import { AgentStrip } from "./components/AgentStrip";
 import { Composer } from "./components/Composer";
+import { BrowserPane } from "./components/BrowserPane";
 import { InspectorDrawer } from "./components/InspectorDrawer";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 import { SettingsModal } from "./components/SettingsModal";
@@ -31,12 +32,21 @@ function WorkspaceShell() {
     activeTab,
     openAgent,
     settings,
+    browser,
   } = useApp();
   const agent =
     openAgent?.tabId === activeTab.id
       ? activeTab.subagents.find((a) => a.id === openAgent.agentId)
       : undefined;
   const started = activeTab.entries.length > 0 || activeTab.pendingUiRequests.length > 0;
+
+  // Questions of the agent are answered in the chat, so they bring it back
+  const waiting = activeTab.pendingUiRequests.length > 0;
+  const { setWide } = browser;
+  useEffect(() => {
+    if (waiting) setWide(false);
+  }, [setWide, waiting]);
+  const browserOnly = browser.open && browser.wide && !waiting;
 
   useAlerts();
 
@@ -64,7 +74,9 @@ function WorkspaceShell() {
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+              className={`min-w-0 flex-1 flex-col overflow-hidden ${browserOnly ? "hidden" : "flex"}`}
+            >
               {mainView === "chat" && agent ? (
                 <AgentChat key={`${activeTab.id}/${agent.id}`} tab={activeTab} agent={agent} />
               ) : mainView === "chat" ? (
@@ -86,6 +98,12 @@ function WorkspaceShell() {
                 <OrchestratorView />
               )}
             </div>
+
+            {browser.open && (
+              <ResizablePanel panel="browser" fill={browserOnly} onCollapse={() => browser.setOpen(false)}>
+                <BrowserPane />
+              </ResizablePanel>
+            )}
 
             {inspectorOpen && (
               <ResizablePanel panel="inspector">

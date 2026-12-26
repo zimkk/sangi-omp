@@ -10,7 +10,7 @@ import { MarkdownView } from "./MarkdownView";
 import type { ExtensionUiRequest } from "../types/omp";
 
 const CARD =
-  "my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm";
+  "sangi-rise my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm";
 const PRIMARY_BUTTON =
   "inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50";
 const SECONDARY_BUTTON =
@@ -118,6 +118,13 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
             {message}
           </p>
         )}
+        {typeof request.raw.browserSite === "string" && (
+          <p className="text-body leading-relaxed text-[var(--text-secondary)]">
+            {request.raw.browserSite.startsWith("file:")
+              ? "This file is outside of the project."
+              : "It can read this site and click and type on it, signed in wherever you are signed in inside Sangi's browser."}
+          </p>
+        )}
         {body &&
           agents.length === 0 &&
           !message &&
@@ -189,7 +196,7 @@ function QuestionsCard({ request, submitting, onSubmit }: CardProps) {
     <div className={CARD}>
       <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5 text-body font-medium text-[var(--text-primary)]">
         <MessageCircleQuestion className="h-4 w-4 shrink-0" style={{ color: "var(--brand)" }} />
-        {request.title || "omp has a question"}
+        {request.title || "Sangi has a question"}
       </div>
       <div className="space-y-4 p-4">
         {questions.map((q) => (
@@ -301,7 +308,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
             <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--status-amber)]" />
           )}
           <span className="text-body font-medium whitespace-pre-wrap text-[var(--text-primary)]">
-            {request.title || (isQuestion ? "omp has a question" : "Confirm")}
+            {request.title || (isQuestion ? "Sangi has a question" : "Confirm")}
           </span>
         </div>
       </div>
