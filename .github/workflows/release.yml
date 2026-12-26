@@ -71,11 +71,13 @@ jobs:
             - **macOS (Apple Silicon M1–M5)**: `Sangi-omp___VERSION___aarch64.dmg`
             - **macOS (Intel)**: `Sangi-omp___VERSION___x64.dmg`
             - **Windows (x64)**: `Sangi___VERSION___x64_en-US.msi` or `Sangi___VERSION___x64-setup.exe`
-            - **Linux (x64)**: `.AppImage` or `.deb`
+            - **Linux (x64)**: `.AppImage`, `.deb`, or `.rpm`
 
             > **macOS note (unsigned open-source build):** If macOS says the app cannot be opened from an unidentified developer, run `xattr -cr /Applications/Sangi-omp.app` once after dragging it to Applications.
 
-            Sangi sets up everything it needs the first time you open it.
+            > **Windows note (unsigned open-source build):** If SmartScreen says that Windows protected your PC, choose **More info**, then **Run anyway**.
+
+            The first time you open it, Sangi installs the engine it runs on if it is missing.
 
             See [CHANGELOG.md](https://github.com/zimkk/sangi-omp/blob/main/CHANGELOG.md) for full details.
           releaseDraft: true

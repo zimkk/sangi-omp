@@ -35,10 +35,18 @@ body:
       required: true
 
   - type: input
+    id: sangi_version
+    attributes:
+      label: Sangi version
+      placeholder: "Settings → Updates (e.g. 0.4.1)"
+    validations:
+      required: true
+
+  - type: input
     id: omp_version
     attributes:
-      label: omp version
-      placeholder: "Output of `omp --version` (e.g. omp v19.4.11)"
+      label: Engine version
+      placeholder: "Settings → Updates (e.g. 19.8.14)"
     validations:
       required: false
 
@@ -46,5 +54,5 @@ body:
     id: logs
     attributes:
       label: Logs or RPC trace
-      description: Paste any relevant lines from Inspector → Session → RPC Log or terminal output.
+      description: Paste relevant lines from Inspector → Session → RPC wire log, or terminal output. The log can contain your prompts, files, and command output, so remove anything private first.
       render: shell

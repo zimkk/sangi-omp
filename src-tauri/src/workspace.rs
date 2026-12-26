@@ -392,11 +392,13 @@ pub fn write_workspace_file(
         .map_err(|e| format!("Invalid workspace path: {}", e))?;
 
     let rel = PathBuf::from(relative_path);
-    if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
+    // Also "\x" and "C:x" on Windows, which are not absolute but lead out of the root
+    if rel.components().any(|c| {
+        !matches!(
+            c,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    }) {
         return Err("Refusing to write outside workspace root".to_string());
     }
 
@@ -904,6 +906,11 @@ mod tests {
 
         // Security: parent-dir traversal must fail on both write and read
         assert!(write_workspace_file(cwd, "../escape.txt", "nope").is_err());
+        assert!(write_workspace_file(cwd, "/sangi-escape/no.txt", "nope").is_err());
+        #[cfg(windows)]
+        for path in ["\\sangi-escape\\no.txt", "C:sangi-escape.txt", "C:\\sangi-escape\\no.txt"] {
+            assert!(write_workspace_file(cwd, path, "nope").is_err(), "{path}");
+        }
         assert!(read_workspace_file(cwd, "../escape.txt").is_err());
 
         let _ = fs::remove_dir_all(&tmp);

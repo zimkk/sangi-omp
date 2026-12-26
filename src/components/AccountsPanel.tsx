@@ -21,6 +21,7 @@ import {
   detectInstalledAgents,
   getProvidersStatus,
   isTauriRuntime,
+  openExternalUrl,
   probeLocalLlms,
   ptyKill,
   ptyResize,
@@ -38,6 +39,7 @@ import {
 } from "./TerminalDrawer";
 import { preferredModelForProvider, splitSelector } from "../lib/modelPicker";
 import { antigravityStatus } from "../lib/localTools";
+import { addTerminalLinks } from "../lib/terminalLinks";
 import { LoginFlowController, type LoginRunState } from "../lib/authFlow";
 import type {
   DetectedAgentInfo,
@@ -102,6 +104,11 @@ function EmbeddedLoginTerminal({
     fit.fit();
     term.focus();
     termRef.current = term;
+    // A sign-in belongs in the browser the user is signed in with
+    const webLinks = addTerminalLinks(term, {
+      open: (url) => void openExternalUrl(url).catch(() => {}),
+      hint: () => "Open in your browser",
+    });
 
     let unlisten: (() => void) | undefined;
     let disposed = false;
@@ -162,7 +169,7 @@ function EmbeddedLoginTerminal({
     const ro = new ResizeObserver(() => {
       try {
         fit.fit();
-        if (isTauriRuntime()) void ptyResize(ptyId, term.cols, term.rows);
+        if (isTauriRuntime()) void ptyResize(ptyId, term.cols, term.rows).catch(() => {});
       } catch {
         // ignore
       }
@@ -174,6 +181,7 @@ function EmbeddedLoginTerminal({
       termRef.current = null;
       ro.disconnect();
       unlisten?.();
+      webLinks.dispose();
       term.dispose();
       void ptyKill(ptyId);
     };

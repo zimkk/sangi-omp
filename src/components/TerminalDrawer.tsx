@@ -3,6 +3,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Eraser, Plus, RotateCcw, Send, X } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { useOpenLink } from "../store/useOpenLink";
 import { shortcut } from "../lib/platform";
 import {
   isTauriRuntime,
@@ -13,6 +14,7 @@ import {
   subscribePtyEvents,
 } from "../lib/tauri";
 import { baseName } from "../lib/format";
+import { addTerminalLinks } from "../lib/terminalLinks";
 import { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT } from "../lib/brandThemes";
 import { SangiVoxelLogo } from "./SangiLogo";
 
@@ -56,6 +58,9 @@ function SingleTerminalInstance({
   showBannerRef.current = showBanner;
   const onRegisterHandlesRef = useRef(onRegisterHandles);
   onRegisterHandlesRef.current = onRegisterHandles;
+  const links = useOpenLink();
+  const linksRef = useRef(links);
+  linksRef.current = links;
 
   // Apply theme, cursor, and font settings live without killing the running shell
   useEffect(() => {
@@ -69,7 +74,7 @@ function SingleTerminalInstance({
     try {
       fit?.fit();
       if (isTauriRuntime()) {
-        void ptyResize(ptyId, term.cols, term.rows);
+        void ptyResize(ptyId, term.cols, term.rows).catch(() => {});
       }
     } catch {
       // ignore resize race
@@ -98,6 +103,10 @@ function SingleTerminalInstance({
     fit.fit();
     termRef.current = term;
     fitRef.current = fit;
+    const webLinks = addTerminalLinks(term, {
+      open: (url) => linksRef.current.openLink(url),
+      hint: (url) => (linksRef.current.opensHere(url) ? "Open in Sangi" : "Open in your browser"),
+    });
 
     onRegisterHandlesRef.current(ptyId, {
       getText: () => {
@@ -159,7 +168,7 @@ function SingleTerminalInstance({
       try {
         fit.fit();
         if (isTauriRuntime()) {
-          void ptyResize(ptyId, term.cols, term.rows);
+          void ptyResize(ptyId, term.cols, term.rows).catch(() => {});
         }
       } catch {
         // ignore
@@ -173,6 +182,7 @@ function SingleTerminalInstance({
       fitRef.current = null;
       resizeObserver.disconnect();
       unlisten?.();
+      webLinks.dispose();
       term.dispose();
       void ptyKill(ptyId);
     };

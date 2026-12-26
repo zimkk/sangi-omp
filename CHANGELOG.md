@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+### Added
+- **Links in the terminal**: hold `Ctrl` (`⌘` on a Mac) and click a web address to open it, also when it goes on over several lines. What runs on this computer, such as a dev server, opens in Sangi's own browser on Windows; everything else opens in your usual one. The sign-in window has links too.
+
+### Fixed
+- The one-line Windows installer no longer starts with an error message.
+- On Windows, saving a project file refuses every path that leads out of the project.
+- On Linux, the message for copies installed as a package also names the `.rpm`.
+- README, security policy, and contributing guide describe what Sangi does now.
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed
@@ -14,13 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.4.0] - 2026-12-26
 
 ### Added
-- **Built-in browser** (Windows): a real browser in a pane beside the chat (`⌘⇧B` or the globe in the title bar), with tabs, page zoom, phone and tablet sizes, developer tools, and its own saved sign-ins. Links to projects on this computer open in it, and the start page lists what is running.
-- **Agents that use the browser**: they open pages, read them, click, type, scroll, take screenshots, and read the console and network. They ask you once per site and never for a project on this computer. A bar shows when an agent is using a page, with **Take over**.
+- **Built-in browser** (Windows): a real browser in a pane beside the chat (`Ctrl+Shift+B` or the globe in the title bar), with tabs, page zoom, phone and tablet sizes, developer tools, and its own saved sign-ins. Links to projects on this computer open in it, and the start page lists what is running.
+- **Agents that use the browser**: they open pages, read them, click, type, scroll, take screenshots, and read the console and network. They ask before they use a site, and you allow it for the session or for good. They do not ask for `localhost`, for the project's own files, or in `Bypass`. A bar shows when an agent is using a page, with **Take over**.
 - **Point and ask**: pick anything on a page and its picture and details go with your message.
 - **Activity line**: under the chat, what the agent is doing right now, for how long, and afterwards how long it worked. New motion for thinking, running tools, working tabs and agents, and replies as they are written. It is reduced when your system asks for less motion.
 
 ### Changed
-- **Sangi-omp is now Sangi.** The update takes the place of the old copy and keeps your settings and sessions. On Windows, pin it to the taskbar again if you had it pinned.
+- **Sangi-omp is now Sangi.** The update takes the place of the old copy and keeps your settings and sessions. On Windows, pin it to the taskbar again if you had it pinned. On macOS the app file is still named `Sangi-omp.app`.
 - One update to think about: Sangi says when it needs an update and brings its engine along.
 
 ## [0.3.1] - 2026-12-26
@@ -44,7 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Alerts** when a session in the background finishes or needs an answer (Settings → General).
 - **Limits**: a spending limit per session and how many subagents run at once (Settings → General).
 - **Team**: set up the agents a session's lead can give work to, each with a name, a job, its own model from any provider you are signed in to, its own effort (or the lead's), and its own instructions. Any model can lead, and agents from different providers work at the same time. Starts with a coder, a QA manager, and a video checker. It is passed to omp for Sangi-omp sessions only; your omp config is not changed.
-- **Agents in their provider's own program**: agents on Antigravity models (Gemini) run in Google's `agy`, and when omp cannot run an agent, the lead can start it in `codex` or `claude` instead. Their chat, messages, approvals, stop, and saved history work like those of omp's agents, and a label says where they run. They follow the session's permission mode, also when you make it stricter while they work, and ask you before they change files outside the project. Needs the program installed and signed in.
+- **Agents in their provider's own program**: agents on Antigravity models (Gemini) run in Google's `agy`, and when omp cannot run an agent, the lead can start it in `codex` or `claude` instead. Their chat, messages, stop, and saved history work like those of omp's agents, and a label says where they run. They follow the session's permission mode, also when you make it stricter while they work. Those in `agy` and `codex` can ask you for approval. Needs the program installed and signed in.
 - **A chat for every agent**: open an agent from the bar above the prompt, its card in the chat, the Agents view, or the flow, and follow it live. Write to it while it works, stop it, or stop everything at once. An agent that has finished gets your message through the lead.
 - **Agents view** in the inspector: every open session with its status, and under each one its agents, with their model, current step, time, tokens, and cost. They are listed again when you resume a session.
 - Agent cards say when an agent waits for its provider, why it failed, and when omp used another model than the one asked for.
