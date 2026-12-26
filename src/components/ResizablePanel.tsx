@@ -42,11 +42,14 @@ export function ResizablePanel({
   panel,
   onCollapse,
   fill = false,
+  hidden = false,
   children,
 }: {
   panel: PanelId;
   /** Takes all the room there is instead of its own size. */
   fill?: boolean;
+  /** Keeps its content, unseen. */
+  hidden?: boolean;
   onCollapse?: () => void;
   children: React.ReactNode;
 }) {
@@ -74,6 +77,7 @@ export function ResizablePanel({
 
   return (
     <div
+      hidden={hidden}
       className={fill ? "relative min-w-0 flex-1" : "relative shrink-0"}
       style={fill ? undefined : edge.vertical ? { height: size } : { width: size }}
     >

@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Eraser, Plus, RotateCcw, Send, X } from "lucide-react";
+import { ChevronDown, Eraser, Plus, RotateCcw, Send, X } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { useOpenLink } from "../store/useOpenLink";
 import { shortcut } from "../lib/platform";
@@ -15,15 +15,11 @@ import {
 } from "../lib/tauri";
 import { baseName } from "../lib/format";
 import { addTerminalLinks } from "../lib/terminalLinks";
+import { isTerminalToggle, ptyIdOf } from "../lib/terminals";
 import { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT } from "../lib/brandThemes";
 import { SangiVoxelLogo } from "./SangiLogo";
 
 export { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT };
-
-interface TermTab {
-  id: string;
-  label: string;
-}
 
 function SingleTerminalInstance({
   ptyId,
@@ -33,9 +29,9 @@ function SingleTerminalInstance({
   cursorBlink,
   fontSize,
   showBanner,
-  active,
-  restartTick,
+  visible,
   onRegisterHandles,
+  onEnded,
 }: {
   ptyId: string;
   cwd: string;
@@ -44,12 +40,12 @@ function SingleTerminalInstance({
   cursorBlink: boolean;
   fontSize: number;
   showBanner: boolean;
-  active: boolean;
-  restartTick: number;
+  visible: boolean;
   onRegisterHandles: (
     ptyId: string,
-    handles: { getText: () => string; clear: () => void }
+    handles: { getText: () => string; clear: () => void } | null
   ) => void;
+  onEnded: (ptyId: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
@@ -61,6 +57,8 @@ function SingleTerminalInstance({
   const links = useOpenLink();
   const linksRef = useRef(links);
   linksRef.current = links;
+  /** Whether it had the keyboard when it was hidden. */
+  const hadFocusRef = useRef(false);
 
   // Apply theme, cursor, and font settings live without killing the running shell
   useEffect(() => {
@@ -71,6 +69,8 @@ function SingleTerminalInstance({
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
     term.options.fontSize = fontSize;
+    // Out of sight it has no size: it is fitted when it is shown again
+    if (!containerRef.current?.offsetParent) return;
     try {
       fit?.fit();
       if (isTauriRuntime()) {
@@ -80,6 +80,14 @@ function SingleTerminalInstance({
       // ignore resize race
     }
   }, [cursorBlink, cursorStyle, fontSize, ptyId, theme]);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    if (hadFocusRef.current) termRef.current?.focus();
+    return () => {
+      hadFocusRef.current = Boolean(containerRef.current?.contains(document.activeElement));
+    };
+  }, [visible]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -100,7 +108,9 @@ function SingleTerminalInstance({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    fit.fit();
+    if (el.offsetParent) fit.fit();
+    // The terminal keeps every key it knows, so the one that hides it has to be left to the app
+    term.attachCustomKeyEventHandler((e) => !isTerminalToggle(e));
     termRef.current = term;
     fitRef.current = fit;
     const webLinks = addTerminalLinks(term, {
@@ -126,6 +136,7 @@ function SingleTerminalInstance({
 
     let unlisten: (() => void) | undefined;
     let disposed = false;
+    let spawned: Promise<void> | undefined;
 
     if (!isTauriRuntime()) {
       term.writeln(
@@ -146,6 +157,7 @@ function SingleTerminalInstance({
         (id) => {
           if (!disposed && id === ptyId) {
             term.writeln("\r\n\x1b[90m[shell exited — click restart to respawn]\x1b[0m");
+            onEnded(ptyId);
           }
         }
       ).then((fn) => {
@@ -154,17 +166,21 @@ function SingleTerminalInstance({
           return;
         }
         unlisten = fn;
-        void ptySpawn(ptyId, cwd || ".", term.cols, term.rows).catch((err) => {
+        spawned = ptySpawn(ptyId, cwd || ".", term.cols, term.rows).catch((err) => {
+          if (disposed) return;
           term.writeln(`\x1b[31mFailed to spawn shell: ${String(err)}\x1b[0m`);
+          onEnded(ptyId);
         });
       });
 
       term.onData((data) => {
-        void ptyWrite(ptyId, data);
+        void ptyWrite(ptyId, data).catch(() => {});
       });
     }
 
     const resizeObserver = new ResizeObserver(() => {
+      // Fitting it to nothing would break up the lines it has
+      if (!el.offsetParent) return;
       try {
         fit.fit();
         if (isTauriRuntime()) {
@@ -180,15 +196,16 @@ function SingleTerminalInstance({
       disposed = true;
       termRef.current = null;
       fitRef.current = null;
+      onRegisterHandlesRef.current(ptyId, null);
       resizeObserver.disconnect();
       unlisten?.();
       webLinks.dispose();
       term.dispose();
-      void ptyKill(ptyId);
+      void spawned?.then(() => ptyKill(ptyId)).catch(() => {});
     };
-    // Intentionally scoped to PTY identity, workspace cwd, and explicit restart
+    // Unmounted when its tab is closed, or for the next one on restart; hiding only hides it
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd, ptyId, restartTick]);
+  }, [cwd, ptyId]);
 
   return (
     <div
@@ -199,63 +216,37 @@ function SingleTerminalInstance({
             ? SANGI_TERM_THEME_DARK.background
             : SANGI_TERM_THEME_LIGHT.background,
       }}
-      className={`h-full w-full px-3 py-2 ${active ? "block" : "hidden"}`}
+      className={`h-full w-full px-3 py-2 ${visible ? "block" : "hidden"}`}
     />
   );
 }
 
 export function TerminalDrawer() {
-  const { activeWorkspace, terminalFolder, theme, setTerminalOpen, insertIntoComposer, settings } = useApp();
-  const [termTabs, setTermTabs] = useState<TermTab[]>([
-    { id: "sangi-term-1", label: "shell 1" },
-  ]);
-  const [activeTermId, setActiveTermId] = useState("sangi-term-1");
-  const [restartTicks, setRestartTicks] = useState<Record<string, number>>({});
+  const { terminals, theme, insertIntoComposer, settings } = useApp();
+  const { shown } = terminals;
   const handlesRef = useRef<Map<string, { getText: () => string; clear: () => void }>>(
     new Map()
   );
 
   const registerHandles = React.useCallback(
-    (id: string, handles: { getText: () => string; clear: () => void }) => {
-      handlesRef.current.set(id, handles);
+    (id: string, handles: { getText: () => string; clear: () => void } | null) => {
+      if (handles) handlesRef.current.set(id, handles);
+      else handlesRef.current.delete(id);
     },
     []
   );
 
-  const addTermTab = () => {
-    const num = termTabs.length + 1;
-    const id = `sangi-term-${Date.now().toString(36)}`;
-    setTermTabs((prev) => [...prev, { id, label: `shell ${num}` }]);
-    setActiveTermId(id);
-  };
-
-  const closeTermTab = (id: string) => {
-    void ptyKill(id);
-    handlesRef.current.delete(id);
-    setTermTabs((prev) => {
-      if (prev.length <= 1) {
-        setTerminalOpen(false);
-        return prev;
-      }
-      const next = prev.filter((t) => t.id !== id);
-      if (activeTermId === id) {
-        setActiveTermId(next[next.length - 1].id);
-      }
-      return next;
-    });
-  };
+  const handles = () => (shown ? handlesRef.current.get(ptyIdOf(shown)) : undefined);
 
   const sendOutputToAgent = () => {
-    const snippet = handlesRef.current.get(activeTermId)?.getText();
+    const snippet = handles()?.getText();
     if (!snippet) return;
     insertIntoComposer(
       `\n\`\`\`terminal\n${snippet}\n\`\`\`\nHelp me diagnose this terminal output.`
     );
   };
 
-  const clearActiveTerm = () => {
-    handlesRef.current.get(activeTermId)?.clear();
-  };
+  const clearActiveTerm = () => handles()?.clear();
 
   return (
     <div
@@ -273,8 +264,8 @@ export function TerminalDrawer() {
 
           <div className="h-3.5 w-[1px] bg-[var(--border-subtle)]" />
 
-          {termTabs.map((t) => {
-            const active = t.id === activeTermId;
+          {terminals.here.map((t) => {
+            const active = t.id === shown?.id;
             return (
               <div
                 key={t.id}
@@ -290,25 +281,25 @@ export function TerminalDrawer() {
                     style={{ backgroundColor: "var(--brand)" }}
                   />
                 )}
-                <button type="button" onClick={() => setActiveTermId(t.id)}>
+                <button type="button" onClick={() => terminals.show(t.id)}>
                   {t.label}
                 </button>
-                {termTabs.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => closeTermTab(t.id)}
-                    className="opacity-50 hover:opacity-100"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => terminals.close(t.id)}
+                  title="Close, and end what runs in it"
+                  aria-label={`Close ${t.label}`}
+                  className="opacity-50 hover:opacity-100"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
               </div>
             );
           })}
 
           <button
             type="button"
-            onClick={addTermTab}
+            onClick={terminals.add}
             title="New shell tab"
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
@@ -316,7 +307,7 @@ export function TerminalDrawer() {
           </button>
 
           <span className="ml-1 hidden font-mono text-micro text-[var(--text-muted)] md:inline">
-            {activeWorkspace ? baseName(activeWorkspace) : "~"}
+            {baseName(terminals.folder) || "~"}
           </span>
         </div>
 
@@ -346,12 +337,7 @@ export function TerminalDrawer() {
 
           <button
             type="button"
-            onClick={() =>
-              setRestartTicks((prev) => ({
-                ...prev,
-                [activeTermId]: (prev[activeTermId] ?? 0) + 1,
-              }))
-            }
+            onClick={() => shown && terminals.restart(shown.id)}
             title="Restart active shell"
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
@@ -360,29 +346,29 @@ export function TerminalDrawer() {
 
           <button
             type="button"
-            onClick={() => setTerminalOpen(false)}
-            title={`Close terminal (${shortcut("⌘J")})`}
+            onClick={() => terminals.setOpen(false)}
+            title={`Hide terminal (${shortcut("⌘J")}). What runs in it goes on.`}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-3.5 w-3.5" strokeWidth={1.65} />
+            <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.65} />
           </button>
         </div>
       </div>
 
       <div className="min-h-0 flex-1">
-        {termTabs.map((t) => (
+        {terminals.all.map((t) => (
           <SingleTerminalInstance
-            key={t.id}
-            ptyId={t.id}
-            cwd={terminalFolder}
+            key={ptyIdOf(t)}
+            ptyId={ptyIdOf(t)}
+            cwd={t.folder}
             theme={theme}
             cursorStyle={settings.terminalCursorStyle}
             cursorBlink={settings.terminalCursorBlink}
             fontSize={settings.terminalFontSize}
             showBanner={settings.terminalShowBanner}
-            active={t.id === activeTermId}
-            restartTick={restartTicks[t.id] ?? 0}
+            visible={terminals.open && t.id === shown?.id}
             onRegisterHandles={registerHandles}
+            onEnded={terminals.ended}
           />
         ))}
       </div>

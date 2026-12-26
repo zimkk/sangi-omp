@@ -25,7 +25,7 @@ function WorkspaceShell() {
     setSidebarOpen,
     inspectorOpen,
     mainView,
-    terminalOpen,
+    terminals,
     settingsOpen,
     commandPaletteOpen,
     startFreshSession,
@@ -112,8 +112,9 @@ function WorkspaceShell() {
             )}
           </div>
 
-          {terminalOpen && (
-            <ResizablePanel panel="terminal">
+          {/* Hidden, not closed: what runs in the terminals goes on */}
+          {(terminals.open || terminals.all.length > 0) && (
+            <ResizablePanel panel="terminal" hidden={!terminals.open}>
               <TerminalDrawer />
             </ResizablePanel>
           )}

@@ -47,7 +47,7 @@ export function CommandPalette() {
     openNewTab,
     startFreshSession,
     addWorkspaceViaDialog,
-    setTerminalOpen,
+    terminals,
     browser,
     setInspectorOpen,
     setInspectorTab,
@@ -201,7 +201,7 @@ export function CommandPalette() {
         label: "Toggle Integrated PTY Terminal",
         hint: shortcut("⌘J"),
         icon: Terminal,
-        run: () => setTerminalOpen((v) => !v),
+        run: () => terminals.setOpen((v) => !v),
       },
       ...(hasBrowser
         ? [
@@ -318,7 +318,7 @@ export function CommandPalette() {
     setBrowserOpen,
     setInspectorOpen,
     setInspectorTab,
-    setTerminalOpen,
+    terminals,
     startFreshSession,
     theme,
     toggleTheme,
