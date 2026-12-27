@@ -1,3 +1,4 @@
+import { attachment, trackWorkspace } from "../lib/workspaceHost";
 import React, {
   createContext,
   useCallback,
@@ -21,11 +22,9 @@ import {
   listSavedSessions,
   listSessionAgents,
   readSessionAgent,
-  endLeftoverTerminals,
   ompDetect,
   ompSendRpc,
   ompStartSession,
-  ompStopAll,
   ompStopSession,
   ompUpdateAgents,
   pickWorkspaceFolder,
@@ -554,16 +553,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
 
   const initialCwd = localStorage.getItem(STORAGE_ACTIVE_WORKSPACE) || "";
-  const [tabs, setTabs] = useState<SessionTab[]>(() => [
-    createEmptyTab(initialCwd, "New session", false, settings.defaultPermissionMode),
-  ]);
-  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
+  const restored = attachment?.snapshot;
+  const [tabs, setTabs] = useState<SessionTab[]>(() => {
+    const saved = restored?.tabs.slice() ?? [];
+    for (const [id, cwd] of attachment?.running ?? []) {
+      if (!saved.some(t => t.id === id)) {
+        saved.push({ ...createEmptyTab(cwd, "Reconnected session"), id, connectionStatus: "ready" });
+      }
+    }
+    return saved.length ? saved : [
+      createEmptyTab(initialCwd, "New session", false, settings.defaultPermissionMode),
+    ];
+  });
+  const [activeTabId, setActiveTabId] = useState<string>(() => restored?.active ?? tabs[0].id);
 
   const [savedSessions, setSavedSessions] = useState<SavedSessionSummary[]>([]);
   /** A folder that is being deleted, and the one whose terminals are shown instead. */
   const [leaving, setLeaving] = useState<{ from: string; to: string } | null>(null);
   const [projects, setProjects] = useState(() => parseProjects(localStorage.getItem(STORAGE_PROJECTS)));
-  const [mainView, setView] = useState<MainView>("chat");
+  const [mainView, setView] = useState<MainView>(restored?.view ?? "chat");
   const leaveWide = useRef(() => {});
   /** Whatever is asked for is shown, also when the browser had taken its room. */
   const setMainView = useCallback((next: React.SetStateAction<MainView>) => {
@@ -593,14 +601,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     Map<string, { tabId: string; resolve: (data: unknown) => void; reject: (e: Error) => void }>
   >(new Map());
   /** Tasks of new sessions, sent once their omp is ready. */
-  const firstPrompts = useRef(new Map<string, NonNullable<BootOptions["firstPrompt"]>>());
+  const firstPrompts = useRef(new Map<string, NonNullable<BootOptions["firstPrompt"]>>(restored?.prompts));
   /** The latest start of each open tab, and whether it got as far as showing its conversation. */
   const boots = useRef(new Map<string, Boot>());
   /** The last lines each tab's omp printed outside the protocol. */
   const printed = useRef(new Map<string, PrintedLine[]>());
   const closedTabs = useRef(new Set<string>());
-  /** Settles once the omps of an earlier page load are gone. */
-  const cleanedUp = useRef<Promise<void>>(Promise.resolve());
   const sendChains = useRef<Map<string, Promise<void>>>(new Map());
   const syncTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   /** Tabs with a `/plan` command in flight: their reported plan state is not settled yet. */
@@ -616,6 +622,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     leaving && samePath(activeTab.cwd, leaving.from) ? leaving.to : activeTab.cwd
   );
   const { setOpen: setTerminalOpen, closeFolder: closeTerminalsIn } = terminals;
+  React.useLayoutEffect(() => {
+    trackWorkspace(() => ({
+      tabs, active: activeTabId, view: mainView, terminals: terminals.state,
+      terminalOpen: terminals.open, prompts: [...firstPrompts.current],
+    }));
+  });
 
   const checkpoints = useMemo<SessionCheckpoint[]>(
     () =>
@@ -1133,7 +1145,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         // Ensure Tauri `omp-event` listeners are attached before spawning `omp`
         await eventsReadyRef.current;
-        await cleanedUp.current;
         const s = settingsRef.current;
         // A saved conversation carries its own model and effort: the defaults are for new ones
         const fresh = !opts?.resumePath && !opts?.importFrom;
@@ -1939,16 +1950,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateTab,
   ]);
 
+  useEffect(() => {
+    const resync = () => {
+      for (const tab of tabsRef.current) {
+        void requestSyncState(tab.id);
+        void loadHistory(tab.id).then(entries => updateTab(tab.id, t => ({ ...t, entries }))).catch(() => {});
+      }
+    };
+    const unavailable = (event: Event) => {
+      const error = (event as CustomEvent<string>).detail;
+      setTabs(prev => prev.map(t => ({...t, connectionStatus: "error", connectionError: error})));
+    };
+    window.addEventListener("sangi-resync", resync);
+    window.addEventListener("sangi-host-error", unavailable);
+    return () => {
+      window.removeEventListener("sangi-resync", resync);
+      window.removeEventListener("sangi-host-error", unavailable);
+    };
+  }, [loadHistory, requestSyncState, updateTab]);
+
   // Bootstrap initial tab + omp detect
   useEffect(() => {
     let cancelled = false;
-    cleanedUp.current = ompStopAll().catch(() => {});
-    void endLeftoverTerminals();
     (async () => {
       const detected = await ompDetect(settingsRef.current.ompPath || undefined);
       if (cancelled) return;
       setOmpDetectInfo(detected);
 
+      if (restored || attachment?.running.length) {
+        await eventsReadyRef.current;
+        if (cancelled) return;
+        const running = new Map(attachment?.running);
+        for (const tab of tabsRef.current) {
+          if (!running.has(tab.id)) {
+            updateTab(tab.id, t => ({ ...disconnected(t), connectionError: "Session ended while away." }));
+            continue;
+          }
+          boots.current.set(tab.id, { opts: {}, nested: settingsRef.current.nestedAgents, started: true });
+          void requestSyncState(tab.id);
+          void subscribeToAgents(tab.id).catch(() => {});
+          void refreshGitForTab(tab.id, tab.cwd);
+          if (!restored) {
+            void loadHistory(tab.id).then(entries => updateTab(tab.id, t => ({ ...t, entries }))).catch(() => {});
+            void refreshModels(tab.id, true);
+          }
+        }
+        void refreshSessions();
+        return;
+      }
       let cwd = tabsRef.current[0]?.cwd;
       if (!cwd) {
         cwd = await getDefaultWorkspaceDir();

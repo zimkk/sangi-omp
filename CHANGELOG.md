@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Keep active OMP sessions, orchestration state and project terminals in a background workspace when closing or restarting the desktop. Reopen Sangi to reconnect. Use **Profile → Stop all and quit** to end the work explicitly.
+- Continuity starts with work launched by a compatible build. Finish work in older versions before making the first upgrade.
+
 ## [1.0.0] - 2026-12-27
 
 ### Workspace

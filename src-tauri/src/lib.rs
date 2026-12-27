@@ -2,6 +2,7 @@ mod browser;
 #[cfg(windows)]
 mod closing;
 mod frames;
+mod host;
 mod local_agents;
 mod manage;
 mod omp;
@@ -21,7 +22,7 @@ use manage::{
     McpServerUpsert, SkillInfo,
 };
 use omp::{
-    detect_omp, install_omp_cli, resolve_omp_binary, OmpDetectResult, OmpManager, OmpStartOptions,
+    detect_omp, install_omp_cli, resolve_omp_binary, OmpDetectResult,
 };
 use providers::{
     detect_installed_agents, get_providers_status, probe_local_llms, read_models_yml,
@@ -47,7 +48,6 @@ use workspace::{
 };
 
 pub struct AppState {
-    pub omp: Arc<OmpManager>,
     pub local: Arc<LocalAgents>,
     pub terminal: Arc<TerminalManager>,
 }
@@ -92,7 +92,6 @@ async fn app_finish_update(
     restart: bool,
 ) -> Result<(), String> {
     state.terminal.kill_all();
-    state.omp.stop_all().await;
     state.local.stop_all().await;
     if restart {
         app.restart();
@@ -104,25 +103,6 @@ async fn app_finish_update(
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     open_external(&url)
-}
-
-#[tauri::command]
-async fn omp_start_session(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    options: OmpStartOptions,
-) -> Result<OmpDetectResult, String> {
-    state.local.stop_session(&options.instance_id).await;
-    state.omp.start(app, options).await
-}
-
-#[tauri::command]
-async fn omp_stop_session(
-    state: State<'_, AppState>,
-    instance_id: String,
-) -> Result<(), String> {
-    state.local.stop_session(&instance_id).await;
-    state.omp.stop(&instance_id).await
 }
 
 #[tauri::command]
@@ -160,20 +140,6 @@ fn omp_update_agents(
     agents: Vec<session_files::SessionAgent>,
 ) -> Result<(), String> {
     session_files::update_agents(&instance_id, &agents).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn omp_send_rpc(
-    state: State<'_, AppState>,
-    instance_id: String,
-    payload: Value,
-) -> Result<(), String> {
-    state.omp.send_rpc(&instance_id, payload).await
-}
-
-#[tauri::command]
-async fn omp_list_running(state: State<'_, AppState>) -> Result<Vec<(String, String)>, String> {
-    Ok(state.omp.list_running().await)
 }
 
 #[tauri::command(async)]
@@ -464,18 +430,6 @@ fn manage_list_artifacts(cwd: String) -> Vec<ArtifactDoc> {
 }
 
 #[tauri::command]
-fn pty_spawn(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    pty_id: String,
-    cwd: String,
-    cols: u16,
-    rows: u16,
-) -> Result<(), String> {
-    state.terminal.spawn(app, pty_id, cwd, cols, rows)
-}
-
-#[tauri::command]
 fn pty_spawn_omp_login(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -648,14 +602,13 @@ async fn browser_clear(app: AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if host::run_worker() { return; }
     session_files::remove_stale();
     session_files::keep_fresh();
     std::thread::spawn(omp::login_path);
-    let omp_manager = Arc::new(OmpManager::default());
     let local_agents = Arc::new(LocalAgents::default());
     let terminal_manager = Arc::new(TerminalManager::default());
 
-    let omp_cleanup = omp_manager.clone();
     let local_cleanup = local_agents.clone();
     let term_cleanup = terminal_manager.clone();
 
@@ -669,8 +622,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .manage(host::Client::default())
         .manage(AppState {
-            omp: omp_manager,
             local: local_agents,
             terminal: terminal_manager,
         })
@@ -682,15 +635,12 @@ pub fn run() {
             app_update,
             app_finish_update,
             open_external_url,
-            omp_start_session,
-            omp_stop_session,
+            host::transport::workspace,
             omp_update_agents,
             local_agent_send,
             local_agent_stop,
             local_agent_list,
             local_agent_save,
-            omp_send_rpc,
-            omp_list_running,
             sessions_list,
             sessions_delete,
             session_agents,
@@ -734,7 +684,6 @@ pub fn run() {
             manage_create_skill,
             manage_list_instructions,
             manage_list_artifacts,
-            pty_spawn,
             pty_spawn_omp_login,
             pty_write,
             pty_resize,
@@ -778,7 +727,6 @@ pub fn run() {
                 term_cleanup.kill_all();
                 tauri::async_runtime::block_on(async {
                     local_cleanup.stop_all().await;
-                    omp_cleanup.stop_all().await;
                 });
             }
         });

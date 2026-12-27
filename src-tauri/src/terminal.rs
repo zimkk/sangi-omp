@@ -47,9 +47,13 @@ pub struct TerminalManager {
 }
 
 impl TerminalManager {
+    pub fn is_empty(&self) -> bool {
+        self.instances.lock().is_ok_and(|t| t.is_empty())
+    }
+
     pub fn spawn(
         &self,
-        app: AppHandle,
+        app: crate::host::Events,
         pty_id: String,
         cwd: String,
         cols: u16,
@@ -61,7 +65,16 @@ impl TerminalManager {
         } else {
             vec!["-l".to_string()]
         };
-        self.spawn_command(app, pty_id, cwd, shell, args, cols, rows, false)
+        let data = app.clone();
+        let id = pty_id.clone();
+        self.start(pty_id.clone(), cwd, shell, args, cols, rows, false,
+            move |chunk| {
+                let _ = data.emit("pty-data", PtyDataPayload { pty_id: id.clone(), data: chunk });
+            },
+            move |exit_code| {
+                let _ = app.emit("pty-exit", PtyExitPayload { pty_id: pty_id.clone(), exit_code });
+            })
+
     }
 
     /// `alone` for a sign-in: the browser it opens may be started by it, and stays open.

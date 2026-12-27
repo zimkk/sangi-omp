@@ -1,3 +1,4 @@
+import { attachment, recoverTerminals } from "../lib/workspaceHost";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ptyKill } from "../lib/tauri";
 import {
@@ -15,11 +16,11 @@ import {
 
 /**
  * The terminals of every folder. They outlive the drawer and the session on screen, and end when
- * their tab is closed, on restart, with their folder, or when Sangi quits.
+ * their tab closes, the shell restarts, their folder is removed or the user stops all work.
  */
 export function useTerminals(folder: string) {
-  const [open, setOpen] = useState(false);
-  const [state, setState] = useState(NO_TERMINALS);
+  const [open, setOpen] = useState(attachment?.snapshot?.terminalOpen ?? false);
+  const [state, setState] = useState(() => attachment ? recoverTerminals(attachment.snapshot?.terminals, attachment.folders) : NO_TERMINALS);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -60,6 +61,7 @@ export function useTerminals(folder: string) {
       open,
       setOpen,
       folder,
+      state,
       all: state.shells,
       here: shellsIn(state, folder),
       shown: shownIn(state, folder),

@@ -1,3 +1,4 @@
+import { host, watchHost, leaveWorkspace } from "./workspaceHost";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -89,7 +90,7 @@ export async function appUpdate(): Promise<{ mustQuit: boolean }> {
 }
 
 export async function appFinishUpdate(restart: boolean): Promise<void> {
-  return invoke("app_finish_update", { restart });
+  return leaveWorkspace(restart);
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
@@ -113,21 +114,12 @@ export async function ompStartSession(options: OmpStartOptions): Promise<OmpDete
   if (!isTauriRuntime()) {
     throw new Error("Tauri Rust runtime is required to start a session.");
   }
-  return invoke<OmpDetectResult>("omp_start_session", { options });
-}
-
-/** Stops what an earlier load of the page left running: its sessions are out of reach now. */
-export async function ompStopAll(): Promise<void> {
-  if (!isTauriRuntime()) return;
-  const running = await invoke<Array<[id: string, cwd: string]>>("omp_list_running");
-  await Promise.all((running ?? []).map(([instanceId]) => ompStopSession(instanceId)));
-  const agents = await invoke<string[]>("local_agent_list");
-  await Promise.all((agents ?? []).map(localAgentStop));
+  return host<OmpDetectResult>("start", { options });
 }
 
 export async function ompStopSession(instanceId: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke("omp_stop_session", { instanceId });
+  return host("stop", { instanceId });
 }
 
 /** Changes the agents a running session can start from now on. */
@@ -141,7 +133,7 @@ export async function ompSendRpc(
   payload: Record<string, unknown>
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke("omp_send_rpc", { instanceId, payload });
+  return host("send", { instanceId, payload });
 }
 
 /** The agents a saved session started. */
@@ -505,16 +497,6 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   return null;
 }
 
-let leftoversEnded: Promise<void> | undefined;
-
-/** Ends the terminals from before the window was loaded again, which nothing shows any more. */
-export function endLeftoverTerminals(): Promise<void> {
-  leftoversEnded ??= isTauriRuntime()
-    ? invoke<void>("pty_kill_all").catch(() => {})
-    : Promise.resolve();
-  return leftoversEnded;
-}
-
 export async function ptySpawn(
   ptyId: string,
   cwd: string,
@@ -522,8 +504,7 @@ export async function ptySpawn(
   rows: number
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  await endLeftoverTerminals();
-  return invoke("pty_spawn", { ptyId, cwd, cols, rows });
+  return host("shell", { ptyId, cwd, cols, rows });
 }
 
 export async function ptySpawnOmpLogin(
@@ -535,7 +516,6 @@ export async function ptySpawnOmpLogin(
   rows = 18
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  await endLeftoverTerminals();
   return invoke("pty_spawn_omp_login", {
     ptyId,
     cwd,
@@ -600,6 +580,7 @@ export async function detectInstalledAgents(ompPath?: string): Promise<DetectedA
 
 export async function ptyWrite(ptyId: string, data: string): Promise<void> {
   if (!isTauriRuntime()) return;
+  if (ptyId.startsWith("sangi-term-")) return host("write", { ptyId, data });
   return invoke("pty_write", { ptyId, data });
 }
 
@@ -609,11 +590,13 @@ export async function ptyResize(
   rows: number
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  if (ptyId.startsWith("sangi-term-")) return host("resize", { ptyId, cols, rows });
   return invoke("pty_resize", { ptyId, cols, rows });
 }
 
 export async function ptyKill(ptyId: string): Promise<void> {
   if (!isTauriRuntime()) return;
+  if (ptyId.startsWith("sangi-term-")) return host("kill", { ptyId });
   return invoke("pty_kill", { ptyId });
 }
 
@@ -644,10 +627,11 @@ export async function subscribeOmpEvents(
   onExit: (env: OmpExitEnvelope) => void
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
-  const unlisteners: UnlistenFn[] = [];
-  unlisteners.push(await listen<OmpEventEnvelope>("omp-event", (e) => onEvent(e.payload)));
-  unlisteners.push(await listen<OmpStderrEnvelope>("omp-stderr", (e) => onStderr(e.payload)));
-  unlisteners.push(await listen<OmpExitEnvelope>("omp-exit", (e) => onExit(e.payload)));
+  const unlisteners = [
+    watchHost("omp-event", onEvent),
+    watchHost("omp-stderr", onStderr),
+    watchHost("omp-exit", onExit),
+  ];
   return () => {
     for (const u of unlisteners) u();
   };
@@ -658,11 +642,17 @@ export async function subscribePtyEvents(
   onExit: (ptyId: string, exitCode: number | null) => void
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
+  const data = watchHost("pty-data", onData);
+  const exit = watchHost<{ ptyId: string; exitCode?: number | null }>(
+    "pty-exit", e => onExit(e.ptyId, e.exitCode ?? null)
+  );
   const u1 = await listen<PtyDataEnvelope>("pty-data", (e) => onData(e.payload));
   const u2 = await listen<{ ptyId: string; exitCode?: number | null }>("pty-exit", (e) =>
     onExit(e.payload.ptyId, e.payload.exitCode ?? null)
   );
   return () => {
+    data();
+    exit();
     u1();
     u2();
   };

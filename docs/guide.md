@@ -25,6 +25,16 @@ Blue cubes indicate work in progress, amber indicates waiting, green indicates c
 
 Open **Changes** to inspect the diff. Run the project's test command in the terminal. Hiding the terminal leaves its processes running. Closing the shell ends them. On Windows, open a local development URL in the built-in browser and check the changed page.
 
+## Close the window or restart
+
+When agents or project shells are running, closing the desktop leaves them in a local background process. Reopen Sangi under the same OS account to return to that workspace. Use **Profile → Restart Sangi** to restart the desktop directly. A compatible desktop update can reconnect the same way.
+
+- Reopen the app to answer questions and tool approvals. A session already using Bypass can continue approving OMP tools while the window is closed. Browser actions and provider login windows require the desktop.
+- To end a specific shell, close its tab. To end the whole workspace, choose **Profile → Stop all and quit** and confirm. Closing a window alone can leave chargeable model work and servers running.
+- This works within one login session. A reboot, sign-out, forced worker shutdown or incompatible update can interrupt live work. Saved conversations remain separate from live processes.
+
+The first upgrade from an older build such as 1.0.0 cannot adopt its running processes. Finish that work before upgrading.
+
 ## Useful shortcuts
 
 | Action | Windows and Linux | macOS |
@@ -42,4 +52,4 @@ Open **Changes** to inspect the diff. Run the project's test command in the term
 - **No models** — Check the selected provider in Accounts & Models. Confirm that a local server is running and its model is loaded.
 - **Missing history** — Check the selected project and clear sidebar search. Expand older sessions with **Show more**.
 - **Different behavior from the OMP CLI** — Sangi disables automatic OMP extension loading. Project instructions, skills and configured MCP servers are separate. Check the session's permission mode before retrying.
-- **Updates** — Use **Settings → Updates** to check Sangi and OMP separately. Finish active work before restarting. For Debian and RPM installations, use the matching package from the release page.
+- **Updates** — Use **Settings → Updates** to check Sangi and OMP separately. For Debian and RPM installations, use the matching package from the release page.

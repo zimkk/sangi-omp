@@ -1,8 +1,10 @@
+import { leaveWorkspace } from "../lib/workspaceHost";
+import { isTauriRuntime } from "../lib/tauri";
 import React, { useRef, useState } from "react";
 import {
   Bot, ChartNoAxesColumn, ChevronDown, ChevronsUpDown, Command, Ellipsis,
   FileCode, FolderOpen, GitPullRequest, KeyRound, ListChecks, Moon,
-  PanelsTopLeft, Settings, SquarePen, Sun, UserRound, Workflow, Blocks,
+  PanelsTopLeft, Power, RotateCw, Settings, SquarePen, Sun, UserRound, Workflow, Blocks,
 } from "lucide-react";
 import { useApp, type InspectorTab } from "../store/useAppStore";
 import { sessionStage } from "../lib/orchestration";
@@ -115,6 +117,10 @@ export function Sidebar({ name, editProfile }: { name: string; editProfile: () =
           <MenuItem label="Accounts & models" icon={KeyRound} onSelect={() => openSettings("accounts")} />
           <MenuItem label={theme === "dark" ? "Light mode" : "Dark mode"} icon={theme === "dark" ? Sun : Moon} onSelect={toggleTheme} />
           <MenuItem label="Settings" icon={Settings} onSelect={() => openSettings("general")} />
+          {isTauriRuntime() && <>
+            <MenuItem label="Restart Sangi" icon={RotateCw} onSelect={() => void leaveWorkspace(true).catch(e => window.alert(String(e)))} />
+            <MenuItem label="Stop all and quit" icon={Power} onSelect={() => void leaveWorkspace(false, true).catch(e => window.alert(String(e)))} />
+          </>}
         </SidebarMenu>
       </div>
     </aside>

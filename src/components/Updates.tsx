@@ -157,6 +157,9 @@ export function UpdatesPanel() {
           <UpdateButton />
         </div>
       </div>
+      <p className="px-4 pt-2 text-caption text-[var(--text-muted)]">
+        Agents and terminals keep running during desktop restarts. Reopen Sangi to answer approvals.
+      </p>
       <div className="flex items-center justify-between gap-4 px-4 py-2.5">
         <span className="text-caption text-[var(--text-muted)]">
           {updates.lastChecked

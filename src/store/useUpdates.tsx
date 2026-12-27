@@ -16,7 +16,6 @@ import {
   ompUpdate,
   subscribeOmpInstallLogs,
 } from "../lib/tauri";
-import { isBusy } from "../lib/orchestration";
 import { cleanVersion, fetchAppUpdate } from "../lib/updates";
 import { useApp } from "./useAppStore";
 
@@ -71,7 +70,7 @@ function readDismissed(): Partial<Record<UpdateTarget, string>> {
 }
 
 export function UpdatesProvider({ children }: { children: React.ReactNode }) {
-  const { settings, ompDetectInfo, tabs, restartIdleSessions } = useApp();
+  const { settings, ompDetectInfo, restartIdleSessions } = useApp();
   const [states, setStates] = useState<Record<UpdateTarget, UpdateState>>({
     app: { ...IDLE, current: APP_VERSION },
     omp: IDLE,
@@ -85,8 +84,6 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
   const busyRef = useRef(false);
   const ompPathRef = useRef(settings.ompPath);
   ompPathRef.current = settings.ompPath;
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
 
   const checkNow = useCallback(async () => {
     if (!isTauriRuntime() || busyRef.current) return;
@@ -121,10 +118,6 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
   const update = useCallback(
     async (target: UpdateTarget): Promise<boolean> => {
       if (busyRef.current) return false;
-      if (target === "app" && tabsRef.current.some(isBusy)) {
-        patch("app", { error: "Finish or stop the running tasks first: updating closes the app." });
-        return false;
-      }
       busyRef.current = true;
       patch(target, { phase: "updating", error: null, message: "Downloading and installing…" });
       // The engine's own updater speaks of itself by its own name
@@ -171,10 +164,6 @@ export function UpdatesProvider({ children }: { children: React.ReactNode }) {
   }, [states.app.available, states.omp.available, update]);
 
   const restart = useCallback(async () => {
-    if (tabsRef.current.some(isBusy)) {
-      patch("app", { error: "Finish or stop the running tasks first." });
-      return;
-    }
     await appFinishUpdate(true).catch((err) => patch("app", { error: errorText(err) }));
   }, [patch]);
 

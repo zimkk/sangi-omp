@@ -4,6 +4,8 @@
 
 Sangi runs on your computer and has no server of its own. What you send to a model goes to that model's provider.
 
+**Background work** can continue with your OS account's permissions after the window closes. This includes model usage and commands authorized by a Bypass session. Use **Profile → Stop all and quit** to end the workspace. The local worker uses a per-run credential in your app data directory. Keep that directory private. Chat handoff state and recent terminal output stay in worker memory. OMP may still save its normal session files.
+
 - **Provider sign-ins**: Sangi runs `omp login` in a local terminal, and the engine (`omp`) stores the sign-in, by default in `~/.omp/agent/`. Sangi does not read or upload it. The engine encrypts a new store when your system's credential store is available; otherwise sign-ins stay unencrypted.
 - **Secrets you type into Sangi are saved as plain text**: environment overrides in Sangi's own settings, API keys in `~/.omp/agent/models.yml`, and MCP server variables in `mcp.json`. A project's is `.omp/mcp.json`, so do not commit it with secrets in it.
 - **Permission modes** decide what the session's agent asks for. New sessions start in `Ask`, unless you change the default.

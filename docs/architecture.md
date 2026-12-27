@@ -20,6 +20,14 @@ OMP handles model access and delegated tasks. Sangi manages the desktop windows,
 | Distribution | [scripts](../scripts) | Installer scripts and bundle input checks |
 | Automation | [.github/workflows](../.github/workflows) | CI, platform builds and draft release preparation |
 
+## Workspace lifetime
+
+The [desktop bridge](../src/lib/workspaceHost.ts) connects to a [local worker](../src-tauri/src/host.rs) before mounting the workspace. The worker owns OMP stdin, readers, session files and PTY handles. The desktop owns browser windows and short-lived login terminals. Windows runs the worker from a separate copy of the Sangi binary, allowing the installer to replace the desktop executable.
+
+The [transport](../src-tauri/src/host/transport.rs) uses local named pipes on Windows and Unix sockets elsewhere. A desktop lock prevents two clients from consuming the same stream. The worker keeps tab state in memory across a clean detach and journals events after the last rendered sequence. It retains up to 128 KiB of recent output per terminal. High-volume progress events can be dropped under pressure, prompting the client to refresh session history.
+
+Keep the v1 protocol compatible when changing an event or snapshot. A newer desktop may be talking to an older worker. Test both a clean reconnect and explicit shutdown. The opt-in Rust test `host::transport::tests::two_engines_and_shell` needs a local OMP binary and Node. It uses temporary profiles, offline OMP commands and a real shell.
+
 ## Change boundaries
 
 Keep presentation in components and move testable decisions into library functions. For a new native command, update the Rust handler, command registration, TypeScript wrapper and payload types together. Test both success and cancellation. For platform-specific UI, retain a fallback on other systems.

@@ -205,7 +205,7 @@ pub(crate) const LAST_WORDS_WAIT: std::time::Duration = std::time::Duration::fro
 
 /// Passes on what omp prints to stderr, until it ends or another process takes its place.
 fn spawn_stderr_reader(
-    app: AppHandle,
+    app: crate::host::Events,
     instance_id: String,
     processes: Arc<Mutex<HashMap<String, OmpProcess>>>,
     generation: u64,
@@ -235,6 +235,23 @@ fn spawn_stderr_reader(
     })
 }
 
+async fn write_rpc(stdin_arc: &Mutex<ChildStdin>, payload: Value) -> Result<(), String> {
+    let mut line =
+        serde_json::to_string(&payload).map_err(|e| format!("JSON encode error: {}", e))?;
+    line.push('\n');
+
+    let mut stdin = stdin_arc.lock().await;
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| format!("Could not reach the engine: {}", e))?;
+    stdin
+        .flush()
+        .await
+        .map_err(|e| format!("Could not reach the engine: {}", e))?;
+    Ok(())
+}
+
 impl OmpManager {
     pub async fn stop_all(&self) {
         let mut guard = self.processes.lock().await;
@@ -260,7 +277,7 @@ impl OmpManager {
 
     pub async fn start(
         &self,
-        app: AppHandle,
+        app: crate::host::Events,
         opts: OmpStartOptions,
     ) -> Result<OmpDetectResult, String> {
         // Stop any existing process under this instance_id first
@@ -272,6 +289,8 @@ impl OmpManager {
 
         let mut cmd = Command::new(&binary);
         cmd.args(build_omp_args(&opts));
+        #[cfg(test)]
+        if std::env::var_os("SANGI_TEST_WORKER").is_some() { cmd.arg("--no-session"); }
         let own_dir = crate::agent_dir(opts.profile.as_deref());
         cmd.args(
             session_files::write(
@@ -338,7 +357,7 @@ impl OmpManager {
                 opts.instance_id.clone(),
                 OmpProcess {
                     generation,
-                    stdin: stdin_arc,
+                    stdin: stdin_arc.clone(),
                     child: child_arc.clone(),
                     cwd: opts.cwd.clone(),
                 },
@@ -357,6 +376,7 @@ impl OmpManager {
         let app_stdout = app;
         let instance_stdout = opts.instance_id.clone();
         let procs_stdout = self.processes.clone();
+        let reply_pipe = stdin_arc.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             let mut frames = FrameJoiner::default();
@@ -381,6 +401,9 @@ impl OmpManager {
                     Ok(val) => match frames.push(val) {
                         Ok(None) => {}
                         Ok(Some(event)) => {
+                            if let Some(reply) = app_stdout.detached_approval(&instance_stdout, &event) {
+                                if write_rpc(&reply_pipe, reply).await.is_ok() { continue; }
+                            }
                             let _ = app_stdout.emit(
                                 "omp-event",
                                 OmpEventPayload { instance_id: instance_stdout.clone(), event },
@@ -465,20 +488,7 @@ impl OmpManager {
                 .ok_or_else(|| format!("This session is not running ({})", instance_id))?
         };
 
-        let mut line =
-            serde_json::to_string(&payload).map_err(|e| format!("JSON encode error: {}", e))?;
-        line.push('\n');
-
-        let mut stdin = stdin_arc.lock().await;
-        stdin
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|e| format!("Could not reach the engine: {}", e))?;
-        stdin
-            .flush()
-            .await
-            .map_err(|e| format!("Could not reach the engine: {}", e))?;
-        Ok(())
+        write_rpc(&stdin_arc, payload).await
     }
 
     pub async fn list_running(&self) -> Vec<(String, String)> {

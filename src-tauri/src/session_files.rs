@@ -36,6 +36,8 @@ fn safe_name(name: &str) -> String {
 }
 
 fn sessions_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir)=std::env::var_os("SANGI_TEST_WORKER"){return PathBuf::from(dir).join("sessions");}
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join(APP_ID)

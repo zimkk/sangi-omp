@@ -1,3 +1,4 @@
+import { attachment } from "../lib/workspaceHost";
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -148,6 +149,10 @@ function SingleTerminalInstance({
           `\x1b[38;2;232;111;74m◆ Terminal\x1b[0m \x1b[90m(${baseName(cwd || ".")})\x1b[0m`
         );
       }
+      const tail = attachment?.tails[ptyId];
+      // Repainting history must not send stale device replies into a live shell.
+      let replaying = Boolean(tail);
+      if (tail) term.write(tail, () => { replaying = false; });
       subscribePtyEvents(
         (env) => {
           if (!disposed && env.ptyId === ptyId) {
@@ -174,7 +179,7 @@ function SingleTerminalInstance({
       });
 
       term.onData((data) => {
-        void ptyWrite(ptyId, data).catch(() => {});
+        if (!replaying) void ptyWrite(ptyId, data).catch(() => {});
       });
     }
 
