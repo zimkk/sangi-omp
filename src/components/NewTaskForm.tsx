@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
+import { RunPermissions } from "./RunPermissions";
 import { useApp } from "../store/useAppStore";
 import { ModelSelect, modelBadge } from "./AgentsPanel";
 
@@ -7,7 +8,8 @@ const MAX_ATTEMPTS = 4;
 
 /** Starts a task in the background, on one model or on several to compare. */
 export function NewTaskForm({ onClose }: { onClose: () => void }) {
-  const { startTask, gitStatus } = useApp();
+  const { startTask, gitStatus, settings } = useApp();
+  const [permissionMode, setPermissionMode] = useState(settings.defaultPermissionMode);
   const [prompt, setPrompt] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [isolated, setIsolated] = useState(true);
@@ -26,6 +28,7 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
     try {
       await startTask({
         prompt: prompt.trim(),
+        permissionMode,
         models: models.length > 0 ? models : [""],
         isolated: isRepo && (isolated || mustIsolate),
       });
@@ -42,7 +45,7 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
         e.preventDefault();
         void start();
       }}
-      className="shrink-0 space-y-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3"
+      className="max-h-full shrink-0 space-y-2.5 overflow-y-auto border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3"
     >
       <textarea
         autoFocus
@@ -56,6 +59,7 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
         className="w-full resize-y rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-3 py-2 text-body text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
       />
       <div className="flex flex-wrap items-center gap-1.5">
+        <RunPermissions mode={permissionMode} onChange={setPermissionMode} />
         {models.map((m) => (
           <span
             key={m}

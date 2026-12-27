@@ -8,22 +8,23 @@ import { NewTaskForm } from "./NewTaskForm";
 
 /** All sessions at once: by status on the board, or as a live picture in the flow. */
 export function OrchestratorView() {
-  const { mainView, setMainView } = useApp();
+  const { mainView, setMainView, activeTabId } = useApp();
   const [adding, setAdding] = useState(false);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2">
-        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] p-0.5 text-body">
+        <h2 className="mr-2 @max-[440px]:hidden text-lead font-semibold">Orchestrations</h2>
+        <div className="inline-flex rounded-xl bg-[var(--bg-rail)] p-1 text-body">
           {(["board", "flow"] as const).map((view) => (
             <button
               key={view}
               type="button"
               aria-pressed={mainView === view}
               onClick={() => setMainView(view)}
-              className={`rounded-md px-3 py-1 capitalize transition ${
+              className={`rounded-lg px-3 py-1 capitalize transition ${
                 mainView === view
-                  ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                  ? "bg-[var(--bg-elevated)] shadow-sm font-medium text-[var(--text-primary)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
@@ -55,7 +56,7 @@ export function OrchestratorView() {
         <FlowView />
       ) : (
         <>
-          {adding && <NewTaskForm onClose={() => setAdding(false)} />}
+          {adding && <NewTaskForm key={activeTabId} onClose={() => setAdding(false)} />}
           <BoardView />
         </>
       )}

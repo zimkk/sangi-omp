@@ -108,7 +108,7 @@ export function PopoverPanel({
         const step = e.key === "ArrowDown" ? 1 : -1;
         all[(at + step + all.length) % all.length]?.focus();
       }}
-      className={`sangi-pop absolute z-30 overflow-x-hidden overflow-y-auto rounded-xl bg-[var(--bg-elevated)] ${
+      className={`sangi-pop absolute z-30 overflow-x-hidden overflow-y-auto rounded-2xl bg-[var(--bg-elevated)] ${
         place.above ? "bottom-full mb-2 origin-bottom" : "top-full mt-2 origin-top"
       } ${align === "left" ? "left-0" : "right-0"} ${className}`}
     >
@@ -148,7 +148,7 @@ export function MenuItem({
       disabled={disabled}
       title={title}
       onClick={onSelect}
-      className={`flex min-h-8 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body transition-colors disabled:opacity-40 ${
+      className={`flex min-h-9 w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-body transition-colors disabled:opacity-40 ${
         checked
           ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"

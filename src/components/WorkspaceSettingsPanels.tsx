@@ -104,7 +104,7 @@ export function McpSettingsPanel() {
 
       <form
         onSubmit={handleSave}
-        className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4"
+        className="space-y-2.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
       >
         <div className="text-body font-medium text-[var(--text-primary)]">Add MCP Server</div>
         <div className="grid grid-cols-3 gap-2">
@@ -190,7 +190,7 @@ export function McpSettingsPanel() {
           mcpServers.map((srv) => (
             <div
               key={`${srv.scope}-${srv.name}`}
-              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5"
+              className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -297,7 +297,7 @@ export function SkillsSettingsPanel() {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
         <div className="mb-2.5 flex items-center justify-between">
           <div className="flex items-center gap-1">
             {docs.map((d) => (
@@ -438,7 +438,7 @@ export function SkillsSettingsPanel() {
           {skills.map((sk) => (
             <div
               key={sk.path}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3"
+              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-body font-medium text-[var(--text-primary)]">
@@ -476,7 +476,7 @@ export function WorkflowsSettingsPanel() {
         {workflows.map((wf) => (
           <div
             key={wf.id}
-            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -525,7 +525,7 @@ export function WorkflowsSettingsPanel() {
           setWfDesc("");
           setWfPrompt("");
         }}
-        className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5"
+        className="space-y-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
       >
         <div className="text-body font-medium text-[var(--text-primary)]">
           New Custom Workflow
@@ -574,7 +574,7 @@ export function ToolsExtensionsPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1">
+      <div className="inline-flex rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
         {(
           [
             { id: "mcp", label: "MCP Servers" },

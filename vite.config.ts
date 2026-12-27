@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  // Tauri build caches contain copies of index.html from earlier releases.
+  optimizeDeps: { entries: ["index.html"] },
   server: {
     port: 1420,
     strictPort: true,

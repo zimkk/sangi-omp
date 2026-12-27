@@ -7,3 +7,9 @@ src-tauri/gen/
 .env
 .env.local
 .env.*.local
+
+# Local tooling and project-specific credentials
+.omp/
+.claude/settings.local.json
+.vscode/*.local.json
+Thumbs.db

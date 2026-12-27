@@ -460,12 +460,12 @@ export function BrowserPane() {
       className="flex h-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]"
     >
       {/* There from the start, so that nothing moves when the first page opens */}
-      <div role="tablist" className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto px-2 pt-1">
+      <div role="tablist" aria-label="Browser tabs" className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto px-2 pt-1">
         {pages.map((p) => (
           <div
             key={p.id}
             onAuxClick={(e) => e.button === 1 && void browser.closePage(p.id)}
-            className={`group flex h-6 max-w-[170px] min-w-0 shrink-0 items-center gap-1.5 rounded-md px-2 text-caption ${
+            className={`group flex h-8 max-w-[190px] min-w-0 shrink-0 items-center gap-1.5 rounded-lg px-2 text-caption ${
               p.id === page?.id
                 ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                 : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
@@ -507,7 +507,7 @@ export function BrowserPane() {
         </button>
       </div>
 
-      <div className="relative flex h-10 shrink-0 items-center gap-0.5 border-b border-[var(--border-subtle)] px-2">
+      <div className="relative flex h-12 shrink-0 items-center gap-0.5 border-b border-[var(--border-subtle)] px-2">
         {page?.loading && (
           <div className="absolute inset-x-0 -bottom-px h-[2px] overflow-hidden">
             <div className="sangi-loading h-full w-1/3 bg-[var(--brand)]" />

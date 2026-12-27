@@ -1,0 +1,18 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Sangi",
+        "width": 1380,
+        "height": 880,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#191919",
+        "decorations": false,
+        "shadow": true
+      }
+    ]
+  }
+}

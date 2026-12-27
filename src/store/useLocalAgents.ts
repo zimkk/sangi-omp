@@ -1,30 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useMemo, useRef, type RefObject } from "react";
 import {
   LocalAgents,
   PROGRAM_LABELS,
   agentTitle,
   approvalRequest,
   reportPrompt,
-  type LocalJob,
   type LocalPlace,
 } from "../lib/localAgents";
 import type { Raw } from "../lib/localPrograms";
-import { localJob, localTools, type LocalProgram } from "../lib/localTools";
 import { isBrowserTool, type ToolContent } from "../lib/browserTools";
 import { autoApprovalValue } from "../lib/ompProtocol";
-import { isRunning, type AgentTranscript } from "../lib/subagents";
+import { type AgentTranscript } from "../lib/subagents";
 import {
-  listLocalPrograms,
   localAgentSave,
   localAgentSend,
   localAgentStart,
   localAgentStop,
-  localProgramStatus,
   readSessionAgent,
-  subscribeLocalAgents,
 } from "../lib/tauri";
 import { agentLimit } from "../lib/team";
-import type { AppSettings, LocalKind, SessionTab, Subagent } from "../types/omp";
+import type { AppSettings, SessionTab } from "../types/omp";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -44,11 +39,6 @@ interface Store {
 export function useLocalAgents(store: Store) {
   const latest = useRef(store);
   latest.current = store;
-  const [programs, setPrograms] = useState<LocalProgram[]>([]);
-  const programsRef = useRef<LocalProgram[]>([]);
-  const looked = useRef<Promise<void>>(Promise.resolve());
-  const installed = useRef<LocalKind[]>([]);
-  /** Which tools each session has: for these programs, and for the browser. */
   const registered = useRef(new Map<string, string>());
   const deliveries = useRef(new Map<string, Promise<void>>());
   const saves = useRef(new Map<string, Promise<void>>());
@@ -184,13 +174,13 @@ export function useLocalAgents(store: Store) {
   );
 
   const toolset = useCallback(
-    () => [...installed.current, ...(latest.current.browserTools().length > 0 ? ["browser"] : [])].join(),
+    () => latest.current.browserTools().length > 0 ? "browser" : "",
     []
   );
 
   /** Gives the lead the app's own tools. Goes out before any prompt. */
   const registerTools = useCallback((tabId: string) => {
-    const tools = [...localTools(installed.current), ...latest.current.browserTools()];
+    const tools = latest.current.browserTools();
     const before = registered.current.get(tabId);
     registered.current.set(tabId, toolset());
     if (tools.length === 0 && !before) return;
@@ -206,124 +196,6 @@ export function useLocalAgents(store: Store) {
     }
   }, [registerTools, toolset]);
 
-  const look = useCallback(async () => {
-    // In a fixed order, to see whether they have changed
-    installed.current = (await listLocalPrograms().catch(() => installed.current)).slice().sort();
-  }, []);
-
-  const ask = useCallback(async (kind: LocalKind) => {
-    const status = await localProgramStatus(kind).catch(() => null);
-    if (!status) return;
-    programsRef.current = [...programsRef.current.filter((p) => p.kind !== kind), status];
-    setPrograms(programsRef.current);
-  }, []);
-
-  /** Asks each installed program again whether it is signed in, which takes a few seconds. */
-  const refreshPrograms = useCallback(async () => {
-    await look();
-    programsRef.current = programsRef.current.filter((p) => installed.current.includes(p.kind));
-    setPrograms(programsRef.current);
-    // One that was installed meanwhile is of use to open sessions too
-    updateTools();
-    await Promise.all(installed.current.map(ask));
-  }, [ask, look, updateTools]);
-
-  useEffect(() => {
-    looked.current = look();
-    void looked.current.then(refreshPrograms);
-    let stop: (() => void) | undefined;
-    let mounted = true;
-    void subscribeLocalAgents((event) => agents.receive(event)).then((unlisten) => {
-      if (mounted) stop = unlisten;
-      else unlisten();
-    });
-    return () => {
-      mounted = false;
-      stop?.();
-    };
-  }, [agents, look, refreshPrograms]);
-
-  /** The programs a session can count on when it starts. */
-  const usablePrograms = useCallback(async () => {
-    await looked.current;
-    return installed.current.filter(
-      (kind) => programsRef.current.find((p) => p.kind === kind)?.signedIn !== false
-    );
-  }, []);
-
-  const send = useCallback(
-    async (tabId: string, agent: Subagent, message: string, from: "lead" | "user") => {
-      const file = latest.current.tabsRef.current.find((t) => t.id === tabId)?.ompState.sessionFile;
-      // One of an earlier start of the app only has its saved chat
-      const saved =
-        agents.has(tabId, agent.id) || !file
-          ? []
-          : ((await readSessionAgent(file, agent.id)) as Raw[]).map((r) => r.message as Raw);
-      await agents.message(tabId, agent, message, from, saved);
-    },
-    [agents]
-  );
-
-  const runTool = useCallback(
-    async (
-      tabId: string,
-      name: string,
-      args: Raw,
-      toolCallId: string | undefined,
-      wanted: () => boolean
-    ): Promise<string> => {
-      const tab = latest.current.tabsRef.current.find((t) => t.id === tabId);
-      if (!tab) throw new Error("The session is closed.");
-      const all = () => [...agents.list(tabId), ...tab.subagents.filter((a) => !agents.has(tabId, a.id))];
-      if (name === "local_agent") {
-        const jobOf = () =>
-          localJob(args, {
-            team: tab.team,
-            installed: installed.current,
-            programs: programsRef.current,
-            agents: all(),
-            thinking: tab.ompState.configuredThinkingLevel ?? tab.ompState.thinkingLevel,
-          });
-        let job: LocalJob;
-        try {
-          job = jobOf();
-        } catch (err) {
-          // The user may have signed in since it was asked, or the network was down
-          const out = programsRef.current.filter((p) => !p.signedIn).map((p) => p.kind);
-          if (out.length === 0) throw err;
-          await Promise.all(out.map(ask));
-          if (!wanted()) throw new Error("The call was cancelled.");
-          job = jobOf();
-        }
-        agents.start(tabId, { ...job, toolCallId });
-        return `Started \`${job.id}\` on ${job.model} in ${PROGRAM_LABELS[job.kind]}. To the user it is called ${agentTitle({ id: job.id, local: true })}. It works in the background and its report arrives by itself as a message.`;
-      }
-      const known = all();
-      const id = typeof args.id === "string" ? args.id.trim().replace(/^agent:\/\//, "") : "";
-      // Leads also use the name the user sees
-      const named = (name: (a: Subagent) => string) =>
-        known.find((a) => a.local && name(a).toLowerCase() === id.toLowerCase());
-      const agent = named((a) => a.id) ?? named(agentTitle);
-      if (!agent) {
-        const ids = known.filter((a) => a.local).map((a) => a.id);
-        throw new Error(
-          `No agent \`${id}\` was started with \`local_agent\`. ${ids.length > 0 ? `There are: ${ids.join(", ")}.` : "There are none."}`
-        );
-      }
-      if (name === "local_agent_stop") {
-        return agents.stop(tabId, agent.id, true) ? `Stopped \`${agent.id}\`.` : `\`${agent.id}\` had already finished.`;
-      }
-      const message = typeof args.message === "string" ? args.message.trim() : "";
-      if (!message) throw new Error("`message` is empty.");
-      const working = isRunning(agent);
-      await send(tabId, agent, message, "lead");
-      return working
-        ? `Told \`${agent.id}\`, which is still working. Its report arrives by itself.`
-        : `\`${agent.id}\` goes on with it. Its new report arrives by itself.`;
-    },
-    [agents, ask, send]
-  );
-
   /** Carries out a tool call of the lead that omp hands to the app. */
   const onToolCall = useCallback(
     async (tabId: string, ev: Raw) => {
@@ -338,8 +210,7 @@ export function useLocalAgents(store: Store) {
         if (isBrowserTool(name)) {
           content = await latest.current.runBrowserTool(tabId, name, args, wanted);
         } else {
-          const callId = typeof ev.toolCallId === "string" ? ev.toolCallId : undefined;
-          content = [{ type: "text", text: await runTool(tabId, name, args, callId, wanted) }];
+          throw new Error("Only Sangi browser tools are available to OMP through the host.");
         }
       } catch (err) {
         content = [{ type: "text", text: errorText(err) }];
@@ -351,7 +222,7 @@ export function useLocalAgents(store: Store) {
         .sendRawRpc(tabId, { type: "host_tool_result", id: ev.id, result: { content }, isError })
         .catch(() => {});
     },
-    [agents, runTool]
+    [agents]
   );
 
   /** omp gave up a tool call, such as when the lead was stopped. */
@@ -373,9 +244,6 @@ export function useLocalAgents(store: Store) {
 
   return {
     agents,
-    programs,
-    refreshPrograms,
-    usablePrograms,
     registerTools,
     updateTools,
     onToolCall,
@@ -383,6 +251,5 @@ export function useLocalAgents(store: Store) {
     takeBack,
     reportRead,
     transcript,
-    send,
   };
 }

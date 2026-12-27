@@ -1,3 +1,4 @@
+import { groupOpenTabs } from "../lib/openProjects";
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, GitBranch } from "lucide-react";
 import { useApp } from "../store/useAppStore";
@@ -5,7 +6,7 @@ import { baseName, formatCost } from "../lib/format";
 import { STAGES, findOverlaps, sessionStage, type Overlap } from "../lib/orchestration";
 import { summarize } from "../lib/subagents";
 import type { SessionTab } from "../types/omp";
-import { StatusDot, sessionStatus } from "./AgentsPanel";
+import { StatusCube, sessionStatus } from "./AgentsPanel";
 import { ExtensionUiCard } from "./ExtensionUiCard";
 import { ReviewPanel } from "./ReviewPanel";
 
@@ -60,9 +61,8 @@ function SessionTile({
           {tab.title}
         </span>
         <span className="mt-1 flex items-center gap-1.5 text-caption text-[var(--text-muted)]">
-          <StatusDot color={status.color} pulse={status.pulse} />
+          <StatusCube color={status.color} pulse={status.pulse} />
           {status.label}
-          <span className="truncate">· {modelName(tab)}</span>
         </span>
       </button>
       <div className="flex min-w-0 items-center gap-1.5 text-caption text-[var(--text-muted)]">
@@ -134,7 +134,7 @@ function CompareTable({ tabs, onReview }: { tabs: SessionTab[]; onReview: (id: s
                 <td className="py-1.5 pr-3 text-[var(--text-primary)]">{modelName(tab)}</td>
                 <td className="py-1.5 pr-3">
                   <span className="inline-flex items-center gap-1.5">
-                    <StatusDot color={status.color} pulse={status.pulse} />
+                    <StatusCube color={status.color} pulse={status.pulse} />
                     {status.label}
                   </span>
                 </td>
@@ -164,9 +164,13 @@ function CompareTable({ tabs, onReview }: { tabs: SessionTab[]; onReview: (id: s
 }
 
 export function BoardView() {
-  const { tabs } = useApp();
+  const { tabs: allTabs } = useApp();
+  const [project, setProject] = useState("");
+  const projects = useMemo(() => groupOpenTabs(allTabs), [allTabs]);
+  const selected = projects.find((p) => p.path === project);
+  const tabs = selected?.sessions ?? allTabs;
   const [reviewing, setReviewing] = useState<string | null>(null);
-  const overlaps = useMemo(() => findOverlaps(tabs), [tabs]);
+  const overlaps = useMemo(() => findOverlaps(allTabs), [allTabs]);
   const groups = useMemo(() => {
     const byGroup = new Map<string, SessionTab[]>();
     for (const tab of tabs) {
@@ -182,20 +186,34 @@ export function BoardView() {
 
   return (
     <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
+      <div className="flex items-center gap-3">
+        <select aria-label="Filter board by project" value={selected?.path ?? ""}
+          onChange={(e) => setProject(e.target.value)}
+          className="min-w-0 max-w-[65%] truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-body">
+          <option value="">All projects</option>
+          {projects.map(({ path }) => (
+            <option key={path} value={path}>{path}</option>
+          ))}
+        </select>
+        <span className="text-caption text-[var(--text-secondary)]">{tabs.length} open {tabs.length === 1 ? "session" : "sessions"}</span>
+      </div>
       {groups.map((group) => (
         <CompareTable key={group[0].group} tabs={group} onReview={setReviewing} />
       ))}
-      <div className="grid min-w-[860px] grid-cols-4 gap-3">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,218px),1fr))] gap-3">
         {STAGES.map((stage) => {
           const items = tabs.filter((t) => sessionStage(t) === stage.id);
           return (
-            <section key={stage.id} aria-label={stage.label} className="min-w-0 space-y-2">
+            <section key={stage.id} aria-label={stage.label} className="min-w-0 space-y-2 rounded-2xl bg-[var(--bg-rail)] p-2.5">
               <h2 className="flex items-center gap-2 px-1 text-body font-medium text-[var(--text-secondary)]">
                 {stage.label}
                 <span className="text-caption text-[var(--text-muted)] tabular-nums">
                   {items.length}
                 </span>
               </h2>
+              {items.length === 0 && (
+                <p className="px-1 py-4 text-center text-caption text-[var(--text-muted)]">No sessions</p>
+              )}
               {items.map((tab) => (
                 <SessionTile
                   key={tab.id}

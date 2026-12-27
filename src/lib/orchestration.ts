@@ -1,3 +1,4 @@
+import { needsTaskTool } from "./flow";
 import { readyMembers } from "./team";
 import type { SessionTab } from "../types/omp";
 import { isRunning } from "./subagents";
@@ -127,6 +128,6 @@ export function agentsBlocked(tab: SessionTab): boolean {
   return (
     tab.connectionStatus === "ready" &&
     tab.ompState.canStartAgents === false &&
-    (readyMembers(tab.team).length > 0 || Boolean(tab.flow))
+    (tab.flow ? needsTaskTool(tab.flow, tab.team ?? []) : readyMembers(tab.team).length > 0)
   );
 }

@@ -10,7 +10,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultModel: "",
   team: [],
   nestedAgents: false,
-  ompExtensions: true,
   maxAgents: 0,
   maxCost: 0,
   notifications: true,
@@ -25,8 +24,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   browserSites: [],
   themePreference: "dark",
   brandAccent: "ember",
-  watermarkEnabled: true,
-  watermarkAnimated: true,
+  watermarkEnabled: false,
+  watermarkAnimated: false,
   watermarkIntensity: "balanced",
   chatFontSize: 14.5,
   codeFontSize: 12.5,
@@ -36,7 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminalCursorStyle: "bar",
   terminalCursorBlink: true,
   terminalFontSize: 12.5,
-  terminalShowBanner: true,
+  terminalShowBanner: false,
 };
 
 export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
@@ -74,10 +73,10 @@ export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): 
 
 /** Curated Sangi Obsidian & Ember terminal palettes */
 export const SANGI_TERM_THEME_DARK = {
-  background: "#09080c",
+  background: "#191918",
   foreground: "#f0ece6",
   cursor: "#e86f4a",
-  cursorAccent: "#09080c",
+  cursorAccent: "#191918",
   selectionBackground: "rgba(232, 111, 74, 0.28)",
   selectionForeground: "#ffffff",
   black: "#18161d",
@@ -99,10 +98,10 @@ export const SANGI_TERM_THEME_DARK = {
 } as const;
 
 export const SANGI_TERM_THEME_LIGHT = {
-  background: "#f6f4ef",
+  background: "#f4f4f2",
   foreground: "#1c1917",
   cursor: "#d95b34",
-  cursorAccent: "#f6f4ef",
+  cursorAccent: "#f4f4f2",
   selectionBackground: "rgba(217, 91, 52, 0.18)",
   selectionForeground: "#1c1917",
   black: "#1c1917",

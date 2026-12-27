@@ -200,7 +200,7 @@ export async function pickFiles(name: string, extensions: string[]): Promise<str
 
 export async function listSavedSessions(
   cwdFilter?: string,
-  limit = 80
+  limit: number | null = 80
 ): Promise<SavedSessionSummary[]> {
   if (!isTauriRuntime()) return [];
   return invoke<SavedSessionSummary[]>("sessions_list", {

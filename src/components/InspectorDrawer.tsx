@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import hljs from "highlight.js";
+import { CodePreview } from "./CodePreview";
 import {
   Archive,
+  Bot,
+  ListChecks,
+  ChartNoAxesColumn,
   ArrowDown,
   ArrowUp,
   AtSign,
@@ -53,7 +56,7 @@ import { AgentsPanel } from "./AgentsPanel";
 import { DiffView } from "./DiffView";
 import { MarkdownView } from "./MarkdownView";
 import { summarize } from "../lib/subagents";
-import { formatCost, formatRelativeTime, formatTokens } from "../lib/format";
+import { baseName, formatCost, formatRelativeTime, formatTokens } from "../lib/format";
 import type {
   ArtifactDoc,
   FileContentResult,
@@ -218,15 +221,6 @@ export function InspectorDrawer() {
     }
   };
 
-  const highlightedPreview = React.useMemo(() => {
-    if (!previewFile) return "";
-    try {
-      return hljs.highlightAuto(previewFile.content).value;
-    } catch {
-      return previewFile.content;
-    }
-  }, [previewFile]);
-
   const stagedFiles = gitStatus.files.filter((f) => f.staged);
   const unstagedFiles = gitStatus.files.filter((f) => f.unstaged ?? !f.staged);
   const flatTodos = todoPhases.flatMap((phase) =>
@@ -238,6 +232,7 @@ export function InspectorDrawer() {
   );
 
   const runningAgents = tabs.reduce((sum, t) => sum + summarize(t.subagents).running, 0);
+  const icons = { changes: GitBranch, plan: ListChecks, files: FileCode, agents: Bot, session: ChartNoAxesColumn };
   const navTabs: Array<{ id: InspectorTab; label: string; badge?: number }> = [
     { id: "changes", label: "Git", badge: gitStatus.files.length || undefined },
     { id: "plan", label: "Plan" },
@@ -247,35 +242,40 @@ export function InspectorDrawer() {
   ];
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]">
-      {/* Clean segmented tab header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5">
-        <div className="flex items-center gap-0.5">
+    <aside aria-label="Inspector" className="sangi-inspector flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]">
+      <div className="flex shrink-0 flex-col-reverse border-b border-[var(--border-subtle)] px-3 pb-3">
+        <nav aria-label="Inspector views" className="grid grid-cols-5 gap-1">
           {navTabs.map((t) => {
             const active = inspectorTab === t.id;
+            const Icon = icons[t.id];
             return (
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setInspectorTab(t.id)}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-body transition ${
+                className={`relative flex min-w-0 flex-col items-center gap-1 rounded-xl py-2 text-caption transition ${
                   active
                     ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 }`}
               >
+                <Icon aria-hidden="true" className="size-4" strokeWidth={1.65} />
                 <span>{t.label}</span>
                 {t.badge !== undefined && (
-                  <span className="tabular-nums font-mono text-micro opacity-75">
+                  <span className="absolute top-0 right-0 rounded-full bg-[var(--accent-bg)] px-1 text-micro font-medium tabular-nums text-[var(--accent-fg)]">
                     {t.badge}
                   </span>
                 )}
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        <div className="flex items-center gap-0.5">
+        <div className="flex h-12 items-center gap-1">
+          <h2 className="mr-auto min-w-0 truncate text-lead font-semibold" title={activeWorkspace}>
+            {baseName(activeWorkspace) || "Workspace"}
+          </h2>
           {inspectorTab === "changes" && gitStatus.isGitRepo && (
             <>
               <button
@@ -283,7 +283,7 @@ export function InspectorDrawer() {
                 disabled={gitBusy}
                 onClick={() => void runGitAction("Pulled", () => gitPull(activeWorkspace))}
                 title="Git Pull"
-                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
@@ -292,7 +292,7 @@ export function InspectorDrawer() {
                 disabled={gitBusy}
                 onClick={() => void runGitAction("Pushed", () => gitPush(activeWorkspace))}
                 title="Git Push"
-                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
@@ -301,7 +301,7 @@ export function InspectorDrawer() {
                 disabled={gitBusy}
                 onClick={() => void runGitAction("Stashed", () => gitStash(activeWorkspace, false))}
                 title="Git Stash"
-                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <Archive className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
@@ -312,7 +312,7 @@ export function InspectorDrawer() {
                   void loadGitExtras();
                 }}
                 title="Refresh"
-                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${loadingDiff || gitBusy ? "animate-spin" : ""}`}
@@ -325,7 +325,7 @@ export function InspectorDrawer() {
             type="button"
             onClick={() => setInspectorOpen(false)}
             title={`Close inspector (${shortcut("⌘I")})`}
-            className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" strokeWidth={1.65} />
           </button>
@@ -336,8 +336,10 @@ export function InspectorDrawer() {
       {inspectorTab === "changes" && (
         <div className="flex min-h-0 flex-1 flex-col">
           {!gitStatus.isGitRepo ? (
-            <div className="p-8 text-center text-body text-[var(--text-muted)]">
-              This folder is not a git repository.
+            <div className="m-auto flex flex-col items-center gap-3 p-8 text-center text-body text-[var(--text-muted)]">
+              <GitBranch className="size-7" strokeWidth={1.5} />
+              <h3 className="text-lead font-medium text-[var(--text-primary)]">No repository here</h3>
+              Open a Git project to review changes and commit files.
             </div>
           ) : (
             <>
@@ -843,13 +845,14 @@ export function InspectorDrawer() {
                 type="text"
                 value={fileQuery}
                 onChange={(e) => setFileQuery(e.target.value)}
+                aria-label="Search workspace files"
                 placeholder="Search workspace files"
                 className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-body text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--border-default)]"
               />
             </div>
           </div>
 
-          <div className="max-h-56 shrink-0 space-y-0.5 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
+          <div className="max-h-[38%] shrink-0 space-y-0.5 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
             {files.map((file) => {
               const active = previewFile?.relativePath === file.relativePath;
               return (
@@ -890,15 +893,13 @@ export function InspectorDrawer() {
                   <span className="shrink-0 tabular-nums">{previewFile.lineCount}L</span>
                 </div>
                 <pre className="m-0 flex-1 overflow-auto p-3 font-mono text-caption leading-[1.55]">
-                  <code
-                    className="hljs"
-                    dangerouslySetInnerHTML={{ __html: highlightedPreview }}
-                  />
+                  <CodePreview code={previewFile.content} />
                 </pre>
               </div>
             ) : (
               <div className="py-12 text-center text-body text-[var(--text-muted)]">
-                Select a file to preview
+                <FileCode className="mx-auto mb-3 size-7" strokeWidth={1.5} />
+                {fileQuery && !files.length ? "No matching files" : "Select a file to preview"}
               </div>
             )}
           </div>
@@ -909,11 +910,11 @@ export function InspectorDrawer() {
       {inspectorTab === "agents" && <AgentsPanel />}
 
       {inspectorTab === "session" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
               <div className="text-caption text-[var(--text-muted)]">Tokens</div>
-              <div className="mt-0.5 tabular-nums font-mono text-lead font-medium text-[var(--text-primary)]">
+              <div className="mt-1 tabular-nums text-xl font-semibold text-[var(--text-primary)]">
                 {formatTokens(sessionStats?.tokens.total)}
               </div>
               <div className="mt-0.5 font-mono text-micro text-[var(--text-muted)]">
@@ -922,9 +923,9 @@ export function InspectorDrawer() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
               <div className="text-caption text-[var(--text-muted)]">Cost</div>
-              <div className="mt-0.5 tabular-nums font-mono text-lead font-medium text-[var(--text-primary)]">
+              <div className="mt-1 tabular-nums text-xl font-semibold text-[var(--text-primary)]">
                 {formatCost(sessionStats?.cost)}
               </div>
               <div className="mt-0.5 font-mono text-micro text-[var(--text-muted)]">
@@ -932,7 +933,7 @@ export function InspectorDrawer() {
               </div>
             </div>
 
-            <div className="col-span-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5">
+            <div className="col-span-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
               <div className="flex items-center justify-between text-caption">
                 <span className="text-[var(--text-muted)]">Context</span>
                 <span className="tabular-nums font-mono text-[var(--text-primary)]">
@@ -942,15 +943,16 @@ export function InspectorDrawer() {
                   )}
                 </span>
               </div>
-              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
                 <div
-                  className="h-full rounded-full bg-[var(--text-primary)] transition-all"
+                  className="h-full rounded-full bg-[var(--brand)] transition-all"
                   style={{
-                    width: `${Math.min(100, Math.max(1, sessionStats?.contextUsage?.percent ?? 0))}%`,
+                    width: `${Math.min(100, Math.max(0, sessionStats?.contextUsage?.percent ?? 0))}%`,
                   }}
                 />
               </div>
-              <div className="mt-2.5 flex flex-wrap gap-1">
+              <div className="mt-3 text-caption font-medium text-[var(--text-secondary)]">Compact conversation</div>
+              <div className="mt-2 flex flex-wrap gap-1">
                 {[
                   { label: "Soft", cmd: "/compact soft" },
                   { label: "Handoff", cmd: "/compact handoff" },

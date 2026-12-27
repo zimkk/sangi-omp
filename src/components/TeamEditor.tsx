@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { ChevronRight, Plus, RotateCcw, X } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { TEAM_PRESETS, fromPreset, memberNames, readyMembers, teamProblems } from "../lib/team";
@@ -57,7 +57,7 @@ function Member({
             <span className="block truncate font-mono text-micro text-[var(--brand)]">
               {member.model ? modelBadge(member.model).name : "No model"}
               {needsProgram(member.model) && (
-                <span className="font-sans text-[var(--text-muted)]"> in Antigravity</span>
+                <span className="font-sans text-[var(--text-muted)]"> · Choose an OMP model</span>
               )}
             </span>
             {!open && member.role && (
@@ -153,11 +153,9 @@ export function TeamEditor() {
     activeTab,
     availableModels,
     agentModels,
-    refreshPrograms,
     modelRows,
     recentModelCount,
   } = useApp();
-  useEffect(() => void refreshPrograms(), [refreshPrograms]);
   const [added, setAdded] = useState<string | null>(null);
   const { team } = settings;
   const setTeam = (next: TeamMember[]) => updateSettings({ ...settings, team: next });
@@ -176,7 +174,7 @@ export function TeamEditor() {
     activeTab.ompState.isStreaming || activeTab.awaitingAgents || activeTab.subagents.some(isRunning);
 
   return (
-    <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+    <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
       <div className="text-body font-medium text-[var(--text-primary)]">Team</div>
       <p className="mt-0.5 text-caption leading-relaxed text-[var(--text-muted)]">
         Agents the lead can give work to, each on its own model from any provider you are signed in

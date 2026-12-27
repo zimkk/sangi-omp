@@ -372,7 +372,7 @@ export function Composer({ started }: { started: boolean }) {
           void attachFiles(e.dataTransfer.files);
         }
       }}
-      className={`relative z-20 shrink-0 px-6 pt-1 pb-3 ${started ? "bg-[var(--bg-canvas)]" : ""}`}
+      className={`relative z-20 shrink-0 px-5 pt-1 pb-2 ${started ? "bg-[var(--bg-canvas)]" : ""}`}
     >
       <div className="relative mx-auto max-w-[var(--chat-width,760px)]">
         {attachNote && (
@@ -473,7 +473,7 @@ export function Composer({ started }: { started: boolean }) {
         {/* Crafted Floating Composer Surface */}
         <div
           style={{ boxShadow: "var(--shadow-composer)" }}
-          className={`rounded-2xl border bg-[var(--bg-elevated)] transition-colors ${
+          className={`rounded-[22px] border bg-[var(--bg-elevated)] transition-colors ${
             dragOver
               ? "border-[var(--status-blue)]"
               : "border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
@@ -490,7 +490,7 @@ export function Composer({ started }: { started: boolean }) {
                     <img
                       src={img.dataUrl}
                       alt={img.name}
-                      className="h-8 w-8 rounded object-cover"
+                      className="h-7 w-7 rounded object-cover"
                     />
                   )}
                   {img.element && (
@@ -529,7 +529,7 @@ export function Composer({ started }: { started: boolean }) {
               connectionStatus === "ready"
                 ? isStreaming
                   ? `Message to steer, or ${shortcut("⌥Enter")} to queue…`
-                  : "Ask anything…  / commands  @ files"
+                  : "Ask Sangi, @ for files, / for commands"
                 : connectionStatus === "connecting"
                   ? "Starting Sangi…"
                   : "Sangi is not connected"
@@ -537,7 +537,7 @@ export function Composer({ started }: { started: boolean }) {
             aria-label="Message"
             data-composer=""
             autoFocus
-            className="sangi-quiet-focus w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-lead leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            className="sangi-quiet-focus w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[15px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
 
           <input
@@ -555,7 +555,7 @@ export function Composer({ started }: { started: boolean }) {
           {/* Whisper-quiet borderless footer strip */}
           <div
             ref={footerRef}
-            className="flex flex-wrap items-center justify-between gap-y-0.5 px-3 pt-1 pb-2.5"
+            className="flex flex-wrap items-center justify-between gap-y-1.5 px-3 pt-1 pb-2"
           >
             <div className="flex max-w-full min-w-0 items-center gap-1">
               <div className="relative min-w-0">
@@ -636,7 +636,8 @@ export function Composer({ started }: { started: boolean }) {
                   aria-haspopup="menu"
                   aria-expanded={popover === "mode"}
                   onClick={() => togglePopover("mode")}
-                  title={`Permission mode (${shortcut("⇧Tab")})`}
+                  data-permission={permissionMode}
+                  title={`${modeMeta.desc} (${shortcut("⇧Tab")})`}
                   className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <span

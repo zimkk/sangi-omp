@@ -79,3 +79,10 @@ export const isTerminalToggle = (
   e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
   mac = isMacPlatform()
 ) => (mac ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "j";
+
+/** Let the app handle panel shortcuts without stealing Ctrl+B or Ctrl+O from the shell. */
+export const isPanelShortcut = (
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+  mac = isMacPlatform()
+) => isTerminalToggle(e, mac) ||
+  ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && e.shiftKey && /^[bo]$/i.test(e.key));

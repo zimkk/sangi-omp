@@ -5,16 +5,15 @@ import { useApp } from "../store/useAppStore";
 import { parseToolApproval } from "../lib/ompProtocol";
 import { agentTitle } from "../lib/localAgents";
 import { assignments } from "../lib/subagents";
-import { modelBadge } from "./AgentsPanel";
 import { MarkdownView } from "./MarkdownView";
 import type { ExtensionUiRequest } from "../types/omp";
 
 const CARD =
-  "sangi-rise my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm";
+  "sangi-rise my-4 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm";
 const PRIMARY_BUTTON =
   "inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50";
 const SECONDARY_BUTTON =
-  "inline-flex items-center gap-1.5 rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50";
+  "inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-default)] px-3 py-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50";
 
 /** The app's own tools in the answers omp offers: "Approve … for this session". */
 const TOOL_WORDS: Record<string, string> = {
@@ -92,11 +91,6 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
           <div key={i} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
             <div className="flex items-center gap-1.5">
               <span className="text-body font-medium text-[var(--text-primary)]">{agent.name}</span>
-              {agent.model && (
-                <span className="truncate font-mono text-micro text-[var(--brand)]">
-                  {modelBadge(agent.model).name}
-                </span>
-              )}
               {tool?.tool === "local_agent" && as.length > 0 && (
                 <span className="truncate text-caption text-[var(--text-muted)]">{as.join(", ")}</span>
               )}
@@ -299,7 +293,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
   const isQuestion = request.method !== "confirm";
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm">
+    <div className="my-4 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm">
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-2.5">
         <div className="flex items-center gap-2">
           {isQuestion ? (
@@ -331,7 +325,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
                 type="button"
                 disabled={submitting}
                 onClick={() => void submit({ cancelled: true })}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-default)] px-3 py-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
                 Cancel
@@ -354,7 +348,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
               type="button"
               disabled={submitting}
               onClick={() => void submit({ confirmed: false })}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-default)] px-3 py-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
             >
               <X className="h-3.5 w-3.5" />
               {request.cancelLabel || "Deny"}
@@ -405,7 +399,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
                 type="button"
                 disabled={submitting}
                 onClick={() => void submit({ cancelled: true })}
-                className="rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                className="rounded-xl border border-[var(--border-default)] px-3 py-2 text-body font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
               >
                 Cancel
               </button>
@@ -437,7 +431,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
                   type="button"
                   disabled={submitting}
                   onClick={() => void submit({ cancelled: true })}
-                  className="rounded-md border border-[var(--border-default)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                  className="rounded-xl border border-[var(--border-default)] px-3 py-2 text-body font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                 >
                   Cancel
                 </button>

@@ -8,17 +8,16 @@ import {
   type FlowNode,
   type FlowStatus,
 } from "../lib/flow";
-import { PROGRAM_LABELS } from "../lib/localAgents";
 import type { TeamMember } from "../types/omp";
-import { StatusDot, agentDuration, agentUsed, modelBadge } from "./AgentsPanel";
+import { StatusCube, agentDuration, agentUsed, agentColor } from "./AgentsPanel";
 
 const STATUS: Record<FlowStatus, { label: string; color: string }> = {
   lead: { label: "Lead agent", color: "--brand" },
-  waiting: { label: "Waiting", color: "--text-muted" },
+  waiting: { label: "Waiting", color: "--status-amber" },
   running: { label: "Working", color: "--status-blue" },
   completed: { label: "Done", color: "--status-green" },
   failed: { label: "Failed", color: "--status-red" },
-  stopped: { label: "Stopped", color: "--status-amber" },
+  stopped: { label: "Stopped", color: "--text-muted" },
 };
 
 interface View {
@@ -257,10 +256,10 @@ export function FlowCanvas({
         </svg>
 
         {nodes.map((node) => {
-          const { label, color } = STATUS[node.status];
+          const { label, color: baseColor } = STATUS[node.status];
+          const color = node.agent ? agentColor(node.agent) : baseColor;
           const active = node.status === "running" || (node.status === "lead" && leadActive);
           const member = team.find((m) => m.id === node.step?.member);
-          const model = node.agent?.model ?? member?.model ?? node.step?.model;
           return (
             <div
               key={node.id}
@@ -282,15 +281,13 @@ export function FlowCanvas({
                 <span className="block w-full truncate text-body font-medium text-[var(--text-primary)]">
                   {node.title}
                 </span>
-                <span className="block w-full truncate font-mono text-micro text-[var(--text-secondary)]">
-                  {member && `${member.name} · `}
-                  {model ? modelBadge(model).name : node.status === "lead" ? "" : "Sangi's choice"}
-                  {node.agent?.local && ` in ${PROGRAM_LABELS[node.agent.local.kind]}`}
-                </span>
+                {member && member.name !== node.title && (
+                  <span className="block w-full truncate text-caption text-[var(--text-secondary)]">{member.name}</span>
+                )}
                 <span className="flex w-full min-w-0 items-center gap-1.5 text-caption text-[var(--text-muted)]">
-                  <StatusDot color={color} pulse={active} />
+                  <StatusCube color={color} pulse={active} />
                   <span className="truncate">
-                    {(node.status === "running" && node.agent?.activity) || label}
+                    {node.agent?.status === "pending" || node.agent?.retry ? "Waiting" : (node.status === "running" && node.agent?.activity) || label}
                   </span>
                 </span>
                 <span className="block w-full truncate font-mono text-micro text-[var(--text-muted)] tabular-nums">

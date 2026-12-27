@@ -41,8 +41,6 @@ export interface OmpStartOptions {
   agents?: SessionAgent[];
   /** Added to the lead's system prompt. */
   teamBrief?: string;
-  /** Starts without the user's omp extensions. */
-  noExtensions?: boolean;
 }
 
 /** An omp agent definition: `content` is its Markdown file. */
@@ -541,6 +539,9 @@ export interface ProjectInstructions {
 }
 
 export interface SessionTab {
+  composerDraft?: string;
+  composerImages?: ImageAttachment[];
+  lastRewind?: string;
   id: string; // also used as omp instanceId
   title: string;
   cwd: string;
@@ -609,8 +610,6 @@ export interface AppSettings {
   team: TeamMember[];
   /** Lets agents start agents of their own. */
   nestedAgents: boolean;
-  /** Loads the user's omp extensions; some of them switch agents off. */
-  ompExtensions: boolean;
   /** Subagents that may work at once in a session; 0 leaves it to omp. */
   maxAgents: number;
   /** USD a session may spend, subagents included; 0 is no limit. */

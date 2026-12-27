@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { ChevronDown, Eraser, Plus, RotateCcw, Send, X } from "lucide-react";
+import { Terminal, ChevronDown, Eraser, Plus, RotateCcw, Send, X } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { useOpenLink } from "../store/useOpenLink";
 import { shortcut } from "../lib/platform";
@@ -15,9 +15,9 @@ import {
 } from "../lib/tauri";
 import { baseName } from "../lib/format";
 import { addTerminalLinks } from "../lib/terminalLinks";
-import { isTerminalToggle, ptyIdOf } from "../lib/terminals";
+import { isPanelShortcut, ptyIdOf } from "../lib/terminals";
 import { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT } from "../lib/brandThemes";
-import { SangiVoxelLogo } from "./SangiLogo";
+
 
 export { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT };
 
@@ -109,8 +109,8 @@ function SingleTerminalInstance({
     term.loadAddon(fit);
     term.open(el);
     if (el.offsetParent) fit.fit();
-    // The terminal keeps every key it knows, so the one that hides it has to be left to the app
-    term.attachCustomKeyEventHandler((e) => !isTerminalToggle(e));
+    // Keep panel shortcuts available while typing in the terminal.
+    term.attachCustomKeyEventHandler((e) => !isPanelShortcut(e));
     termRef.current = term;
     fitRef.current = fit;
     const webLinks = addTerminalLinks(term, {
@@ -140,12 +140,12 @@ function SingleTerminalInstance({
 
     if (!isTauriRuntime()) {
       term.writeln(
-        "\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m— launch via `bun run tauri:dev` for live Rust PTY.\x1b[0m"
+        "\x1b[38;2;232;111;74m◆ Terminal\x1b[0m \x1b[90m— launch via `bun run tauri:dev` for live Rust PTY.\x1b[0m"
       );
     } else {
       if (showBannerRef.current) {
         term.writeln(
-          `\x1b[38;2;232;111;74m◆ sangi://shell\x1b[0m \x1b[90m(${baseName(cwd || ".")})\x1b[0m`
+          `\x1b[38;2;232;111;74m◆ Terminal\x1b[0m \x1b[90m(${baseName(cwd || ".")})\x1b[0m`
         );
       }
       subscribePtyEvents(
@@ -250,15 +250,16 @@ export function TerminalDrawer() {
 
   return (
     <div
+      role="region" aria-label="Terminal"
       className="flex h-full flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-rail)]"
     >
       {/* Branded Sangi Terminal Chrome */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-3 select-none">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-3 select-none">
         <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
           <div className="mr-1 flex items-center gap-1.5">
-            <SangiVoxelLogo className="h-4 w-4 shrink-0" />
-            <span className="font-mono text-caption font-medium text-[var(--text-secondary)]">
-              sangi://shell
+            <Terminal className="size-4 shrink-0 text-[var(--brand)]" />
+            <span className="text-body font-medium text-[var(--text-secondary)]">
+              Terminal
             </span>
           </div>
 
@@ -269,7 +270,7 @@ export function TerminalDrawer() {
             return (
               <div
                 key={t.id}
-                className={`group relative flex h-6 items-center gap-1 rounded-md px-2 font-mono text-caption transition ${
+                className={`group relative flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 font-mono text-caption transition ${
                   active
                     ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
@@ -281,7 +282,7 @@ export function TerminalDrawer() {
                     style={{ backgroundColor: "var(--brand)" }}
                   />
                 )}
-                <button type="button" onClick={() => terminals.show(t.id)}>
+                <button type="button" aria-pressed={active} onClick={() => terminals.show(t.id)}>
                   {t.label}
                 </button>
                 <button

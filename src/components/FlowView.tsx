@@ -1,7 +1,10 @@
+import { groupOpenTabs } from "../lib/openProjects";
 import React, { useMemo, useState } from "react";
 import { Loader2, Play, Plus, Trash2 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import {
+  BLOCKED_FLOW,
+  needsTaskTool,
   EMPTY_FLOW,
   FLOW_TEMPLATES,
   LEAD_ID,
@@ -21,6 +24,7 @@ import { isRunning } from "../lib/subagents";
 import { readyMembers } from "../lib/team";
 import type { FlowPlan, FlowStep, SessionTab, TeamMember } from "../types/omp";
 import { AgentRow, ModelSelect, sessionStatus, useNow } from "./AgentsPanel";
+import { RunPermissions } from "./RunPermissions";
 import { FlowCanvas } from "./FlowCanvas";
 
 const STORAGE_FLOWS = "sangi_omp_flows_v1";
@@ -127,14 +131,15 @@ function StepFields({
 
 function SidePanel({ children }: { children: React.ReactNode }) {
   return (
-    <aside className="w-80 shrink-0 space-y-3 overflow-y-auto border-l border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+    <aside className="flow-details w-80 shrink-0 space-y-3 overflow-y-auto border-l border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
       {children}
     </aside>
   );
 }
 
 function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
-  const { activeWorkspace, gitStatus, startTask, settings } = useApp();
+  const { activeWorkspace, activeTab, gitStatus, startTask, settings } = useApp();
+  const [permissionMode, setPermissionMode] = useState(settings.defaultPermissionMode);
   const team = readyMembers(settings.team);
   const [plan, setPlanState] = useState<FlowPlan>(() =>
     parseFlow(JSON.stringify(readPlans()[activeWorkspace] ?? null))
@@ -152,6 +157,7 @@ function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
   };
 
   const { nodes, links } = useMemo(() => flowGraph("Lead agent", plan, []), [plan]);
+  const blocked = activeTab.ompState.canStartAgents === false && needsTaskTool(plan, team);
   const step = plan.steps.find((s) => s.id === selected);
 
   const add = () => {
@@ -169,6 +175,7 @@ function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
     setBusy(true);
     try {
       const [tabId] = await startTask({
+        permissionMode,
         prompt: flowPrompt(plan, team),
         models: [plan.lead ?? ""],
         isolated: gitStatus.isGitRepo && isolated,
@@ -183,16 +190,16 @@ function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
 
   return (
     <>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2">
           <input
             aria-label="Goal"
             value={plan.goal}
             onChange={(e) => setPlan({ ...plan, goal: e.target.value })}
             placeholder="Goal of the whole flow"
-            className={`${FIELD} min-w-48 flex-1`}
+            className={`${FIELD} min-w-40 flex-1`}
           />
-          <span className="flex w-52" title="The model in charge of the flow">
+          <span className="flex w-52 max-w-full" title="The model in charge of the flow">
             <ModelSelect
               label="Lead: default model"
               value={plan.lead ?? ""}
@@ -221,23 +228,24 @@ function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
               Separate copy
             </label>
           )}
-          <button type="button" disabled={busy} onClick={() => void run()} className={PRIMARY}>
+          <RunPermissions mode={permissionMode} onChange={setPermissionMode} />
+          <button type="button" disabled={busy || blocked} onClick={() => void run()} className={PRIMARY}>
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
             Run
           </button>
         </div>
-        {error && (
+        {(blocked || error) && (
           <div role="alert" className="shrink-0 px-4 py-1.5 text-body text-[var(--status-red)]">
-            {error}
+            {blocked ? BLOCKED_FLOW : error}
           </div>
         )}
         {plan.steps.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-            <p className="max-w-md text-body leading-relaxed text-[var(--text-secondary)]">
-              Draw the work as steps. Each step runs as its own agent, on the model you choose, and
-              the lead agent starts them in order.
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-3 overflow-y-auto p-4 text-center">
+            <h2 className="text-lead font-semibold tracking-tight">Design a workflow</h2>
+            <p className="max-w-md text-lead leading-relaxed text-[var(--text-secondary)]">
+              Start with a template or add a step. Choose an agent for each step and connect the ones that depend on each other.
             </p>
-            <div className="flex flex-wrap justify-center gap-2">
+            <div className="mt-2 flex flex-wrap justify-center gap-3">
               {FLOW_TEMPLATES.map((t) => (
                 <button
                   key={t.name}
@@ -246,9 +254,10 @@ function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
                     setPlan({ ...t.plan, lead: plan.lead });
                     setVersion((v) => v + 1);
                   }}
-                  className={GHOST}
+                  className="flex min-w-40 flex-col gap-2 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-left text-body font-medium transition hover:-translate-y-0.5 hover:border-[var(--brand)]"
                 >
                   {t.name}
+                  <span className="text-caption font-normal text-[var(--text-muted)]">{t.plan.steps.length} steps</span>
                 </button>
               ))}
             </div>
@@ -270,6 +279,7 @@ function Designer({ onStarted }: { onStarted: (tabId: string) => void }) {
       </div>
       {step && (
         <SidePanel>
+          <button type="button" className={GHOST} onClick={() => setSelected(null)}>Done</button>
           <StepFields
             key={step.id}
             plan={plan}
@@ -316,7 +326,8 @@ function LiveFlow({ tab }: { tab: SessionTab }) {
 
   const sendStep = async () => {
     if (!draft || !added) return;
-    const problem = flowProblem(draft, team);
+    const problem = tab.ompState.canStartAgents === false && needsTaskTool(draft, team)
+      ? BLOCKED_FLOW : flowProblem(draft, team);
     if (problem) {
       setError(problem);
       return;
@@ -332,12 +343,12 @@ function LiveFlow({ tab }: { tab: SessionTab }) {
 
   return (
     <>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2 text-body text-[var(--text-secondary)]">
           <span className="min-w-0 flex-1 truncate">{status.label}</span>
           <button
             type="button"
-            disabled={tab.connectionStatus !== "ready"}
+            disabled={tab.connectionStatus !== "ready" || agentsBlocked(tab)}
             onClick={() => {
               setDraft(addStep(tab.flow ?? EMPTY_FLOW, newId()));
               setSelected(null);
@@ -353,7 +364,7 @@ function LiveFlow({ tab }: { tab: SessionTab }) {
         </div>
         {agentsBlocked(tab) && (
           <div role="alert" className="shrink-0 px-4 py-1.5 text-body text-[var(--status-amber)]">
-            The lead cannot start agents in this session. Open its chat to see why.
+            {BLOCKED_FLOW}
           </div>
         )}
         <FlowCanvas
@@ -402,6 +413,7 @@ function LiveFlow({ tab }: { tab: SessionTab }) {
         node &&
         node.id !== LEAD_ID && (
           <SidePanel>
+            <button type="button" className={GHOST} onClick={() => setSelected(null)}>Back to flow</button>
             <div className="text-body font-medium text-[var(--text-primary)]">{node.title}</div>
             {node.step?.task && (
               <p className="text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
@@ -429,27 +441,28 @@ export function FlowView() {
     return (busy ?? tabs.find((t) => t.subagents.some(isRunning)))?.id ?? DESIGN;
   });
   const tab = tabs.find((t) => t.id === shown);
+  const projects = useMemo(() => groupOpenTabs(tabs), [tabs]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] px-4 py-1.5">
-        {[{ id: DESIGN, title: "Designer" }, ...tabs].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            aria-pressed={(tab?.id ?? DESIGN) === t.id}
-            onClick={() => setShown(t.id)}
-            className={`max-w-52 shrink-0 truncate rounded-md px-2.5 py-1 text-body ${
-              (tab?.id ?? DESIGN) === t.id
-                ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
-                : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {t.title}
-          </button>
-        ))}
+      <div className="flex shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2">
+        <button type="button" onClick={() => setShown(DESIGN)}
+          aria-pressed={!tab}
+          className="rounded-lg px-3 py-1.5 text-body hover:bg-[var(--bg-surface-hover)] aria-pressed:bg-[var(--bg-surface-active)]">
+          Designer
+        </button>
+        <select aria-label="View session flow" value={tab?.id ?? DESIGN}
+          onChange={(e) => setShown(e.target.value)}
+          className="min-w-0 max-w-md truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-body">
+          <option value={DESIGN}>View session flow…</option>
+          {projects.map(({ path, sessions }) => (
+            <optgroup key={path} label={path}>
+              {sessions.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+            </optgroup>
+          ))}
+        </select>
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div className="flow-body flex min-h-0 flex-1">
         {tab ? (
           <LiveFlow key={tab.id} tab={tab} />
         ) : (

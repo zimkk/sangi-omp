@@ -38,7 +38,6 @@ import {
   SANGI_TERM_THEME_LIGHT,
 } from "./TerminalDrawer";
 import { preferredModelForProvider, splitSelector } from "../lib/modelPicker";
-import { antigravityStatus } from "../lib/localTools";
 import { addTerminalLinks } from "../lib/terminalLinks";
 import { LoginFlowController, type LoginRunState } from "../lib/authFlow";
 import type {
@@ -242,12 +241,7 @@ export function AccountsPanel() {
     recentModelCount,
     setSettingsOpen,
     importExternalSession,
-    agentPrograms,
-    refreshPrograms,
-    setInspectorTab,
-    setInspectorOpen,
   } = useApp();
-  const antigravity = antigravityStatus(agentPrograms);
 
   const [detectedAgents, setDetectedAgents] = useState<DetectedAgentInfo[]>([]);
   const [status, setStatus] = useState<ProvidersStatusResult | null>(null);
@@ -278,15 +272,14 @@ export function AccountsPanel() {
         detectInstalledAgents(settings.ompPath || undefined),
         getProvidersStatus(settings.ompPath || undefined),
         probeLocalLlms(customUrlRef.current || undefined),
-        refreshPrograms(),
       ]);
-      setDetectedAgents(agents);
+      setDetectedAgents(agents.filter((a) => a.id !== "antigravity"));
       setStatus(st);
       setLocalServers(locals);
     } finally {
       setScanning(false);
     }
-  }, [refreshPrograms, settings.ompPath]);
+  }, [settings.ompPath]);
 
   useEffect(() => {
     void refreshAll();
@@ -421,7 +414,7 @@ export function AccountsPanel() {
   return (
     <div className="space-y-5">
       {/* Live Auto-Discovery Header */}
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
         <div className="flex items-start gap-3">
           <div
             className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
@@ -431,11 +424,11 @@ export function AccountsPanel() {
           </div>
           <div>
             <div className="text-body font-medium text-[var(--text-primary)]">
-              Auto-Detected Agents & Subscriptions
+              Connected agents and models
             </div>
             <p className="mt-0.5 text-caption text-[var(--text-muted)]">
               {scanning
-                ? "Scanning local CLI installations, OAuth sessions, and localhost LLM engines…"
+                ? "Checking local agents and model connections…"
                 : `${readyCount} signed-in or active agent${readyCount === 1 ? "" : "s"} detected · ${status?.totalModels ?? 0} models ready`}
             </p>
           </div>
@@ -492,7 +485,7 @@ export function AccountsPanel() {
         {detectedAgents.map((agent) => (
           <div
             key={agent.id}
-            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 transition hover:border-[var(--border-default)]"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 transition hover:border-[var(--border-default)]"
           >
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -500,14 +493,7 @@ export function AccountsPanel() {
                   {agent.name}
                 </span>
 
-                {agent.id === "antigravity" ? (
-                  antigravity.ready && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-micro text-[var(--status-green)]">
-                      <CheckCircle2 className="h-2.5 w-2.5" />
-                      Ready for agents
-                    </span>
-                  )
-                ) : agent.linkedInOmp ? (
+                {agent.linkedInOmp ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-micro text-[var(--status-green)]">
                     <CheckCircle2 className="h-2.5 w-2.5" />
                     Active in Sangi ({agent.modelCount})
@@ -532,7 +518,7 @@ export function AccountsPanel() {
               </div>
 
               <div className="mt-0.5 text-caption text-[var(--text-muted)]">
-                {agent.id === "antigravity" ? antigravity.text : agent.statusSummary}
+                {agent.statusSummary}
               </div>
 
               {agent.localModels.length > 0 && (
@@ -565,19 +551,6 @@ export function AccountsPanel() {
                 </button>
               )}
 
-              {agent.id === "antigravity" ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    setInspectorTab("agents");
-                    setInspectorOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-1.5 text-caption font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-surface-hover)]"
-                >
-                  Open team
-                </button>
-              ) : (
               <button
                 type="button"
                 onClick={() => void handleUseAgent(agent)}
@@ -595,14 +568,13 @@ export function AccountsPanel() {
                       ? "Register Local"
                       : "Sign in"}
               </button>
-              )}
             </div>
           </div>
         ))}
       </div>
 
       {/* Custom Local OpenAI-Compatible Endpoint */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-body font-medium text-[var(--text-primary)]">
             <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />

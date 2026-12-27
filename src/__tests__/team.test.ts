@@ -184,7 +184,7 @@ describe("a session's team", () => {
       member("a", { name: "A", model: "" }),
     ]);
     expect(mergeAppSettings({ team } as never).team).toEqual(team);
-    expect(mergeAppSettings({} as never).ompExtensions).toBe(true);
+    expect("ompExtensions" in mergeAppSettings({} as never)).toBe(false);
   });
 });
 
@@ -287,6 +287,12 @@ describe("sessions with a team", () => {
     const off = { ompState: { canStartAgents: false } };
     expect(agentsBlocked(tab({ ...off, team }))).toBe(true);
     expect(agentsBlocked(tab(off))).toBe(false);
+    const step = { id: "a", name: "Check", task: "Read the title" };
+    const flow = { steps: [step], goal: "", edges: [] };
+    expect(agentsBlocked(tab({ ...off, flow }))).toBe(true);
+    expect(agentsBlocked(tab({ flow }))).toBe(false);
+    const local = { ...flow, steps: [{ ...step, model: "antigravity-cli/test" }] };
+    expect(agentsBlocked(tab({ ...off, flow: local }))).toBe(false);
     expect(agentsBlocked(tab({ team }))).toBe(false);
     expect(agentsBlocked(tab({ ...off, team, connectionStatus: "connecting" }))).toBe(false);
   });

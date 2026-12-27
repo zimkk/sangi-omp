@@ -1,15 +1,12 @@
-## Summary
+## What changes for the user?
 
-<!-- Briefly describe what this PR changes and why. -->
-
-## Changes
-
-- 
+<!-- Describe the workflow and link the issue. -->
 
 ## Verification
 
-- [ ] `bun test` passes
-- [ ] `bun run build` (`tsc && vite build`) passes with 0 errors
-- [ ] `cargo check --manifest-path src-tauri/Cargo.toml` passes with no new warnings
-- [ ] `cargo test --lib --manifest-path src-tauri/Cargo.toml` passes
-- [ ] Tested live in `bun run tauri:dev`
+- [ ] Frontend tests and production build
+- [ ] Rust checks and tests
+- [ ] Relevant desktop workflows on the platforms listed below
+- [ ] Updated docs or changelog where needed
+
+<!-- List operating systems, commands run, skipped checks and known limitations. Use sample projects in screenshots. Remove secrets and personal paths. -->

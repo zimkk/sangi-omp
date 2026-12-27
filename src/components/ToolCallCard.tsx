@@ -7,7 +7,7 @@ import { browserToolSummary, isBrowserTool } from "../lib/browserTools";
 import { formatDuration, justNow } from "../lib/format";
 import { agentTitle } from "../lib/localAgents";
 import { agentLine, assignments, isRunning } from "../lib/subagents";
-import { StatusDot, agentColor, modelBadge, useNow } from "./AgentsPanel";
+import { StatusCube, agentColor, useNow } from "./AgentsPanel";
 import type { ToolCallItem } from "../types/omp";
 
 /** omp's patches name each file on an "@@:open path" line. */
@@ -109,7 +109,6 @@ function CallAgents({ tool }: { tool: ToolCallItem }) {
           // Not answered yet, or by an older omp
           mine.find((a) => a.id.split(".").pop()!.replace(/-\d+$/, "") === item.name) ||
           mine.find((a) => (a.index ?? 0) === i);
-        const model = agent?.model ?? item.model;
         return (
           <button
             key={i}
@@ -119,15 +118,10 @@ function CallAgents({ tool }: { tool: ToolCallItem }) {
             className="block w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-left enabled:hover:border-[var(--border-strong)]"
           >
             <span className="flex items-center gap-1.5">
-              {agent && <StatusDot color={agentColor(agent)} pulse={isRunning(agent)} />}
+              {agent && <StatusCube color={agentColor(agent)} pulse={isRunning(agent)} />}
               <span className="truncate text-body font-medium text-[var(--text-primary)]">
                 {agent ? agentTitle(agent) : item.name}
               </span>
-              {model && (
-                <span className="truncate font-mono text-micro text-[var(--brand)]">
-                  {modelBadge(model).name}
-                </span>
-              )}
               {agent && (
                 <span className="ml-auto max-w-[45%] shrink-0 truncate text-caption text-[var(--text-muted)]">
                   {agentLine(agent, now)}
@@ -160,6 +154,8 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
     <div className={`my-0.5 ${justNow(tool.startedAt) ? "sangi-rise" : ""}`}>
       <button
         type="button"
+        aria-expanded={expanded}
+        title={detail || label}
         onClick={() => setExpanded((v) => !v)}
         className="group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-body transition hover:bg-[var(--bg-surface-hover)]"
       >

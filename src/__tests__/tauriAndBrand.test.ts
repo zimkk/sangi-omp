@@ -68,8 +68,8 @@ describe("Sangi brand palettes & settings schema", () => {
 
   test("DEFAULT_SETTINGS provides cohesive Sangi defaults and mergeAppSettings clamps sizes", () => {
     expect(DEFAULT_SETTINGS.brandAccent).toBe("ember");
-    expect(DEFAULT_SETTINGS.watermarkEnabled).toBe(true);
-    expect(DEFAULT_SETTINGS.watermarkAnimated).toBe(true);
+    expect(DEFAULT_SETTINGS.watermarkEnabled).toBe(false);
+    expect(DEFAULT_SETTINGS.watermarkAnimated).toBe(false);
     expect(DEFAULT_SETTINGS.defaultPermissionMode).toBe("ask");
 
     expect(mergeAppSettings(null)).toEqual(DEFAULT_SETTINGS);

@@ -64,8 +64,6 @@ pub struct OmpStartOptions {
     pub agents: Option<Vec<SessionAgent>>,
     /// Added to the lead's system prompt.
     pub team_brief: Option<String>,
-    /// Starts without the user's omp extensions.
-    pub no_extensions: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,9 +179,8 @@ pub fn build_omp_args(opts: &OmpStartOptions) -> Vec<String> {
         args.push("--max-cost".to_string());
         args.push(max_cost.to_string());
     }
-    if opts.no_extensions.unwrap_or(false) {
-        args.push("--no-extensions".to_string());
-    }
+    // Keep all Sangi sessions on OMP without user or project extension discovery.
+    args.push("--no-extensions".to_string());
     for dir in opts.add_dirs.iter().flatten() {
         // omp refuses to start on a folder that is gone
         if PathBuf::from(dir).is_dir() {
@@ -934,7 +931,6 @@ mod tests {
             config_overlay: None,
             agents: None,
             team_brief: None,
-            no_extensions: Some(true),
         };
         let args = build_omp_args(&opts);
         assert_eq!(&args[0..2], &["--mode", "rpc-ui"]);
@@ -962,6 +958,7 @@ mod tests {
         let opts: OmpStartOptions = serde_json::from_value(serde_json::json!({
             "instanceId": "tab-1",
             "cwd": "",
+            "noExtensions": false, // Legacy settings must not re-enable extension discovery.
             "addDirs": [tmp.clone(), "/no/such/folder/sangi"],
             "maxCost": 0.0,
         }))
@@ -969,6 +966,7 @@ mod tests {
         let args = build_omp_args(&opts);
         assert!(args.windows(2).any(|w| w == ["--add-dir", tmp.as_str()]));
         assert_eq!(args.iter().filter(|a| *a == "--add-dir").count(), 1);
+        assert!(args.contains(&"--no-extensions".to_string()));
         assert!(!args.contains(&"--max-cost".to_string()), "0 means no limit");
     }
 
@@ -1009,7 +1007,7 @@ mod tests {
         };
         let tmp = std::env::temp_dir();
         let mut cmd = Command::new(&binary);
-        cmd.args(["--mode", "rpc-ui", "--no-session", "--cwd"])
+        cmd.args(["--mode", "rpc-ui", "--no-extensions", "--no-session", "--cwd"])
             .arg(&tmp)
             .env("PATH", augmented_path())
             .env("ANTHROPIC_API_KEY", "sk-ant-sangi-backend-test")

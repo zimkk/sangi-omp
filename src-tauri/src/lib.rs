@@ -14,7 +14,7 @@ mod terminal;
 mod updates;
 mod workspace;
 
-use local_agents::{LocalAgentOptions, LocalAgents, Program, ProgramStatus};
+use local_agents::LocalAgents;
 use manage::{
     create_skill, delete_mcp_server, list_instruction_docs, list_mcp_servers, list_skills,
     list_workspace_artifacts, omp_agent_dir, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
@@ -126,25 +126,6 @@ async fn omp_stop_session(
 }
 
 #[tauri::command]
-async fn local_agent_status(kind: Program) -> ProgramStatus {
-    local_agents::status(kind).await
-}
-
-#[tauri::command(async)]
-fn local_agent_programs() -> Vec<Program> {
-    local_agents::installed()
-}
-
-#[tauri::command]
-async fn local_agent_start(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    options: LocalAgentOptions,
-) -> Result<(), String> {
-    state.local.start(app, options).await
-}
-
-#[tauri::command]
 async fn local_agent_send(
     state: State<'_, AppState>,
     run_id: String,
@@ -197,7 +178,7 @@ async fn omp_list_running(state: State<'_, AppState>) -> Result<Vec<(String, Str
 
 #[tauri::command(async)]
 fn sessions_list(cwd_filter: Option<String>, limit: Option<usize>) -> Vec<SavedSessionSummary> {
-    list_saved_sessions(cwd_filter, limit.unwrap_or(80))
+    list_saved_sessions(cwd_filter, limit.unwrap_or(usize::MAX))
 }
 
 /// Off the main thread: these files can be large.
@@ -704,9 +685,6 @@ pub fn run() {
             omp_start_session,
             omp_stop_session,
             omp_update_agents,
-            local_agent_programs,
-            local_agent_status,
-            local_agent_start,
             local_agent_send,
             local_agent_stop,
             local_agent_list,

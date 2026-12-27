@@ -1,26 +1,32 @@
+import { groupOpenTabs } from "../lib/openProjects";
 import React, { useEffect, useMemo, useState } from "react";
+import { SangiVoxelLogo } from "./SangiLogo";
 import { Bot, Square } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { baseName, formatCost, formatTokens } from "../lib/format";
 import { modelSelector, providerLabel, splitSelector } from "../lib/modelPicker";
 import { sessionStage } from "../lib/orchestration";
 import { agentCost, agentLine, agentTokens, isRunning, summarize } from "../lib/subagents";
-import { PROGRAM_LABELS, agentTitle } from "../lib/localAgents";
+import { agentTitle } from "../lib/localAgents";
 import type { SessionTab, Subagent, TeamMember } from "../types/omp";
 import { TeamEditor } from "./TeamEditor";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function StatusDot({ color, pulse }: { color: string; pulse?: boolean }) {
+export function StatusCube({ color, pulse }: { color: string; pulse?: boolean }) {
   return (
     <span
-      className={`h-1.5 w-1.5 shrink-0 rounded-full ${pulse ? "sangi-ping" : ""}`}
-      style={{ backgroundColor: `var(${color})`, color: `var(${color})` }}
-    />
+      aria-hidden="true"
+      className={pulse ? "agent-cube agent-cube-active" : "agent-cube"}
+      style={{ color: 'var(' + color + ')' }}
+    >
+      <SangiVoxelLogo className="size-full" />
+    </span>
   );
 }
 
 export function agentColor(agent: Subagent): string {
+  if (agent.status === "pending" || agent.retry) return "--status-amber";
   if (isRunning(agent)) return "--status-blue";
   if (agent.status === "completed") return "--status-green";
   return agent.status === "failed" ? "--status-red" : "--text-muted";
@@ -46,39 +52,6 @@ export function modelBadge(model: string): { name: string; provider: string | nu
   return parts
     ? { name: parts.id, provider: providerLabel(parts.provider) }
     : { name: model, provider: null };
-}
-
-/** An agent's model, and what is out of the ordinary: omp ran it on another one than it was asked
- * to, or another program runs it. */
-export function ModelBadge({ agent }: { agent: Subagent }) {
-  if (!agent.model) return null;
-  const { name, provider } = modelBadge(agent.model);
-  if (agent.local) {
-    const { kind, replaces } = agent.local;
-    return (
-      <span className="flex min-w-0 items-center gap-1.5 text-micro">
-        <span className="truncate font-mono text-[var(--brand)]">{name}</span>
-        <span
-          className={`truncate ${replaces ? "text-[var(--status-amber)]" : "text-[var(--text-muted)]"}`}
-          title={`Runs in the ${PROGRAM_LABELS[kind]} program on this computer${replaces ? `, because Sangi could not run ${replaces}` : ""}`}
-        >
-          {replaces ? `fallback in ${PROGRAM_LABELS[kind]}` : `in ${PROGRAM_LABELS[kind]}`}
-        </span>
-      </span>
-    );
-  }
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-micro">
-      <span className="truncate font-mono text-[var(--brand)]">{name}</span>
-      {agent.askedModel ? (
-        <span className="truncate text-[var(--status-amber)]">
-          instead of {modelBadge(agent.askedModel).name}
-        </span>
-      ) : (
-        provider && <span className="truncate text-[var(--text-muted)]">{provider}</span>
-      )}
-    </span>
-  );
 }
 
 /** One agent at a glance. Opens its chat. */
@@ -107,10 +80,9 @@ export function AgentRow({ tabId, agent, now }: { tabId: string; agent: Subagent
         className="min-w-0 flex-1 space-y-1 text-left"
       >
         <span className="flex items-center gap-1.5">
-          <StatusDot color={agentColor(agent)} pulse={running} />
+          <StatusCube color={agentColor(agent)} pulse={running} />
           <span className="truncate text-body font-medium text-[var(--text-primary)]">{agentTitle(agent)}</span>
         </span>
-        <ModelBadge agent={agent} />
         <span
           className={`line-clamp-2 text-caption break-words ${agent.status === "failed" ? "text-[var(--status-red)]" : "text-[var(--text-secondary)]"}`}
         >
@@ -144,9 +116,11 @@ export function sessionStatus(tab: SessionTab): { label: string; color: string; 
   if (tab.connectionStatus !== "ready") return { label: "Starting", color: "--text-muted" };
   if (tab.ompState.isStreaming) return { label: "Working", color: "--status-blue", pulse: true };
   if (tab.awaitingAgents || summarize(tab.subagents).running > 0) {
-    return { label: "Waiting for agents", color: "--status-blue", pulse: true };
+    return { label: "Waiting for agents", color: "--status-amber", pulse: true };
   }
-  return { label: sessionStage(tab) === "review" ? "Done" : "Idle", color: "--status-green" };
+  return sessionStage(tab) === "review"
+    ? { label: "Done", color: "--status-green" }
+    : { label: "Idle", color: "--text-muted" };
 }
 
 /** Working agents first, then the latest, each followed by the agents it started. */
@@ -167,12 +141,11 @@ function SessionCard({ tab, now }: { tab: SessionTab; now: number }) {
   const { activeTabId, switchTab } = useApp();
   const status = sessionStatus(tab);
   const totals = summarize(tab.subagents);
-  const model = tab.ompState.model;
   const agents = agentTree(tab.subagents);
 
   return (
     <section
-      className={`rounded-xl border bg-[var(--bg-subtle)] p-2 ${
+      className={`rounded-2xl border bg-[var(--bg-surface)] p-3 ${
         tab.id === activeTabId ? "border-[var(--border-strong)]" : "border-[var(--border-subtle)]"
       }`}
     >
@@ -183,15 +156,13 @@ function SessionCard({ tab, now }: { tab: SessionTab; now: number }) {
         className="block w-full px-1 text-left"
       >
         <span className="flex items-center gap-1.5">
-          <StatusDot color={status.color} pulse={status.pulse} />
+          <StatusCube color={status.color} pulse={status.pulse} />
           <span className="min-w-0 flex-1 truncate text-body font-medium text-[var(--text-primary)]">
             {tab.title}
           </span>
           <span className="shrink-0 text-micro text-[var(--text-muted)]">{status.label}</span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5 text-micro text-[var(--text-muted)]">
-          <span className="truncate">{model ? (model.name ?? model.id) : "No model"}</span>
-          <span>·</span>
           <span className="truncate" title={[tab.cwd, ...tab.extraDirs].join("\n")}>
             {baseName(tab.projectRoot ?? tab.cwd)}
             {tab.extraDirs.length > 0 && ` +${tab.extraDirs.length}`}
@@ -317,14 +288,20 @@ export function AgentsPanel() {
             key={view}
             type="button"
             onClick={() => setMainView(view)}
-            className="flex-1 rounded-md border border-[var(--border-subtle)] py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            className="flex-1 rounded-xl border border-[var(--border-default)] py-2 text-body text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             {view === "board" ? "Open board" : "Open flow"}
           </button>
         ))}
       </div>
-      {tabs.map((tab) => (
-        <SessionCard key={tab.id} tab={tab} now={now} />
+      {groupOpenTabs(tabs).map(({ path, sessions }) => (
+        <section key={path} className="space-y-2 pt-2">
+          <h3 className="flex min-w-0 items-center gap-2 px-1 text-caption font-medium text-[var(--text-muted)]">
+            <span className="truncate" title={path}>{baseName(path) || path}</span>
+            <span className="ml-auto">{sessions.length} {sessions.length === 1 ? "session" : "sessions"}</span>
+          </h3>
+          {sessions.map((tab) => <SessionCard key={tab.id} tab={tab} now={now} />)}
+        </section>
       ))}
       {tabs.every((t) => t.subagents.length === 0) && (
         <div className="flex items-start gap-2 px-1 py-2 text-caption leading-relaxed text-[var(--text-muted)]">

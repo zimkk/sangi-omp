@@ -14,7 +14,7 @@ import { SettingCard, SettingRow, ToggleSwitch } from "./SettingsModal";
 const BUTTON =
   "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-body transition-colors disabled:opacity-40";
 const ICON_BUTTON =
-  "flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]";
+  "flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]";
 const FIELD =
   "w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 text-body leading-relaxed text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]";
 const DRAFT_PROMPT =
@@ -271,7 +271,7 @@ export function ProjectSettingsPanel({ onRestartNeeded }: { onRestartNeeded: () 
   return (
     <>
       <div>
-        <div className="text-lead font-medium text-[var(--text-primary)]">{baseName(root)}</div>
+        <div className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">{baseName(root)}</div>
         <div className="mt-0.5 truncate text-caption text-[var(--text-muted)]" title={root}>
           {root}
         </div>

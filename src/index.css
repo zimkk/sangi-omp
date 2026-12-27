@@ -13,31 +13,31 @@
 }
 
 /* ============================================================================
-   SANGI BRAND SYSTEM — "Obsidian & Ember" (Dark) / "Alabaster & Ember" (Light)
-   Original warm geometric identity — zero Vercel monochrome clone chrome.
+   SANGI BRAND SYSTEM — "Graphite" (Dark) / "Alabaster & Ember" (Light)
+   Neutral surfaces keep the selected accent distinct.
    ============================================================================ */
 
 :root,
 .dark {
   color-scheme: dark;
-  --bg-canvas: #0b0a0d;
-  --bg-rail: #070609;
-  --bg-subtle: #111015;
-  --bg-surface: #15141a;
+  --bg-canvas: #212120;
+  --bg-rail: #191918;
+  --bg-subtle: #252524;
+  --bg-surface: #2a2a29;
   --bg-surface-hover: rgba(255, 245, 238, 0.048);
   --bg-surface-active: rgba(255, 245, 238, 0.085);
-  --bg-elevated: #17151c;
-  --bg-input: #131218;
-  --bg-user-msg: #1c1a21;
-  --bg-code: #0d0c10;
+  --bg-elevated: #30302f;
+  --bg-input: #242423;
+  --bg-user-msg: #353533;
+  --bg-code: #191918;
 
   --border-subtle: rgba(255, 242, 232, 0.075);
   --border-default: rgba(255, 242, 232, 0.12);
   --border-strong: rgba(255, 242, 232, 0.24);
 
-  --text-primary: #f4f1ec;
-  --text-secondary: #a8a29e;
-  --text-muted: #8f8883;
+  --text-primary: #f5f5f2;
+  --text-secondary: #c3c3bd;
+  --text-muted: #a2a29c;
 
   /* Signature Sangi Ember-Coral Accent */
   --brand: #e86f4a;
@@ -55,7 +55,7 @@
   --voxel-stroke: rgba(11, 10, 13, 0.45);
 
   --accent-bg: #e86f4a;
-  --accent-fg: #0b0a0d;
+  --accent-fg: #212120;
   --accent-hover: #f2815d;
 
   --selection-bg: rgba(232, 111, 74, 0.28);
@@ -79,14 +79,14 @@
   --diff-hunk-bg: rgba(232, 111, 74, 0.08);
   --diff-hunk-fg: #ffad8f;
 
-  --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.3), 0 5px 18px rgba(0, 0, 0, 0.14);
   --shadow-popover: 0 0 0 1px rgba(255, 240, 228, 0.1), 0 2px 6px rgba(0, 0, 0, 0.35), 0 16px 40px rgba(0, 0, 0, 0.5);
 }
 
 .light {
   color-scheme: light;
-  --bg-canvas: #faf9f6;
-  --bg-rail: #f3f1ec;
+  --bg-canvas: #fcfcfb;
+  --bg-rail: #f4f4f2;
   --bg-subtle: #f5f3ee;
   --bg-surface: #ffffff;
   --bg-surface-hover: rgba(28, 25, 23, 0.045);
@@ -102,7 +102,7 @@
 
   --text-primary: #1c1917;
   --text-secondary: #57534e;
-  --text-muted: #6f6962;
+  --text-muted: #696964;
 
   --brand: #b84621;
   --brand-hover: #a93f1e;
@@ -111,7 +111,7 @@
 
   --voxel-top: #44403c;
   --voxel-left: #78716c;
-  --voxel-right: #a8a29e;
+  --voxel-right: #c3c3bd;
   --brand-voxel-top: #f2845c;
   --brand-voxel-left: #d95b34;
   --brand-voxel-right: #9c3a1c;
@@ -257,6 +257,11 @@ body,
   accent-color: var(--brand);
 }
 
+@layer base {
+  button:enabled { cursor: pointer; transition: background-color 140ms, color 140ms, border-color 140ms; }
+  button:disabled { cursor: default; }
+}
+
 /* Keyboard focus is always visible; a mouse click does not draw it */
 :focus-visible {
   outline: 2px solid var(--brand);
@@ -345,20 +350,6 @@ select:focus-visible {
 .sangi-cells i:nth-child(2) { animation-delay: 0.14s; }
 .sangi-cells i:nth-child(4) { animation-delay: 0.28s; }
 .sangi-cells i:nth-child(3) { animation-delay: 0.42s; }
-
-@keyframes sangi-ping {
-  to { transform: scale(2.8); opacity: 0; }
-}
-.sangi-ping { position: relative; }
-.sangi-ping::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: currentColor;
-  opacity: 0.55;
-  animation: sangi-ping 1.5s cubic-bezier(0, 0, 0.3, 1) infinite;
-}
 
 @keyframes sangi-settle {
   from { transform: scale(0); }
@@ -646,3 +637,66 @@ kbd,
   border-top: 1px solid var(--border-subtle);
   margin: 1.25em 0;
 }
+
+/* Keep the step editor usable beside a browser or inspector. */
+@container (width < 740px) {
+  .flow-body:has(> .flow-details) > :first-child { display: none; }
+  .flow-body > .flow-details { width: 100%; border-left: 0; }
+}
+
+.workspace-surface {
+  margin: 0 5px 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  corner-shape: squircle;
+}
+
+/* Use the same seven voxels as the wordmark, with the state tint on each face. */
+.agent-cube {
+  display: inline-flex;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  --voxel-top: currentColor;
+  --voxel-left: color-mix(in srgb, currentColor 78%, var(--bg-canvas));
+  --voxel-right: color-mix(in srgb, currentColor 54%, var(--bg-canvas));
+  --brand-voxel-top: color-mix(in srgb, currentColor 68%, white);
+  --brand-voxel-left: currentColor;
+  --brand-voxel-right: var(--voxel-left);
+  --voxel-stroke: var(--bg-canvas);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent-cube-active { animation: agent-breathe 2s ease-in-out infinite; }
+  @keyframes agent-breathe { 50% { opacity: .72; } }
+}
+
+/* Windows caption buttons share the tab rail and retain full-height hit targets. */
+/* Wry enables WebView2 native caption hit testing. Keep Tauri's drag
+   attributes as a fallback for older runtimes without non-client regions. */
+.windows-caption {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.windows-caption :is(button, .caption-tabs, .caption-tools, .window-controls) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.window-controls { margin-left: 10px; }
+.window-controls button {
+  display: grid;
+  place-items: center;
+  width: calc(46px / var(--ui-zoom, 1));
+  color: var(--text-secondary);
+  cursor: default;
+  border-radius: 0;
+}
+.window-controls svg {
+  width: calc(12px / var(--ui-zoom, 1));
+  height: calc(12px / var(--ui-zoom, 1));
+  fill: none;
+  stroke: currentColor;
+  pointer-events: none;
+}
+.window-controls button:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.window-controls button:last-child:hover { background: #c42b1c; color: white; }
+.window-controls button:focus-visible { outline-offset: -3px; }

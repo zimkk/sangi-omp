@@ -185,6 +185,7 @@ export function agentLine(agent: Subagent, now: number): string {
     const when = seconds > 0 ? ` in ${seconds}s` : "";
     return `Waiting for its provider, retry ${agent.retry.attempt} of ${agent.retry.maxAttempts}${when}`;
   }
+  if (agent.status === "pending") return agent.activity || "Waiting";
   if (isRunning(agent)) return agent.activity ?? "Working";
   if (agent.status === "completed") return "Done";
   if (agent.status === "failed") return agent.error ? `Failed: ${agent.error}` : "Failed";

@@ -78,11 +78,12 @@ export function OmpSetupGate() {
     >
       <div
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="w-full max-w-[540px] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+        role="dialog" aria-modal="true" aria-labelledby="setup-title"
+        className="max-h-full w-full max-w-[540px] overflow-auto rounded-[24px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
       >
         <div className="flex flex-col items-center px-6 pt-7 pb-5 text-center">
           <SangiVoxelLogo className="mb-3.5 h-12 w-12" animated working={status === "installing"} />
-          <h2 className="text-[17px] font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
+          <h2 id="setup-title" className="text-xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
             {status === "installed"
               ? "Sangi is ready"
               : isUpgrade

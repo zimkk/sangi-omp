@@ -6,9 +6,8 @@ import { formatDuration } from "../lib/format";
 import { agentTitle, parseReport } from "../lib/localAgents";
 import { parseRelay } from "../lib/subagents";
 import { MarkdownView } from "./MarkdownView";
-import { SangiVoxelLogo } from "./SangiLogo";
 import { ToolCallCard } from "./ToolCallCard";
-import type { ChatEntry } from "../types/omp";
+import type { ChatEntry, ToolCallItem } from "../types/omp";
 
 const REPORT_LINES = { completed: "has reported", failed: "failed", aborted: "was stopped" };
 const REPORT_COLORS = { completed: "--status-green", failed: "--status-red", aborted: "--text-muted" };
@@ -80,6 +79,31 @@ function renderUserTextWithMentions(text: string) {
   });
 }
 
+/** Fold only routine successful runs. Keep edits, failures and tasks visible. */
+function ToolRun({ tools }: { tools: ToolCallItem[] }) {
+  const [open, setOpen] = useState(false);
+  const compact = tools.length >= 3 && tools.every((tool) =>
+    tool.status === "success" && !tool.diff && !tool.images?.length &&
+    !["local_agent", "task"].includes(tool.toolName)
+  );
+  return (
+    <div className="my-1 overflow-hidden">
+      {compact && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]">
+          <Check className="size-4 text-[var(--text-muted)]" />
+          {tools.length} tools completed
+          <span className="min-w-0 flex-1 truncate text-left text-caption text-[var(--text-muted)]">
+            {[...new Set(tools.map((tool) => tool.toolName))].join(" · ")}
+          </span>
+          <ChevronRight className={`size-4 transition-transform ${open ? "rotate-90" : ""}`} />
+        </button>
+      )}
+      {(!compact || open) && tools.map((tool) => <ToolCallCard key={tool.id} tool={tool} />)}
+    </div>
+  );
+}
+
 function ThinkingBlock({
   thinking,
   durationMs,
@@ -96,6 +120,7 @@ function ThinkingBlock({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="inline-flex items-center gap-1.5 rounded-md py-1 text-body text-[var(--text-muted)] transition hover:text-[var(--text-secondary)]"
       >
         <ChevronRight
@@ -127,7 +152,9 @@ function ThinkingBlock({
 export function ChatEntries({
   entries,
   onRewind,
+  speaker = "Sangi",
 }: {
+  speaker?: string;
   entries: ChatEntry[];
   onRewind?: (checkpointId: string) => void;
 }) {
@@ -151,7 +178,7 @@ export function ChatEntries({
         const { text, labels } = splitPicked(relay?.message ?? entry.text);
         return (
           <div key={entry.id} className="group flex flex-col items-end">
-            <div className="max-w-[85%] rounded-2xl bg-[var(--bg-user-msg)] px-4 py-2.5 text-lead leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
+            <div className="max-w-[85%] rounded-[20px] rounded-br-md border border-[var(--border-subtle)] bg-[var(--bg-user-msg)] px-4 py-3 text-[length:var(--chat-font-size,15px)] leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
               {entry.images && entry.images.length > 0 && (
                 <div className="mb-2.5 flex flex-wrap gap-2">
                   {entry.images.map((img, i) => (
@@ -232,7 +259,7 @@ export function ChatEntries({
         return (
           <div
             key={entry.id}
-            className="border-l-2 py-0.5 pl-3 font-mono text-body whitespace-pre-wrap text-[var(--text-secondary)]"
+            className="rounded-lg border-l-2 bg-[var(--bg-subtle)] px-3 py-2 text-body whitespace-pre-wrap text-[var(--text-secondary)]"
             style={{
               borderColor:
                 entry.level === "error"
@@ -250,6 +277,14 @@ export function ChatEntries({
       // Assistant turn
       return (
         <div key={entry.id} className="group pl-0.5">
+          {entry.text && (
+            <div className="mb-2 flex min-w-0 items-center gap-2 text-body">
+              <span className="truncate font-semibold">{speaker}</span>
+              <time className="ml-auto shrink-0 text-caption tabular-nums text-[var(--text-muted)]">
+                {new Date(entry.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              </time>
+            </div>
+          )}
           {entry.thinking && (
             <ThinkingBlock
               thinking={entry.thinking}
@@ -261,11 +296,7 @@ export function ChatEntries({
           )}
 
           {entry.toolCalls.length > 0 && (
-            <div className="my-2 space-y-1">
-              {entry.toolCalls.map((tool) => (
-                <ToolCallCard key={tool.id} tool={tool} />
-              ))}
-            </div>
+            <ToolRun tools={entry.toolCalls} />
           )}
 
           {entry.text && (
@@ -275,7 +306,7 @@ export function ChatEntries({
           )}
 
           {!entry.isStreaming && entry.text && (
-            <div className="mt-2.5 flex items-center gap-3 text-caption text-[var(--text-muted)] opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            <div className="mt-1.5 flex items-center gap-4 text-caption text-[var(--text-muted)] opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
               <button
                 type="button"
                 onClick={() => handleCopy(entry.id, entry.text)}
@@ -301,11 +332,7 @@ export function ChatEntries({
                 <BookmarkPlus className="h-3 w-3" strokeWidth={1.65} />
                 Save artifact
               </button>
-              {entry.modelName && (
-                <span className="ml-auto font-mono text-micro opacity-65">
-                  {entry.modelName}
-                </span>
-              )}
+
             </div>
           )}
         </div>

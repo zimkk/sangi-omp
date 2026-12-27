@@ -10,7 +10,7 @@ import {
 } from "../lib/subagents";
 import { agentTitle } from "../lib/localAgents";
 import type { ChatEntry, SessionTab, Subagent } from "../types/omp";
-import { ModelBadge, StatusDot, agentColor, agentDuration, agentUsed, useNow } from "./AgentsPanel";
+import { StatusCube, agentColor, agentDuration, agentUsed, useNow } from "./AgentsPanel";
 import { entryActivity } from "../lib/activity";
 import { ActivityLine } from "./Activity";
 import { ChatEntries } from "./ChatEntries";
@@ -116,20 +116,19 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2">
+      <header className="flex shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-5 py-3">
         <button
           type="button"
           onClick={() => showAgent(tab.id, null)}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-body text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Lead
+          Back to lead
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <StatusDot color={agentColor(agent)} pulse={running} />
-            <span className="truncate text-body font-medium text-[var(--text-primary)]">{title}</span>
-            <ModelBadge agent={agent} />
+            <StatusCube color={agentColor(agent)} pulse={running} />
+            <span className="truncate text-lead font-semibold text-[var(--text-primary)]">{title}</span>
           </div>
           <div className="truncate text-caption text-[var(--text-muted)]" title={agent.error}>
             {agentLine(agent, now)}
@@ -163,7 +162,7 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
             <Loader2 className="h-4 w-4 animate-spin text-[var(--text-muted)]" />
           ) : (
             <>
-              <ChatEntries entries={entries} />
+              <ChatEntries entries={entries} speaker={title} />
               {running && !tab.pendingUiRequests.some((q) => q.raw.localAgent === agent.id) && (
                 <ActivityLine label={entryActivity(entries)} since={agent.startedAt} />
               )}
@@ -200,7 +199,7 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
               void send();
             }}
             style={{ boxShadow: "var(--shadow-composer)" }}
-            className="flex items-end gap-2 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2 pl-4 focus-within:border-[var(--border-strong)]"
+            className="flex items-end gap-2 rounded-[22px] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2 pl-4 focus-within:border-[var(--border-strong)]"
           >
             <textarea
               rows={Math.min(8, draft.split("\n").length)}

@@ -1,7 +1,7 @@
 {
   "name": "sangi-omp",
   "private": true,
-  "version": "0.6.0",
+  "version": "1.0.0",
   "author": "Hassan \"zimkk\" Nazir (https://github.com/zimkk)",
   "license": "MIT",
   "packageManager": "bun@1.4.5",
@@ -29,7 +29,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && bun scripts/check-bundle.mjs",
     "test": "bun test",
     "preview": "vite preview",
     "tauri": "tauri",

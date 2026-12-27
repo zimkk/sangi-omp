@@ -3,6 +3,7 @@ import {
   addShell,
   closeShells,
   isTerminalToggle,
+  isPanelShortcut,
   NO_TERMINALS,
   ptyIdOf,
   restartShell,
@@ -68,4 +69,14 @@ test("the shortcut of the drawer is not the shell's, but Ctrl+J on a Mac is", ()
   expect(isTerminalToggle({ ...ctrl, key: "J" }, false)).toBe(true);
   expect(isTerminalToggle({ ...ctrl, key: "k" }, false)).toBe(false);
   expect(isTerminalToggle({ ...ctrl, altKey: true }, false)).toBe(false);
+});
+
+test("the browser and board can open from the terminal without stealing shell controls", () => {
+  const key = { key: "B", ctrlKey: true, altKey: false, metaKey: false, shiftKey: true };
+  expect(isPanelShortcut(key, false)).toBe(true);
+  expect(isPanelShortcut({ ...key, key: "O" }, false)).toBe(true);
+  expect(isPanelShortcut({ ...key, shiftKey: false }, false)).toBe(false);
+  expect(isPanelShortcut({ ...key, key: "C" }, false)).toBe(false);
+  expect(isPanelShortcut({ ...key, altKey: true }, false)).toBe(false);
+  expect(isPanelShortcut(key, true)).toBe(false);
 });

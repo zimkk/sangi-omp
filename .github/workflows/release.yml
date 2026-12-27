@@ -9,7 +9,22 @@ permissions:
   contents: write
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: bun scripts/check-release.mjs "$GITHUB_REF_NAME"
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bun run build
+
   publish-tauri:
+    needs: validate
     name: Build (${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -43,6 +58,8 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev file
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
@@ -54,6 +71,14 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Build frontend assets for native tests
+        run: bun run build
+      - name: Test native host
+        run: cargo test --locked --lib --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+      - name: Check Windows upgrade identity and installer selection offline
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-windows-update.ps1
       - name: Build & upload Tauri release bundles
         uses: tauri-apps/tauri-action@v0
         env:
@@ -63,34 +88,37 @@ jobs:
           tagName: v__VERSION__
           releaseName: "Sangi v__VERSION__"
           releaseBody: |
-            ## Sangi v__VERSION__
+            Sangi brings project conversations, parallel OMP agents, terminal sessions and Git review into one desktop workspace.
 
-            A native desktop workspace for AI coding agents.
+            Start with the [quick guide](https://github.com/zimkk/sangi-omp/blob/${{ github.ref_name }}/docs/guide.md) or read the [changelog](https://github.com/zimkk/sangi-omp/blob/${{ github.ref_name }}/CHANGELOG.md).
 
-            ### Downloads
-            - **macOS (Apple Silicon M1–M5)**: `Sangi-omp___VERSION___aarch64.dmg`
-            - **macOS (Intel)**: `Sangi-omp___VERSION___x64.dmg`
-            - **Windows (x64)**: `Sangi___VERSION___x64_en-US.msi` or `Sangi___VERSION___x64-setup.exe`
-            - **Linux (x64)**: `.AppImage`, `.deb`, or `.rpm`
+            - Windows x64 — choose setup.exe for your account or MSI for all users.
+            - macOS — choose the DMG for Apple Silicon or Intel.
+            - Linux x64 — choose AppImage, DEB or RPM.
 
-            > **macOS note (unsigned open-source build):** If macOS says the app cannot be opened from an unidentified developer, run `xattr -cr /Applications/Sangi-omp.app` once after dragging it to Applications.
-
-            > **Windows note (unsigned open-source build):** If SmartScreen says that Windows protected your PC, choose **More info**, then **Run anyway**.
-
-            The first time you open it, Sangi installs the engine it runs on if it is missing.
-
-            See [CHANGELOG.md](https://github.com/zimkk/sangi-omp/blob/main/CHANGELOG.md) for full details.
+            Use the same installer type when upgrading. Builds are unsigned. Sangi installs OMP if missing and disables automatic OMP extension discovery.
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
 
-  publish-release:
-    name: Publish Release
+  checksums:
+    name: Attach checksums to the draft
     needs: publish-tauri
     runs-on: ubuntu-latest
     steps:
-      - name: Publish draft release once all platforms finish
+      - name: Verify platform packages and record SHA-256
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag="$GITHUB_REF_NAME"
+          test "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft)" = true
+          mkdir packages
+          cd packages
+          gh release download "$tag" --repo "$repo" --skip-existing --pattern '*'
+          for pattern in '*aarch64.dmg' '*x64.dmg' '*.msi' '*setup.exe' '*.AppImage' '*.deb' '*.rpm'; do
+            compgen -G "$pattern" >/dev/null || { echo "Missing $pattern"; exit 1; }
+          done
+          find . -type f ! -name SHA256SUMS -printf '%P\0' | sort -z | xargs -0 sha256sum -- > SHA256SUMS
+          gh release upload "$tag" SHA256SUMS --repo "$repo" --clobber

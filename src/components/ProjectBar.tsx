@@ -18,7 +18,7 @@ import type { GitBranchInfo } from "../types/omp";
 import { MenuHeading, MenuItem, PopoverPanel, useDismiss } from "./Popover";
 
 const CHIP =
-  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-caption transition-colors";
+  "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 text-caption transition-colors";
 const QUIET =
   "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]";
 const DIVIDER = "my-1 border-t border-[var(--border-subtle)]";
@@ -90,7 +90,7 @@ export function ProjectBar() {
   const canCreate = query !== "" && !branches.some((b) => b.name === query);
 
   return (
-    <div ref={barRef} className="flex items-center gap-0.5 px-1 pt-2">
+    <div ref={barRef} className="flex flex-wrap items-center gap-1 px-1 pt-1">
       <div className="relative min-w-0">
         <button
           type="button"
@@ -101,7 +101,7 @@ export function ProjectBar() {
           className={`${CHIP} ${started ? QUIET : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"}`}
         >
           <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
-          <span className="max-w-[180px] truncate">{root ? baseName(root) : "Choose a folder"}</span>
+          <span className="max-w-[180px] truncate">{root && root !== "." ? baseName(root) : "Choose a folder"}</span>
           {activeTab.extraDirs.length > 0 && (
             <span className="text-[var(--text-muted)]">+{activeTab.extraDirs.length}</span>
           )}

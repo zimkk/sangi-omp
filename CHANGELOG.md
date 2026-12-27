@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-27
+
+### Workspace
+
+- Choose a display name during setup and manage it from the profile menu.
+- Find conversations by project, search older sessions and return to active runs from the sidebar.
+- Use a single row for tabs and window controls on Windows. Collapse panels to give the conversation more room.
+
+### Agents and tools
+
+- Follow delegated tasks by agent name and status. Open the overflow menu to find agents on larger teams.
+- Use the flow editor in a narrow pane and return to the canvas after editing a step.
+- Open the Windows browser shortcut from the terminal while a local server keeps running.
+
+### Compatibility
+
+- Sangi starts new and resumed OMP sessions with extension discovery disabled. Workflows that depend on automatically loaded extensions will behave differently.
+- Delegation runs through OMP. Previously saved external-agent conversations remain readable.
+
 ## [0.6.0] - 2026-12-27
 
 ### Changed

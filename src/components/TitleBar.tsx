@@ -1,4 +1,6 @@
 import React from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauriRuntime } from "../lib/tauri";
 import {
   Command,
   GitBranch,
@@ -19,6 +21,42 @@ import { useApp } from "../store/useAppStore";
 import { UpdatePill } from "./Updates";
 import { isMacPlatform, shortcut } from "../lib/platform";
 import { formatTokens } from "../lib/format";
+
+function WindowControls() {
+  const [maximized, setMaximized] = React.useState(false);
+  const win = React.useMemo(() => getCurrentWindow(), []);
+  React.useEffect(() => {
+    let disposed = false;
+    const sync = async () => {
+      const value = await win.isMaximized();
+      if (!disposed) setMaximized(value);
+    };
+    void sync();
+    const listener = win.onResized(sync);
+    return () => {
+      disposed = true;
+      void listener.then(unlisten => unlisten());
+    };
+  }, [win]);
+
+  const resize = maximized ? "Restore down" : "Maximize";
+  return (
+    <div role="group" aria-label="Window controls" data-tauri-drag-region="false"
+      className="window-controls flex h-full shrink-0 items-stretch">
+      <button type="button" aria-label="Minimize" title="Minimize" onClick={() => void win.minimize()}>
+        <svg viewBox="0 0 12 12"><path d="M1 6.5H11" /></svg>
+      </button>
+      <button type="button" aria-label={resize} title={resize} onClick={() => void win.toggleMaximize()}>
+        <svg viewBox="0 0 12 12">
+          {maximized ? <path d="M1.5 3.5h7v7h-7z M3.5 3.5v-2h7v7h-2" /> : <rect x="1.5" y="1.5" width="9" height="9" rx="1" />}
+        </svg>
+      </button>
+      <button type="button" aria-label="Close window" title="Close window" onClick={() => void win.close()}>
+        <svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9m0-9-9 9" /></svg>
+      </button>
+    </div>
+  );
+}
 
 export function TitleBar() {
   const {
@@ -42,14 +80,29 @@ export function TitleBar() {
     reconnectOmp,
   } = useApp();
 
+  const activeTab = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const tab = activeTab.current;
+    const strip = tab?.parentElement;
+    if (!tab || !strip) return;
+    const reveal = () => tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal();
+    // Changes to the title or connection controls can resize the strip after mount.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tab);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [activeTabId, tabs.length, sidebarOpen]);
+
   const ctxPercent = sessionStats?.contextUsage?.percent;
   const ctxTokens = sessionStats?.contextUsage?.tokens;
   const ctxWindow = sessionStats?.contextUsage?.contextWindow;
+  const integrated = isTauriRuntime() && /^Win/i.test(navigator.platform);
 
   return (
     <header
       data-tauri-drag-region
-      className="relative flex h-[42px] shrink-0 select-none items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] pr-2.5"
+      className={`relative flex h-10 shrink-0 select-none items-center bg-[var(--bg-rail)] ${integrated ? "windows-caption" : "pr-2.5"}`}
     >
       {/* Left: macOS traffic lights clearance + Sidebar toggle + Integrated Branded Tabs */}
       <div
@@ -71,8 +124,8 @@ export function TitleBar() {
 
         <div className="mx-1 h-3.5 w-[1px] shrink-0 bg-[var(--border-subtle)]" />
 
-        {/* Integrated Minimal Session Tabs with Ember active bar */}
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto py-1">
+        {/* Keep the new-session control outside the scrolling strip. */}
+        <div className="caption-tabs flex min-w-0 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none]">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
             const streaming = isAtWork(tab);
@@ -80,7 +133,8 @@ export function TitleBar() {
             return (
               <div
                 key={tab.id}
-                className={`group relative flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-body transition ${
+                ref={active ? activeTab : undefined}
+                className={`group relative flex h-7 max-w-[216px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-body transition ${
                   active
                     ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
                     : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-secondary)]"
@@ -88,6 +142,8 @@ export function TitleBar() {
               >
                 <button
                   type="button"
+                  title={tab.title + " · " + tab.cwd}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => switchTab(tab.id)}
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                 >
@@ -116,7 +172,7 @@ export function TitleBar() {
                     type="button"
                     onClick={() => void closeTab(tab.id)}
                     title={`Close tab (${shortcut("⌘W")})`}
-                    className="rounded p-0.5 text-[var(--text-muted)] opacity-0 transition hover:text-[var(--text-primary)] group-hover:opacity-100"
+                    className="rounded p-0.5 text-[var(--text-muted)] opacity-0 transition hover:text-[var(--text-primary)] group-hover:opacity-100 group-focus-within:opacity-100"
                   >
                     <X className="h-3 w-3" strokeWidth={1.7} />
                   </button>
@@ -124,20 +180,21 @@ export function TitleBar() {
               </div>
             );
           })}
-
-          <button
-            type="button"
-            onClick={() => void openNewTab()}
-            title={`New tab (${shortcut("⌘T")})`}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
-          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void openNewTab()}
+          title={`New tab (${shortcut("⌘T")})`}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+        </button>
       </div>
 
-      {/* Right: Quiet ghost controls */}
-      <div className="flex shrink-0 items-center gap-0.5 pl-2">
+      {/* Preserve a draggable area even when the tab list overflows. */}
+      {integrated && <div data-tauri-drag-region className="h-full w-16 shrink-0" />}
+      <div className="caption-tools flex shrink-0 items-center gap-0.5 pl-2">
         {ctxPercent !== undefined && ctxPercent > 0 && (
           <button
             type="button"
@@ -156,7 +213,7 @@ export function TitleBar() {
 
         <div className="mx-1 h-3.5 w-[1px] bg-[var(--border-subtle)]" />
 
-        <button
+        {!sidebarOpen && <button
           type="button"
           onClick={() => setMainView((v) => (v === "chat" ? "board" : "chat"))}
           title={`Orchestrator: board and flow of all sessions (${shortcut("⌘⇧O")})`}
@@ -168,11 +225,11 @@ export function TitleBar() {
           }`}
         >
           <Workflow className="h-[14px] w-[14px]" strokeWidth={1.65} />
-          <span className="hidden sm:inline">Board</span>
+          <span className="hidden sm:inline">Orchestrations</span>
           {tabs.some((t) => t.id !== activeTabId && sessionStage(t) === "needs_you") && (
             <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--status-amber)]" />
           )}
-        </button>
+        </button>}
 
         <button
           type="button"
@@ -256,6 +313,7 @@ export function TitleBar() {
           </button>
         )}
       </div>
+      {integrated && <WindowControls />}
     </header>
   );
 }

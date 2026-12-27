@@ -10,7 +10,7 @@ Sangi runs on your computer and has no server of its own. What you send to a mod
   - `Ask` confirms file edits, commands, and starting agents. `Plan` does not change files, but the agent can still use the built-in browser. `Auto-edits` accepts file edits inside the session's folder and confirms the rest. `Bypass` runs everything without asking.
   - Once you approve starting agents, the engine's agents edit files and run commands without asking again, except in `Plan`.
   - This is not a sandbox: what an agent runs has your user account's rights.
-- **Agents in other programs** (`codex`, `claude`, `agy`) use that program's own sign-in, which Sangi does not read, and its own safety rules. Sangi passes on the permission mode: read-only in `Plan`, no restrictions in `Bypass`. In `Ask` and `Auto-edits` they can edit the project's files. `codex` and `agy` can ask you in Sangi; `claude` never asks there, and what its mode does not allow is refused.
+- **Agent execution** uses OMP with automatic extension discovery disabled. Explicitly configured MCP servers, skills and project instructions still apply. Review them before trusting a project.
 - **Built-in browser** (Windows): it keeps its own cookies and sign-ins, apart from your usual browser and shared by all sessions.
   - Before an agent uses a site you are asked, except in `Bypass`. On a site you allow, it acts with the account that is signed in there.
   - Pages served by this computer (`localhost`) and the project's own files need no permission. An agent cannot open other local files by their address; if a page leads to one you are asked, except in `Bypass`. Downloads are blocked while an agent uses the page.
@@ -19,7 +19,7 @@ Sangi runs on your computer and has no server of its own. What you send to a mod
 - **Deleting sessions** only removes session files inside the engine's sessions folder, with the chats of their agents. It cannot be undone.
 - **Project memory** is off by default. Its notes are plain text and go to the provider of every new session in that project, so keep secrets out of them.
 - **Updates**: At startup and every six hours, Sangi asks GitHub for its own new version and the engine asks its own update server. You can turn this off in **Settings → Updates**. If the engine is missing, Sangi installs it with the script from `omp.sh`.
-- **Sangi's installers are not signed.** They are downloaded over HTTPS from this repository's releases, and neither the updater nor the install scripts check a signature or checksum. To check a file yourself, compare it with the SHA-256 on the release page.
+- **Sangi's installers are not signed.** They are downloaded over HTTPS from this repository's releases, and neither the updater nor the install scripts check a signature or checksum. When release checksums are available, compare your download with the published SHA-256 digest. This detects differences but does not authenticate the publisher.
 
 ## Reporting a Vulnerability
 

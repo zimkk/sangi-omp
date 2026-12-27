@@ -8,6 +8,7 @@ import {
   addedStepPrompt,
   flowGraph,
   flowProblem,
+  needsTaskTool,
   flowPrompt,
   parseFlow,
   removeStep,
@@ -158,4 +159,12 @@ describe("live flow", () => {
     expect(nodes.find((n) => n.id === "a")).toMatchObject({ x: 7, y: -3 });
     expect(nodes.find((n) => n.id === "lead")).toMatchObject({ x: 1, y: 2 });
   });
+});
+
+it("requires the task tool for default or mixed flows but not local-only plans", () => {
+  expect(needsTaskTool(plan, [])).toBe(true);
+  const local = { ...plan, steps: plan.steps.map(s => ({ ...s, model: "antigravity-cli/test" })) };
+  expect(needsTaskTool(local, [])).toBe(false);
+  expect(flowProblem(local)).toBe("Choose an OMP model for each step.");
+  expect(needsTaskTool({ ...local, steps: [...local.steps, plan.steps[1]] }, [])).toBe(true);
 });

@@ -71,18 +71,18 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
         <input
           type="text"
           autoFocus
-          aria-label="Search models"
+          aria-label="Search models" aria-controls="model-options"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             setSelected(0);
           }}
           placeholder="Search models or providers…"
-          className="w-full rounded-lg bg-[var(--bg-surface-hover)] py-1.5 pr-2.5 pl-8 text-body text-[var(--text-primary)] outline-none sangi-quiet-focus"
+          className="w-full rounded-xl bg-[var(--bg-surface-hover)] py-2.5 pr-2.5 pl-8 text-body text-[var(--text-primary)] outline-none sangi-quiet-focus"
         />
       </div>
 
-      <div ref={listRef} role="listbox" aria-label="Models" className="max-h-[min(20rem,calc(var(--popover-max,30rem)-6rem))] overflow-y-auto p-1.5">
+      <div ref={listRef} id="model-options" role="listbox" aria-label="Models" className="max-h-[min(20rem,calc(var(--popover-max,30rem)-6rem))] overflow-y-auto p-1.5">
         {flat.length === 0 && (
           <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
             {query.trim()

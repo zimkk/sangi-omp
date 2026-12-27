@@ -80,24 +80,33 @@ export function CommandPalette() {
       return;
     }
     let active = true;
-    searchWorkspaceFiles(activeWorkspace, query.trim(), 8)
-      .then((res) => {
-        if (active) setFiles(res);
-      })
-      .catch(() => {
-        if (active) setFiles([]);
-      });
+    const timer = window.setTimeout(() => {
+      void searchWorkspaceFiles(activeWorkspace, query.trim(), 8)
+        .then((res) => {
+          if (active) setFiles(res);
+        })
+        .catch(() => {
+          if (active) setFiles([]);
+        });
+    }, 150);
     return () => {
+      window.clearTimeout(timer);
       active = false;
     };
   }, [activeWorkspace, query]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const base: PaletteItem[] = [
+      { id: "explore", group: "Draft a prompt", label: "Explore codebase", icon: FileCode,
+        run: () => insertIntoComposer("Explain the architecture and main entry points of this project.") },
+      { id: "review", group: "Draft a prompt", label: "Review changes", icon: Layers,
+        run: () => insertIntoComposer("Review the uncommitted changes for bugs and missing tests.") },
+      { id: "plan", group: "Draft a prompt", label: "Plan a task", icon: Workflow,
+        run: () => insertIntoComposer("Help me plan the following change before editing files: ") },
       {
         id: "act-new-tab",
         group: "Actions",
-        label: "New parallel session tab",
+        label: "New chat",
         hint: shortcut("⌘T"),
         icon: Plus,
         run: () => openNewTab(),
@@ -105,7 +114,7 @@ export function CommandPalette() {
       {
         id: "act-fresh",
         group: "Actions",
-        label: "Clear & start fresh session in current tab",
+        label: "Start fresh in this tab",
         hint: shortcut("⌘N"),
         icon: Sparkles,
         run: () => startFreshSession(),
@@ -135,14 +144,14 @@ export function CommandPalette() {
       {
         id: "act-manage-appearance",
         group: "Settings & Agents",
-        label: "Settings → Appearance, Brand Accent & Voxel Watermark",
+        label: "Appearance and layout",
         icon: Layers,
         run: () => openSettings("appearance"),
       },
       {
         id: "act-manage-terminal",
         group: "Settings & Agents",
-        label: "Settings → Terminal (sangi://shell)",
+        label: "Terminal settings",
         icon: Terminal,
         run: () => openSettings("terminal"),
       },
@@ -270,7 +279,7 @@ export function CommandPalette() {
       run: () => selectModel(m.provider, m.id),
     }));
 
-    const sessItems: PaletteItem[] = savedSessions.slice(0, 15).map((s) => ({
+    const sessItems: PaletteItem[] = (query.trim() ? savedSessions : savedSessions.slice(0, 15)).map((s) => ({
       id: `s-${s.path}`,
       group: "Resume Session (New Tab)",
       label: s.title,
@@ -350,7 +359,8 @@ export function CommandPalette() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[600px] overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl"
+        role="dialog" aria-modal="true" aria-label="Command palette"
+        className="flex max-h-[78vh] w-full max-w-[640px] flex-col overflow-hidden rounded-[22px] border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-2xl"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
           <Search className="h-4 w-4 text-[var(--text-muted)]" />
@@ -371,7 +381,12 @@ export function CommandPalette() {
                 execute(items[selected]);
               }
             }}
-            placeholder="Type a command, workflow, model, session, or file…"
+            role="combobox"
+            aria-label="Search commands"
+            aria-controls="command-results"
+            aria-expanded="true"
+            aria-activedescendant={items[selected] ? "command-" + selected : undefined}
+            placeholder="Search commands, sessions, files or models…"
             className="flex-1 bg-transparent text-lead text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
           <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-micro text-[var(--text-muted)]">
@@ -379,7 +394,7 @@ export function CommandPalette() {
           </kbd>
         </div>
 
-        <div ref={listRef} className="max-h-[380px] overflow-y-auto p-1.5">
+        <div ref={listRef} role="listbox" aria-label="Results" id="command-results" className="min-h-0 max-h-[420px] overflow-y-auto p-2">
           {items.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--text-muted)]">
               No matching commands found.
@@ -392,18 +407,22 @@ export function CommandPalette() {
               return (
                 <React.Fragment key={item.id}>
                   {showGroup && (
-                    <div className="mt-1.5 px-2.5 py-1 font-mono text-micro uppercase tracking-wider text-[var(--text-muted)] first:mt-0">
+                    <div className="mt-1.5 px-2.5 py-1 text-caption font-medium text-[var(--text-muted)] first:mt-0">
                       {item.group}
                     </div>
                   )}
                   <button
                     type="button"
+                    id={"command-" + idx}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={selected === idx}
                     data-index={idx}
                     onMouseMove={() => idx !== selected && setSelected(idx)}
                     onClick={() => execute(item)}
                     className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-body transition ${
                       idx === selected
-                        ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                        ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)]"
                     }`}
                   >
@@ -421,6 +440,10 @@ export function CommandPalette() {
               );
             })
           )}
+        </div>
+        <div className="flex shrink-0 items-center gap-4 border-t border-[var(--border-subtle)] px-5 py-3 text-caption text-[var(--text-muted)]">
+          <span>↑ ↓ Navigate</span><span>Enter to select</span>
+          <span className="ml-auto" role="status">{items.length} {items.length === 1 ? "result" : "results"}</span>
         </div>
       </div>
     </div>

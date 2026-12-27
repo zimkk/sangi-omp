@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowRight, CheckCircle2, Circle } from "lucide-react";
+import { ArrowDown, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { startProblem } from "../lib/startProblems";
 import { detectInstalledAgents } from "../lib/tauri";
@@ -7,23 +7,7 @@ import { sessionActivity } from "../lib/activity";
 import { ActivityLine, WorkedFor, WorkingMark } from "./Activity";
 import { ChatEntries } from "./ChatEntries";
 import { ExtensionUiCard } from "./ExtensionUiCard";
-import { SangiVoxelLogo } from "./SangiLogo";
 import type { DetectedAgentInfo } from "../types/omp";
-
-const QUIET_SUGGESTIONS = [
-  {
-    label: "Explain this codebase",
-    prompt: "Give me a concise architectural overview of this repository and its key entry points.",
-  },
-  {
-    label: "Review git diff",
-    prompt: "Inspect my uncommitted git diff and flag any bugs, edge cases, or cleanup opportunities.",
-  },
-  {
-    label: "Draft PLAN.md",
-    prompt: "Analyze this repository and write a clear implementation plan in PLAN.md before making edits.",
-  },
-];
 
 export function MessageStream({ started }: { started: boolean }) {
   const {
@@ -34,7 +18,6 @@ export function MessageStream({ started }: { started: boolean }) {
     activeTab,
     connectionStatus,
     connectionError,
-    sendPrompt,
     reconnectOmp,
     rewindToCheckpoint,
     openSettings,
@@ -43,6 +26,12 @@ export function MessageStream({ started }: { started: boolean }) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
+  const [away, setAway] = useState(false);
+  const latest = () => {
+    followRef.current = true;
+    setAway(false);
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  };
   const activity = sessionActivity(activeTab);
   const problem = startProblem(connectionError ?? "");
   const [detectedLocalAgents, setDetectedLocalAgents] = useState<DetectedAgentInfo[]>([]);
@@ -66,7 +55,7 @@ export function MessageStream({ started }: { started: boolean }) {
   const lastEntryId = entries[entries.length - 1]?.id;
   const lastIsUser = entries[entries.length - 1]?.kind === "user";
   useEffect(() => {
-    if (lastIsUser || pendingUiRequests.length > 0) followRef.current = true;
+    if (lastIsUser || pendingUiRequests.length > 0) latest();
   }, [lastEntryId, lastIsUser, pendingUiRequests.length]);
 
   useEffect(() => {
@@ -116,23 +105,14 @@ export function MessageStream({ started }: { started: boolean }) {
         onScroll={(e) => {
           const el = e.currentTarget;
           followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          setAway(!followRef.current);
         }}
-        className="relative z-10 flex-1 overflow-y-auto px-6 py-6"
+        className="relative z-10 flex-1 overflow-y-auto px-5 pt-5"
       >
         <div className="mx-auto max-w-[var(--chat-width,760px)]">
           {!started ? (
-            /* Sangi branded serene empty state */
             <div className="flex flex-col items-center text-center">
-              <SangiVoxelLogo className="mb-3.5 h-12 w-12"
-                animated
-                working={connectionStatus === "connecting"}
-              />
-
-              <h1 className="text-[22px] font-medium tracking-[-0.03em] text-[var(--text-primary)]">
-                What are we building,{" "}
-                <span style={{ color: "var(--brand)" }}>sangi</span>?
-              </h1>
-
+              <h1 className="sr-only">New chat</h1>
               {connectionStatus === "error" && connectionError ? (
                 <div className="mt-7 w-full max-w-[470px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/90 p-4 text-left backdrop-blur-sm">
                   <div className="text-body font-medium text-[var(--text-primary)]">
@@ -166,21 +146,7 @@ export function MessageStream({ started }: { started: boolean }) {
                     </button>
                   </div>
                 </div>
-              ) : (
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                  {QUIET_SUGGESTIONS.map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      disabled={connectionStatus !== "ready"}
-                      onClick={() => void sendPrompt(item.prompt)}
-                      className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3.5 py-1.5 text-body text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+              ) : null}
             </div>
           ) : (
             <div className={settings.messageDensity === "compact" ? "space-y-3" : "space-y-5"}>
@@ -224,6 +190,12 @@ export function MessageStream({ started }: { started: boolean }) {
           <div className="h-4" />
         </div>
       </div>
+      {started && away && (
+        <button type="button" onClick={latest}
+          className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-2 text-caption font-medium shadow-lg hover:border-[var(--border-strong)]">
+          <ArrowDown className="size-4" /> Jump to latest
+        </button>
+      )}
     </div>
   );
 }

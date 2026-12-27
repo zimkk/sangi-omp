@@ -17,6 +17,8 @@ import { ResizablePanel } from "./components/ResizablePanel";
 import { OrchestratorView } from "./components/OrchestratorView";
 import { useAlerts } from "./store/useAlerts";
 import { VoxelWatermark } from "./components/SangiLogo";
+import { PROFILE_KEY, readProfile } from "./lib/profile";
+import { ProfileDialog } from "./components/ProfileDialog";
 import { OmpSetupGate } from "./components/OmpSetupGate";
 
 function WorkspaceShell() {
@@ -34,6 +36,10 @@ function WorkspaceShell() {
     settings,
     browser,
   } = useApp();
+  const [profile, setProfile] = React.useState(() => readProfile(localStorage.getItem(PROFILE_KEY)));
+  const [editing, setEditing] = React.useState(() =>
+    profile === null && !localStorage.getItem("sangi_omp_active_workspace_v1")
+  );
   const agent =
     openAgent?.tabId === activeTab.id
       ? activeTab.subagents.find((a) => a.id === openAgent.agentId)
@@ -62,17 +68,17 @@ function WorkspaceShell() {
   }, [startFreshSession]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-rail)] text-[var(--text-primary)]">
       <TitleBar />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
           <ResizablePanel panel="sidebar" onCollapse={() => setSidebarOpen(false)}>
-            <Sidebar />
+            <Sidebar name={profile ?? ""} editProfile={() => setEditing(true)} />
           </ResizablePanel>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+        <main className="workspace-surface flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <div
               className={`min-w-0 flex-1 flex-col overflow-hidden ${browserOnly ? "hidden" : "flex"}`}
@@ -90,7 +96,7 @@ function WorkspaceShell() {
                       intensity={settings.watermarkIntensity}
                     />
                   )}
-                  <MessageStream started={started} />
+                  <MessageStream key={activeTab.id} started={started} />
                   <AgentStrip />
                   <Composer started={started} />
                 </div>
@@ -107,7 +113,7 @@ function WorkspaceShell() {
 
             {inspectorOpen && (
               <ResizablePanel panel="inspector">
-                <InspectorDrawer />
+                <InspectorDrawer key={activeTab.cwd} />
               </ResizablePanel>
             )}
           </div>
@@ -123,7 +129,13 @@ function WorkspaceShell() {
 
       {settingsOpen && <SettingsModal />}
       {commandPaletteOpen && <CommandPalette />}
-      <OmpSetupGate />
+      {editing && !settingsOpen && !commandPaletteOpen && (
+        <ProfileDialog initial={profile} close={(name) => {
+          setProfile(name);
+          setEditing(false);
+        }} />
+      )}
+      {!editing && <OmpSetupGate />}
     </div>
   );
 }

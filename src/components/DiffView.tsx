@@ -18,15 +18,15 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
   if (!diff.trim()) {
     return (
       <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] px-3 py-5 text-center text-xs text-[var(--text-muted)]">
-        No diff changes to display.
+        No changes to show.
       </div>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]">
+    <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-code)]">
       {showModeToggle && (
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2">
           <span className="tabular-nums font-mono text-micro">
             {addCount > 0 && (
               <span className="mr-2" style={{ color: "var(--diff-add-fg)" }}>
@@ -40,8 +40,9 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
           <div className="flex items-center gap-0.5">
             <button
               type="button"
+              aria-pressed={mode === "unified"}
               onClick={() => setMode("unified")}
-              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-micro transition ${
+              className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-caption transition ${
                 mode === "unified"
                   ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -52,8 +53,9 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
             </button>
             <button
               type="button"
+              aria-pressed={mode === "split"}
               onClick={() => setMode("split")}
-              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-micro transition ${
+              className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-caption transition ${
                 mode === "split"
                   ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"

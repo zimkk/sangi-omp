@@ -119,10 +119,24 @@ export function flowProblem(plan: FlowPlan, team: TeamMember[] = []): string | n
   const ready = readyMembers(team);
   const orphan = plan.steps.find((s) => s.member && !ready.some((m) => m.id === s.member));
   if (orphan) return `The agent of “${orphan.name.trim()}” is no longer ready in your team. Pick another.`;
+  if (plan.steps.some((s) => needsProgram(ready.find((m) => m.id === s.member)?.model ?? s.model ?? ""))) {
+    return "Choose an OMP model for each step.";
+  }
   const names = plan.steps.map((s) => nameKey(s.name));
   const twice = plan.steps.find((s, i) => names.indexOf(nameKey(s.name)) !== i);
   return twice ? `Two steps are called “${twice.name}”. Give each its own name.` : null;
 }
+
+/** A local-only plan does not use the engine's task tool. */
+export function needsTaskTool(plan: FlowPlan, team: TeamMember[]): boolean {
+  const members = readyMembers(team);
+  return plan.steps.some((step) => {
+    const model = members.find((m) => m.id === step.member)?.model ?? step.model;
+    return !model || !needsProgram(model);
+  });
+}
+
+export const BLOCKED_FLOW = "Subagents are unavailable in this session. Use New task on the board for a single agent.";
 
 /** The agent name of each step, which is how its agent is found again. */
 const stepNames = (plan: FlowPlan) => agentNames(plan.steps, "Step");
@@ -154,7 +168,7 @@ export function flowPrompt(plan: FlowPlan, team: TeamMember[] = []): string {
   const steps = [...plan.steps].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   return [
     plan.goal.trim() || null,
-    "Carry out the plan below by delegating each step to its own subagent with the `task` tool, or with `local_agent` where a step says so.",
+    "Carry out the plan below by delegating each step to its own subagent with the `task` tool.",
     [
       "- Start one subagent per step. Set `name`, and `agent` and `model` where the step has them, exactly as written.",
       "- Start steps that are ready at the same time in one call. Start a step as soon as everything it runs after has finished, and pass those results on to it.",

@@ -43,13 +43,13 @@ export function BrowserSettings({
           title="Always allowed sites"
           description="Agents use these without asking."
           control={
-            <div className="flex max-w-[300px] flex-wrap justify-end gap-1.5">
+            <div className="flex max-w-[300px] flex-wrap gap-1.5 sm:justify-end">
               {settings.browserSites.map((site) => (
                 <span
                   key={site}
                   className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-surface-active)] py-0.5 pr-1 pl-2 text-caption text-[var(--text-primary)]"
                 >
-                  {shortAddress(site)}
+                  <span className="min-w-0 break-all">{shortAddress(site)}</span>
                   <button
                     type="button"
                     aria-label={`Ask again for ${site}`}
@@ -75,6 +75,12 @@ export function BrowserSettings({
             type="button"
             onClick={() => void clear()}
             onBlur={() => setSure(false)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || !sure) return;
+              // Takes back the question instead of closing the settings
+              e.stopPropagation();
+              setSure(false);
+            }}
             className={`rounded-lg border px-3 py-1.5 text-body font-medium hover:bg-[var(--bg-surface-hover)] ${
               sure
                 ? "border-[var(--status-red)] text-[var(--status-red)]"

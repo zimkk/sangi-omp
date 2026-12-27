@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import hljs from "highlight.js";
+import { CodePreview } from "./CodePreview";
 import { Check, Copy } from "lucide-react";
 import { useOpenLink } from "../store/useOpenLink";
 
@@ -12,20 +12,6 @@ interface CodeBlockProps {
 
 function CodeBlock({ language, code }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
-
-  const highlighted = React.useMemo(() => {
-    try {
-      if (language && hljs.getLanguage(language)) {
-        return hljs.highlight(code, { language }).value;
-      }
-      return hljs.highlightAuto(code).value;
-    } catch {
-      return code
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-    }
-  }, [code, language]);
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(code);
@@ -49,10 +35,7 @@ function CodeBlock({ language, code }: CodeBlockProps) {
         </button>
       </div>
       <pre className="m-0 overflow-x-auto p-3.5 text-body leading-[1.6]">
-        <code
-          className="hljs font-mono"
-          dangerouslySetInnerHTML={{ __html: highlighted }}
-        />
+        <CodePreview code={code} language={language} />
       </pre>
     </div>
   );

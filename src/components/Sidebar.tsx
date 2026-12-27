@@ -1,120 +1,121 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import {
-  GitBranch,
-  KeyRound,
-  Moon,
-  Settings,
-  SquarePen,
-  Sun,
+  Bot, ChartNoAxesColumn, ChevronDown, ChevronsUpDown, Command, Ellipsis,
+  FileCode, FolderOpen, GitPullRequest, KeyRound, ListChecks, Moon,
+  PanelsTopLeft, Settings, SquarePen, Sun, UserRound, Workflow, Blocks,
 } from "lucide-react";
-import { version as APP_VERSION } from "../../package.json";
-import { useApp } from "../store/useAppStore";
-import { UpdateNotice } from "./Updates";
+import { useApp, type InspectorTab } from "../store/useAppStore";
+import { sessionStage } from "../lib/orchestration";
 import { shortcut } from "../lib/platform";
 import { ThreadList } from "./ThreadList";
-import { SangiVoxelLogo } from "./SangiLogo";
+import { UpdateNotice } from "./Updates";
+import { Avatar } from "./ProfileDialog";
+import { MenuItem, PopoverPanel, useDismiss } from "./Popover";
 
-export function Sidebar() {
-  const {
-    theme,
-    toggleTheme,
-    openNewTab,
-    openSettings,
-    setInspectorTab,
-    setInspectorOpen,
-    gitStatus,
-  } = useApp();
+const row = "flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-body font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] aria-pressed:bg-[var(--bg-surface-active)] aria-pressed:text-[var(--text-primary)]";
+const icon = "size-4 shrink-0";
 
+function SidebarMenu({ label, trigger, children }: {
+  label: string;
+  trigger: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useDismiss(box, open, (byKey) => {
+    setOpen(false);
+    if (byKey) button.current?.focus();
+  });
   return (
-    <aside className="flex h-full w-full flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-rail)] select-none">
-      {/* Branded Isometric Voxel Header */}
-      <div className="flex items-center justify-between px-3.5 pt-3 pb-2.5">
-        <div className="flex items-center gap-2">
-          <SangiVoxelLogo className="h-[22px] w-[22px] shrink-0" />
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-lead font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
-              Sangi
-            </span>
+    <div ref={box} className="relative" onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}>
+      <button type="button" ref={button} aria-label={label} aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
+        }}
+        className={row + " aria-expanded:bg-[var(--bg-surface-hover)]"}>
+        {trigger}
+      </button>
+      {open && (
+        <PopoverPanel className="w-full p-1">
+          <div role="menu" aria-label={label} onKeyDown={(event) => {
+            if (event.key === "Home" || event.key === "End") {
+              event.preventDefault();
+              const items = event.currentTarget.querySelectorAll<HTMLButtonElement>("button");
+              items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+            }
+          }} onClick={(event) => {
+            if ((event.target as Element).closest("[data-item]")) setOpen(false);
+          }}>
+            {children}
           </div>
+        </PopoverPanel>
+      )}
+    </div>
+  );
+}
+
+export function Sidebar({ name, editProfile }: { name: string; editProfile: () => void }) {
+  const {
+    theme, toggleTheme, openNewTab, openSettings, setInspectorTab, setInspectorOpen,
+    inspectorOpen, inspectorTab, gitStatus, mainView, setMainView, tabs,
+    addWorkspaceViaDialog, setCommandPaletteOpen, browser,
+  } = useApp();
+  const inspect = (tab: InspectorTab) => {
+    browser.setWide(false);
+    setInspectorTab(tab);
+    setInspectorOpen(true);
+  };
+  const waiting = tabs.filter((tab) => sessionStage(tab) === "needs_you").length;
+  const changes = inspectorOpen && inspectorTab === "changes";
+  return (
+    <aside aria-label="Sidebar" className="flex h-full w-full flex-col bg-[var(--bg-rail)] select-none">
+      <nav aria-label="Workspace" className="shrink-0 px-2 pt-1 pb-3">
+        <div className="mb-2">
+          <SidebarMenu label="Sangi workspace" trigger={<>
+            <span className="text-[17px] font-semibold tracking-[-0.04em] text-[var(--text-primary)]">Sangi</span>
+            <ChevronDown className="-ml-1 size-3.5 text-[var(--text-muted)]" />
+          </>}>
+            <MenuItem icon={FolderOpen} label="Open project…" onSelect={() => void addWorkspaceViaDialog()} />
+            <MenuItem icon={PanelsTopLeft} label="Project settings" onSelect={() => openSettings("project")} />
+            <MenuItem icon={Command} label="Commands" onSelect={() => setCommandPaletteOpen(true)} />
+          </SidebarMenu>
         </div>
-      </div>
-
-      <div className="px-2 pb-2">
-        <button
-          type="button"
-          onClick={() => void openNewTab()}
-          className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-body font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-        >
-          <SquarePen className="h-3.5 w-3.5 text-[var(--brand)]" strokeWidth={1.8} />
-          <span className="flex-1 text-left">New session</span>
-          <kbd className="text-micro text-[var(--text-muted)]">{shortcut("⌘T")}</kbd>
+        <button type="button" title={shortcut("⌘T")} onClick={() => void openNewTab()} className={row}>
+          <SquarePen className={icon} strokeWidth={1.6} /> New chat
         </button>
-      </div>
-
+        <button type="button" aria-pressed={mainView !== "chat"} onClick={() => setMainView(mainView === "chat" ? "board" : "chat")} className={row}>
+          <Workflow className={icon} strokeWidth={1.6} /> Orchestrations
+          {waiting > 0 && <span className="ml-auto text-caption text-[var(--status-amber)]" title="Sessions needing attention">{waiting}</span>}
+        </button>
+        <button type="button" aria-pressed={changes} onClick={() => changes ? setInspectorOpen(false) : inspect("changes")} className={row}>
+          <GitPullRequest className={icon} strokeWidth={1.6} /> Changes
+          {gitStatus.files.length > 0 && <span className="ml-auto text-caption text-[var(--text-muted)]">{gitStatus.files.length}</span>}
+        </button>
+        <SidebarMenu label="More" trigger={<><Ellipsis className={icon} /> More</>}>
+          <MenuItem label="Files" icon={FileCode} onSelect={() => inspect("files")} />
+          <MenuItem label="Plan & artifacts" icon={ListChecks} onSelect={() => inspect("plan")} />
+          <MenuItem label="Agents" icon={Bot} onSelect={() => inspect("agents")} />
+          <MenuItem label="Session usage" icon={ChartNoAxesColumn} onSelect={() => inspect("session")} />
+          <MenuItem label="Tools & workflows" icon={Blocks} onSelect={() => openSettings("tools")} />
+        </SidebarMenu>
+      </nav>
       <ThreadList />
-
-      {/* Bottom Utility Rows */}
-      <div className="space-y-0.5 border-t border-[var(--border-subtle)] px-2 py-2">
-        <button
-          type="button"
-          onClick={() => {
-            setInspectorTab("changes");
-            setInspectorOpen(true);
-          }}
-          className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-body text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <span className="flex items-center gap-2">
-            <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
-            <span>Source Control</span>
-          </span>
-          {gitStatus.files.length > 0 && (
-            <span className="text-caption text-[var(--text-muted)] tabular-nums">
-              {gitStatus.files.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => openSettings("accounts")}
-          className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-body text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <span className="flex items-center gap-2">
-            <KeyRound className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
-            <span>Accounts & Agents</span>
-          </span>
-        </button>
-      </div>
-
       <UpdateNotice />
-
-      {/* Micro Footer */}
-      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5">
-        <span className="truncate font-mono text-micro text-[var(--text-muted)]">
-          Sangi {APP_VERSION}
-        </span>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            {theme === "dark" ? (
-              <Sun className="h-3.5 w-3.5" strokeWidth={1.65} />
-            ) : (
-              <Moon className="h-3.5 w-3.5" strokeWidth={1.65} />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => openSettings("general")}
-            title={`Settings (${shortcut("⌘,")})`}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            <Settings className="h-3.5 w-3.5" strokeWidth={1.65} />
-          </button>
-        </div>
+      <div className="shrink-0 px-2 py-2.5">
+        <SidebarMenu label="Profile" trigger={<>
+          <Avatar name={name} />
+          <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]" title={name}>{name || "Profile"}</span>
+          <ChevronsUpDown className="size-3.5 text-[var(--text-muted)]" />
+        </>}>
+          <MenuItem label="Edit profile" icon={UserRound} onSelect={editProfile} />
+          <MenuItem label="Accounts & models" icon={KeyRound} onSelect={() => openSettings("accounts")} />
+          <MenuItem label={theme === "dark" ? "Light mode" : "Dark mode"} icon={theme === "dark" ? Sun : Moon} onSelect={toggleTheme} />
+          <MenuItem label="Settings" icon={Settings} onSelect={() => openSettings("general")} />
+        </SidebarMenu>
       </div>
     </aside>
   );

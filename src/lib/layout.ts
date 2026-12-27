@@ -12,8 +12,8 @@ export interface LayoutState {
 }
 
 export const DEFAULT_LAYOUT: LayoutState = {
-  sidebar: 252,
-  inspector: 420,
+  sidebar: 240,
+  inspector: 380,
   terminal: 255,
   browser: 620,
   chatWidth: "default",
@@ -28,7 +28,7 @@ const CHAT_MIN_WIDTH = 380;
 const CHAT_MIN_HEIGHT = 260;
 
 export const CHAT_WIDTHS: Record<ChatWidth, string> = {
-  default: "760px",
+  default: "840px",
   wide: "1040px",
   full: "100%",
 };
