@@ -4,6 +4,8 @@
 
 Sangi runs on your computer and has no server of its own. What you send to a model goes to that model's provider.
 
+**Saved permissions** persist locally with the session ID, file path, project folder, model and effort. Reopening a matching chat can restore Bypass. Switch to Ask before closing a session if you want prompts next time. Deleting a saved session in Sangi removes its stored preferences.
+
 **Background work** can continue with your OS account's permissions after the window closes. This includes model usage and commands authorized by a Bypass session. Use **Profile → Stop all and quit** to end the workspace. The local worker uses a per-run credential in your app data directory. Keep that directory private. Chat handoff state and recent terminal output stay in worker memory. OMP may still save its normal session files.
 
 - **Provider sign-ins**: Sangi runs `omp login` in a local terminal, and the engine (`omp`) stores the sign-in, by default in `~/.omp/agent/`. Sangi does not read or upload it. The engine encrypts a new store when your system's credential store is available; otherwise sign-ins stay unencrypted.

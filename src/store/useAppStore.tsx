@@ -1,3 +1,7 @@
+import {
+  applySelections, forgetPreferences, preferencesOf, rememberPreferences,
+  savedPreferences, type SessionPreferences,
+} from "../lib/sessionPreferences";
 import { attachment, trackWorkspace } from "../lib/workspaceHost";
 import React, {
   createContext,
@@ -221,6 +225,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 
 /** What a session is started with. */
 interface BootOptions {
+  preferences?: SessionPreferences;
   resumePath?: string;
   importFrom?: "claude" | "codex" | "agy";
   model?: string;
@@ -241,6 +246,7 @@ interface Boot {
   /** The one in the settings, when omp was not given it because it refused it before. */
   sparedPreset?: string;
   started?: boolean;
+  keepSelections?: SessionPreferences;
   effort?: string;
 }
 
@@ -830,6 +836,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(updateTools, [browser.supported, settings.browserTools, updateTools]);
 
   // A program is told its permissions when it starts, so a stricter mode has to reach it here
+  // A tab can host many conversations. Wait for OMP's confirmed identity
+  // and avoid storage writes on every streamed token or Git refresh.
+  const lastPreferences = useRef(new Map<string, string>());
+  const deletedSessions = useRef(new Set<string>());
+  React.useLayoutEffect(() => {
+    const current = new Map<string, string>();
+    for (const tab of tabs) {
+      const path = tab.ompState.sessionFile;
+      const prefs = preferencesOf(tab);
+      if (!path || !prefs || deletedSessions.current.has(projectKey(path))) continue;
+      const keep = boots.current.get(tab.id)?.keepSelections;
+      if (keep?.id === prefs.id) {
+        prefs.model = keep.model;
+        prefs.thinking = keep.thinking;
+      }
+      const signature = JSON.stringify([path, prefs]);
+      current.set(tab.id, signature);
+      if (lastPreferences.current.get(tab.id) === signature) continue;
+      try {
+        rememberPreferences(path, prefs, localStorage);
+      } catch {
+        addNotice(tab.id, "Could not save session preferences on this device.", "warn");
+      }
+    }
+    lastPreferences.current = current;
+  }, [tabs, addNotice]);
+
   const modes = tabs.map((t) => `${t.id}:${t.permissionMode}`).join();
   useEffect(() => {
     // Not for a mode that Shift+Tab only passes through
@@ -871,11 +904,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   /** Resolves to the file of the session omp is on. */
   const requestSyncState = useCallback(
     async (tabId: string) => {
+      const generation = boots.current.get(tabId);
       const [state, stats] = await Promise.allSettled([
         requestRpc<OmpSessionState>(tabId, { type: "get_state" }),
         requestRpc<SessionStats>(tabId, { type: "get_session_stats" }),
       ]);
       updateTab(tabId, (t) => {
+        if (boots.current.get(tabId) !== generation) return t;
         const next = { ...t };
         if (stats.status === "fulfilled" && stats.value) next.sessionStats = stats.value;
         if (state.status !== "fulfilled" || !state.value) return next;
@@ -1122,6 +1157,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateTab(tabId, (t) => ({
         ...t,
         cwd,
+        permissionMode: opts?.preferences ? "ask" : t.permissionMode,
         extraDirs: opts?.extraDirs ?? [],
         subagents: endAll(opts?.resumePath && t.ompState.sessionFile === opts.resumePath ? t.subagents : []),
         team,
@@ -1133,7 +1169,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         queuedPrompts: [],
         switchingModel: null,
         ompState: {
-          ...t.ompState,
           sessionFile: opts?.resumePath,
           isStreaming: false,
           isCompacting: false,
@@ -1238,11 +1273,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (type === "ready") {
-          updateTab(tabId, (t) => ({
-            ...t,
-            connectionStatus: "ready",
-            connectionError: null,
-          }));
+          const boot = boots.current.get(tabId);
+          const saved = boot?.opts.preferences;
+          const ready = (mode: PermissionMode) => {
+            if (boots.current.get(tabId) !== boot) return;
+            updateTab(tabId, (t) => ({
+              ...t, permissionMode: mode, connectionStatus: "ready", connectionError: null,
+            }));
+            if (mode === "plan") void setOmpPlanMode(tabId, true);
+            void requestSyncState(tabId).then((file) => restorePastAgents(tabId, file));
+            void refreshModels(tabId, true);
+          };
           // Without it omp refuses to send anything over 1 MiB, such as a long agent's chat
           const versions = ev.supportedProtocolVersions;
           if (Array.isArray(versions) && versions.includes(2)) {
@@ -1257,10 +1298,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // Older versions of omp have no subagent events: the Agents view then stays empty
           subscribeToAgents(tabId).catch(() => {});
           registerTools(tabId);
-          if (tabSnapshot.permissionMode === "plan") void setOmpPlanMode(tabId, true);
-          void requestSyncState(tabId).then((file) => restorePastAgents(tabId, file));
-          void refreshModels(tabId, true);
-          const boot = boots.current.get(tabId);
+          if (saved && boot?.opts.resumePath) {
+            // Keep Ask until the engine confirms the exact saved conversation.
+            const current = () => boots.current.get(tabId) === boot &&
+              tabsRef.current.some(t => t.id === tabId && t.connectionStatus !== "error");
+            let mode: PermissionMode = "ask";
+            void applySelections(saved, boot.opts.resumePath, req => requestRpc(tabId, req),
+              current, () => { mode = saved.permissionMode; })
+              .catch(err => {
+                if (!current()) return;
+                boot.keepSelections = saved;
+                addNotice(tabId, "Could not restore session settings: " + errorText(err), "warn");
+              })
+              .finally(() => { if (current()) ready(mode); });
+          } else {
+            ready(tabSnapshot.permissionMode);
+          }
           if (boot) boot.opts = { ...boot.opts, importFrom: undefined };
           loadHistory(tabId)
             .then((hydrated) => {
@@ -2078,6 +2131,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cwdOverride?: string,
       opts?: {
         title?: string;
+        preferences?: SessionPreferences;
         resumePath?: string;
         isWorktree?: boolean;
         importFrom?: "claude" | "codex" | "agy";
@@ -2101,6 +2155,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMainView("chat");
       await bootTabOmp(newTab.id, targetCwd, {
         resumePath: opts?.resumePath,
+        preferences: opts?.preferences,
         importFrom: opts?.importFrom,
         extraDirs: opts?.extraDirs,
       });
@@ -2456,14 +2511,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       registerWorkspace(path);
       closeAgentOf(tabId);
-      updateTab(tabId, (t) => ({
-        ...t,
-        cwd: path,
-        entries: [],
-        title: "New session",
-        group: undefined,
-        flow: undefined,
-        worktreeBase: undefined,
+      modeBeforePlan.current.delete(tabId);
+      updateTab(tabId, () => ({
+        ...createEmptyTab(path, "New session", false, settingsRef.current.defaultPermissionMode),
+        id: tabId,
       }));
       await bootTabOmp(tabId, path);
     },
@@ -2525,9 +2576,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const deleteSession = useCallback(
     async (path: string) => {
       // Even then the session itself can be gone, and only some of its files left
-      await deleteSavedSession(path).catch((err) =>
-        addNotice(activeTabIdRef.current, errorText(err), "error")
-      );
+      try {
+        await deleteSavedSession(path);
+        deletedSessions.current.add(projectKey(path));
+        forgetPreferences(path, localStorage);
+      } catch (err) {
+        addNotice(activeTabIdRef.current, errorText(err), "error");
+      }
       setPinnedSessions((prev) => {
         const next = prev.filter((p) => p !== path);
         localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
@@ -2549,31 +2604,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       closeAgentOf(tabId);
-      updateTab(tabId, (t) => ({
-        ...t,
-        entries: [],
-        pendingUiRequests: [],
-        todoPhases: [],
-        queuedPrompts: [],
-        subagents: [],
-        ompState: { ...t.ompState, sessionFile: undefined },
-        title: "New session",
-        group: undefined,
-        flow: undefined,
-        worktreeBase: undefined,
+      modeBeforePlan.current.delete(tabId);
+      updateTab(tabId, () => ({
+        ...createEmptyTab(targetCwd, "New session", false, settingsRef.current.defaultPermissionMode),
+        id: tabId,
       }));
-
-      if (cur?.connectionStatus === "ready" && (!cwdOverride || cwdOverride === cur.cwd)) {
-        try {
-          await sendRawRpc(tabId, { id: makeId("new"), type: "new_session" });
-          return;
-        } catch {
-          // fallback
-        }
-      }
       await bootTabOmp(tabId, targetCwd);
     },
-    [bootTabOmp, closeAgentOf, hasWork, openNewTab, sendRawRpc, updateTab]
+    [bootTabOmp, closeAgentOf, hasWork, openNewTab, updateTab]
   );
 
   const resumeSavedSession = useCallback(
@@ -2591,26 +2629,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const current = tabsRef.current.find((t) => t.id === tabId);
       const targetCwd = session.cwd || activeTab.cwd || ".";
       const extraDirs = readSessionDirs()[session.id];
+      const preferences = session.cwd
+        ? savedPreferences(session.path, session.id, session.cwd, localStorage)
+        : undefined;
       registerWorkspace(targetCwd);
       if (inNewTab || (current && hasWork(current))) {
         await openNewTab(targetCwd, {
           title: session.title,
           resumePath: session.path,
+          preferences,
           extraDirs,
         });
         return;
       }
       closeAgentOf(tabId);
-      updateTab(tabId, (t) => ({
-        ...t,
-        cwd: targetCwd,
-        entries: [],
-        title: session.title,
-        group: undefined,
-        flow: undefined,
-        worktreeBase: undefined,
+      modeBeforePlan.current.delete(tabId);
+      updateTab(tabId, () => ({
+        ...createEmptyTab(targetCwd, session.title, false, settingsRef.current.defaultPermissionMode),
+        id: tabId,
       }));
-      await bootTabOmp(tabId, targetCwd, { resumePath: session.path, extraDirs });
+      await bootTabOmp(tabId, targetCwd, { resumePath: session.path, preferences, extraDirs });
     },
     [
       activeTab.cwd,
@@ -2656,8 +2694,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await ompStopSession(tabId);
       await bootTabOmp(tabId, cur.cwd, {
         resumePath,
-        model: opts?.model ?? (!resumePath && model ? modelSelector(model) : undefined),
-        thinking: resumePath || opts?.model ? undefined : configuredThinkingLevel,
+        model: opts?.model ?? (model ? modelSelector(model) : undefined),
+        thinking: opts?.model ? undefined : configuredThinkingLevel,
         extraDirs: cur.extraDirs,
         extraModels: cur.extraModels,
       });
@@ -2979,6 +3017,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateTab(tabId, (t) => ({ ...t, switchingModel: selector }));
       try {
         const model = await requestRpc<ModelInfo>(tabId, { type: "set_model", provider, modelId });
+        const boot = boots.current.get(tabId);
+        if (boot) boot.keepSelections = undefined;
         updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, model } }));
         // The new model brings its own effort levels and context window
         await Promise.all([requestSyncState(tabId), refreshModels(tabId)]);
@@ -2998,6 +3038,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const tabId = activeTabIdRef.current;
       try {
         await requestRpc(tabId, { type: "set_thinking_level", level });
+        const boot = boots.current.get(tabId);
+        if (boot) boot.keepSelections = undefined;
       } catch (err) {
         addNotice(tabId, `Could not change effort: ${errorText(err)}`, "error");
       }

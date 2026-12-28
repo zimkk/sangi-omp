@@ -11,6 +11,10 @@
 
 > Find where the app starts, list the files involved, and explain how to run its tests. Leave the files unchanged.
 
+## Reopen a chat
+
+Select a saved conversation under its project. Sangi remembers its model, reasoning effort and permission mode on this device, including **Bypass**. To change what the chat uses next time, pick new settings in the composer. New chats use your defaults. For older chats, select any preferences the earlier version did not save once after upgrading.
+
 ## Delegate a review
 
 Open **Orchestrations** to plan work. For a parallel review you can also ask in chat.
