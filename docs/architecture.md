@@ -28,6 +28,12 @@ The [transport](../src-tauri/src/host/transport.rs) uses local named pipes on Wi
 
 Keep the v1 protocol compatible when changing an event or snapshot. A newer desktop may be talking to an older worker. Test both a clean reconnect and explicit shutdown. The opt-in Rust test `host::transport::tests::two_engines_and_shell` needs a local OMP binary and Node. It uses temporary profiles, offline OMP commands and a real shell.
 
+## Local MCP clients
+
+The [setup formatter](../src/lib/mcpSetup.ts) takes executable and workspace paths from the desktop and generates commands or JSON. The [stdio server](../src-tauri/src/host/mcp.rs) handles protocol discovery in a separate process. It sends a ticket to the existing worker for each call. Only the attached desktop can claim that ticket and run the [project-scoped action](../src/lib/mcp.ts). Timeouts and detach invalidate pending tickets. The bridge never takes the desktop lease.
+
+The event feed keeps up to 128 transitions in memory. Resource subscriptions and the waiting tool use the same cursor. See [MCP Integrations](mcp.md) for sharing rules, client setup and limitations.
+
 ## Change boundaries
 
 Keep presentation in components and move testable decisions into library functions. For a new native command, update the Rust handler, command registration, TypeScript wrapper and payload types together. Test both success and cancellation. For platform-specific UI, retain a fallback on other systems.

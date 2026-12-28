@@ -636,7 +636,7 @@ pub fn run() {
             app_finish_update,
             open_external_url,
             host::transport::workspace,
-            host::mcp::mcp_command,
+            host::mcp::mcp_setup,
             omp_update_agents,
             local_agent_send,
             local_agent_stop,

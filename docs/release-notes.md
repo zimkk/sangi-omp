@@ -1,16 +1,16 @@
-# Sangi 1.0
+# Sangi 1.1 — MCP Integrations and workspace continuity
 
-Sangi’s first stable release brings project conversations, parallel OMP agents, Git review and terminals together in one desktop workspace.
+**Connect your development tools.** In Settings → Project → MCP Integrations, choose Codex, Claude Code, Antigravity CLI (agy) or generic MCP. Copy the command or JSON and follow the [setup guide](mcp.md). Sharing is off by default. Start with read-only access.
 
-![Sangi 1.0 with sample projects and simulated agent activity](images/sangi-desktop.png)
+**Follow work as it happens.** The bridge exposes 18 tools for open sessions, agent control, workflow dependencies, Git patches, chat artifacts and usage. Subscribe to `sangi://events` or use `wait_for_event` to track approvals, failures and completion. Keep the desktop open for MCP. Client support for subscriptions varies.
 
-## What’s new
+**Reconnect to active work.** A local worker keeps active OMP sessions and terminals alive across desktop restarts and compatible updates. To stop everything, choose Profile → Stop all and quit. A reboot or sign-out can interrupt work. Background work may continue to incur provider charges.
 
-**Pick up where you left off.** Conversations live under their projects. Search older sessions or jump straight to an active run. Set a display name on first launch or use the profile menu later.
+**Reopen a conversation with its settings.** Sangi remembers each saved chat’s model, effort and permission mode on this device, including Bypass. Switch to Ask before closing if you want prompts next time. Older versions may not have saved those selections.
 
-**Follow a whole team in one row.** Open Orchestrations to divide a task into steps. Each agent has a name and a colored Sangi cube. Open an agent to see its progress or search the overflow menu on larger teams.
+## Upgrading from 1.0
 
-**Keep the code in view.** Windows puts tabs and window controls on one line. Hide the sidebar, check the diff in Changes and tuck the terminal away while a test or development server continues running.
+Finish active work before installing this update. Existing 1.0 processes cannot transfer into the new worker. Your saved conversations are separate from running processes.
 
 ## Choose a download
 
@@ -26,6 +26,6 @@ The packages are unsigned. Compare your download with the SHA-256 digest in `SHA
 
 Sangi installs Oh My Pi (OMP) if it’s missing. Sangi uses OMP for sessions and delegation and disables automatic OMP extension discovery, including when resuming a session. Review workflows that relied on those extensions. Project instructions, model providers and configured MCP servers are separate.
 
-The built-in browser is Windows-only. We checked workspace migration from 0.6.0 with sample data. End-to-end installer upgrades, fresh provider sign-in and physical window dragging remain unverified.
+The built-in browser is Windows-only. Windows upgrade routing was tested offline. A live installer upgrade and fresh sign-in on every platform remain unverified.
 
 [Quick start](guide.md) · [Security](../SECURITY.md) · [Full changelog](../CHANGELOG.md)

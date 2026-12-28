@@ -60,14 +60,32 @@ impl Bridge {
 }
 
 #[tauri::command]
-pub fn mcp_command(app: tauri::AppHandle) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let quote = |p: PathBuf| format!("'{}'", p.display().to_string().replace('\'', "''"));
-    Ok(format!(
-        "codex mcp add sangi -- {} --mcp {}",
-        quote(exe),
-        quote(transport::workspace_dir(&app)?)
-    ))
+pub fn mcp_setup(app: tauri::AppHandle) -> Reply {
+    let mut exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // An AppImage mount disappears when the desktop exits.
+    if cfg!(target_os = "linux") {
+        if let Some(image) = std::env::var_os("APPIMAGE")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_file())
+        {
+            exe = image;
+        }
+    }
+    let installed = |subdir: &str, name: &str| {
+        dirs::home_dir()
+            .map(|home| {
+                home.join(subdir)
+                    .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+            })
+            .filter(|path| path.is_file())
+    };
+    Ok(json!({
+        "command": exe,
+        "args": ["--mcp",transport::workspace_dir(&app)?],
+        "windows": cfg!(windows),
+        "agy": installed(".gemini/bin","agy"),
+        "claude": installed(".local/bin","claude"),
+    }))
 }
 
 fn tools() -> Vec<Value> {

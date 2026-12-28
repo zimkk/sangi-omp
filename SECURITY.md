@@ -4,7 +4,7 @@
 
 Sangi runs on your computer and has no server of its own. What you send to a model goes to that model's provider.
 
-**MCP access** is off by default. Sharing a project exposes chats, tool results, screenshots, patches and usage to local clients under your OS account. Development access can trigger billable work and changes under the session’s permissions. Review [setup and revocation](docs/codex.md) before enabling it.
+**MCP access** is off by default. Sharing a project exposes chats, tool results, screenshots, patches and usage to local clients under your OS account. Development access can trigger billable work and changes under the session’s permissions. Review [setup and revocation](docs/mcp.md) before enabling it.
 
 **Saved permissions** persist locally with the session ID, file path, project folder, model and effort. Reopening a matching chat can restore Bypass. Switch to Ask before closing a session if you want prompts next time. Deleting a saved session in Sangi removes its stored preferences.
 

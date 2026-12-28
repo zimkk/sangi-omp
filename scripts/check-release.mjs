@@ -23,7 +23,7 @@ if (!section?.includes("\n- ")) throw new Error("Missing changelog entry for " +
 if (tag && !version.includes("-") && !/^\[[^\]]+\] - \d{4}-\d{2}-\d{2}/.test(section))
   throw new Error("Date the stable changelog entry before tagging");
 const docs = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/architecture.md",
-  "docs/guide.md", "docs/releasing.md", "docs/release-notes.md"];
+  "docs/guide.md", "docs/mcp.md", "docs/codex.md", "docs/releasing.md", "docs/release-notes.md"];
 for (const file of docs) {
   for (const [, href] of read(file).matchAll(/\]\(([^)\s]+)\)/g)) {
     if (/^(?:https?:|mailto:|#)/.test(href)) continue;

@@ -15,6 +15,10 @@
 
 Select a saved conversation under its project. Sangi remembers its model, reasoning effort and permission mode on this device, including **Bypass**. To change what the chat uses next time, pick new settings in the composer. New chats use your defaults. For older chats, select any preferences the earlier version did not save once after upgrading.
 
+## Connect an MCP client
+
+Open **Settings → Project → MCP Integrations**, start with **Read only** and select your client. Follow the [MCP setup guide](mcp.md) to register the server, verify access and manage event subscriptions.
+
 ## Delegate a review
 
 Open **Orchestrations** to plan work. For a parallel review you can also ask in chat.

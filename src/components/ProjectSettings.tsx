@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { CLIENTS, setupFor, type Client, type McpSetup } from "../lib/mcpSetup";
 import { activity } from "../lib/mcp";
 import { projectKey } from "../lib/projects";
 import { useApp } from "../store/useAppStore";
@@ -266,40 +267,61 @@ function Memory({ root, onRestartNeeded }: { root: string; onRestartNeeded: () =
   );
 }
 
-function CodexAccess({ root }: { root: string }) {
+function McpIntegrations({ root }: { root: string }) {
   const { project, updateProject } = useApp();
   const recent = React.useSyncExternalStore(activity.subscribe, activity.read);
-  const [command, setCommand] = useState("");
+  const [client, setClient] = useState<Client>("Codex");
+  const [setup, setSetup] = useState<McpSetup>();
+  const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState(false);
   const mode = project.mcp ?? "off";
+  const command = setup ? setupFor(client, setup) : "";
+  const generic = client === "Generic MCP";
+  const calls = recent.filter(a => !a.project || a.project === projectKey(root)).slice(0, 8);
   useEffect(() => {
-    if (mode !== "off") void invoke<string>("mcp_command").then(setCommand).catch(() => setCommand(""));
+    if (mode === "off") return;
+    setFailed(false);
+    void invoke<McpSetup>("mcp_setup").then(setSetup).catch(() => setFailed(true));
   }, [mode]);
   return (
-    <SettingCard title="Codex access" description="Share open chats in this folder with local MCP clients. Includes messages, patches and tool results.">
+    <SettingCard title="MCP Integrations" description="Share open chats, patches and tool results with local MCP clients on your account.">
       <SettingRow title="Project access" description={mode === "develop"
         ? "Clients can send prompts, start runs and stop work. Bypass sessions cannot receive prompts."
         : "Sessions with extra folders are excluded."}
-        control={<select aria-label="Codex access" className={FIELD} value={mode}
+        control={<select aria-label="MCP project access" className={FIELD} value={mode}
           onChange={e => updateProject(root, { mcp: e.target.value as typeof mode })}>
           <option value="off">Off</option>
           <option value="read">Read only</option>
           <option value="develop">Development</option>
         </select>} />
       {mode !== "off" && <div className="space-y-2 px-4 pb-4 text-caption text-[var(--text-muted)]">
-        <p>Run once in PowerShell, then open a new Codex session. Keep Sangi open.</p>
-        <div className="flex items-center gap-2">
-          <input readOnly value={command} onFocus={e => e.target.select()} aria-label="Codex setup command" className={FIELD} />
-          <button className={BUTTON} disabled={!command} onClick={async () => {
-            try { await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 2000); }
-            catch { setCopied(false); }
-          }}>{copied ? "Copied" : "Copy"}</button>
+        <div className="flex items-center justify-between gap-2">
+          <select aria-label="MCP client" className={FIELD + " max-w-44"} value={client}
+            onChange={e => { setClient(e.target.value as Client); setCopied(false); }}>
+            {CLIENTS.map(name => <option key={name}>{name}</option>)}
+          </select>
+          <button className={BUTTON + " hover:bg-[var(--bg-surface-hover)]"} disabled={!command}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(command);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              } catch {
+                document.getElementById("mcp-config")?.focus();
+              }
+            }}>{copied ? "Copied" : generic ? "Copy JSON" : "Copy command"}</button>
         </div>
+        {failed ? <p role="alert">Could not locate Sangi. Reopen Settings to retry.</p> : <>
+          <p>{generic ? "Merge the sangi entry into your client’s MCP servers. Use stdio transport."
+            : "Run once in " + (setup?.windows ? "PowerShell" : "your terminal") + ", then open a new " + client + " session."} Keep Sangi open.</p>
+          <textarea id="mcp-config" readOnly rows={generic ? 7 : 3} value={command}
+            onFocus={e => e.target.select()} aria-label={client + " setup"} className={FIELD + " resize-y font-mono text-caption"} />
+        </>}
         <details>
           <summary className="cursor-pointer">Recent MCP activity</summary>
-          {recent.filter(a => !a.project || a.project === projectKey(root)).slice(0,8).map((a,i) =>
+          {calls.map((a,i) =>
             <div key={i} className="mt-1 truncate">{new Date(a.at).toLocaleTimeString()} · {a.client} · {a.name}{a.failed ? " (failed)" : ""}</div>)}
-          {!recent.length && <p>No calls yet</p>}
+          {!calls.length && <p>No calls yet</p>}
         </details>
       </div>}
     </SettingCard>
@@ -320,7 +342,7 @@ export function ProjectSettingsPanel({ onRestartNeeded }: { onRestartNeeded: () 
         </div>
       </div>
       <Instructions root={root} />
-      <CodexAccess root={root} />
+      <McpIntegrations root={root} />
       <Memory root={root} onRestartNeeded={onRestartNeeded} />
       <SettingCard>
         <SettingRow
