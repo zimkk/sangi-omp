@@ -2,6 +2,10 @@
 
 Use Codex, Claude Code, Antigravity CLI (agy), or a generic local MCP client to monitor Sangi and delegate work. Sangi runs the bridge through its own executable over standard input and output (stdio). Keep Sangi open. Closing the desktop disconnects MCP even if background sessions continue.
 
+## Upgrading from 1.1
+
+Keep the existing registration if the executable and workspace paths are unchanged. Restart the MCP connection or open a new client session to refresh the tool list. Sangi 1.2.0 exposes 19 tools, including `set_permission_mode`. If you still see 18, check the registered executable path and reconnect.
+
 ## Connect a client
 
 1. Open a chat at the project root in Sangi. Go to **Settings → Project → MCP Integrations** and select **Read only**.
@@ -28,7 +32,7 @@ Sangi shows approval requests in the relevant session. The bridge cannot approve
 
 ## Change a session’s permission mode
 
-In the next release after 1.1.0, set **Project access → Development** and choose **Permission control**. The default is **Off**, including for previously shared projects.
+Starting in Sangi 1.2.0, open **Settings → Project → MCP Integrations**, set **Project access → Development** and choose **Permission control**. The default is **Off**, including for previously shared projects.
 
 | Permission control | What local clients can do |
 | --- | --- |
@@ -42,7 +46,22 @@ Get the exact session ID with `list_sessions`. Call `set_permission_mode` with t
 {"session":"<session ID>","mode":"auto"}
 ```
 
-Choose `ask` for normal approval prompts, `plan` for OMP planning, `auto` to accept in-workspace file edits, or `bypass` to run tools without asking. The response includes the previous and current mode. Verify with `get_status.mode` or watch for a `permission:ask`, `permission:plan`, `permission:auto` or `permission:bypass` event. The older `permission` status field still reports `auto_edits` and `yolo`.
+| Mode | Behavior |
+| --- | --- |
+| `ask` | Request approval for edits, shell commands and starting agents. |
+| `plan` | Enter OMP’s read-only planning mode. |
+| `auto` | Accept file edits in the workspace. Other actions still require approval. |
+| `bypass` | Run tools without asking. Requires **Include Bypass**. |
+
+For a successful switch from Ask to Auto-edits, the result looks like this.
+
+```json
+{"session":"<session ID>","previous":"ask","mode":"auto"}
+```
+
+Call `get_status` with the same session ID and check its `mode` field. The legacy `permission` field reports `auto_edits` for Auto-edits and `yolo` for Bypass. The event feed reports changes as `permission:ask`, `permission:plan`, `permission:auto` or `permission:bypass`. A mode change does not indicate task completion. You can review recent calls in **MCP Integrations → Recent MCP activity**.
+
+To return to Ask, call `set_permission_mode` again with the same session ID and `"mode":"ask"`.
 
 The target must be connected. Resolve pending requests in Sangi before switching. Enter or leave Plan between turns. A change affects future requests in that chat and persists when the chat is saved. It does not change new-chat defaults or undo work already running.
 

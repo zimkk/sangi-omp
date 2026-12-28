@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
 - Add a project-level opt-in for MCP clients to change one session’s permission mode. Bypass requires a separate choice.
+- Report permission changes through the event feed and expose the current mode in session status. See the [MCP guide](docs/mcp.md#change-a-sessions-permission-mode).
 
 ## [1.1.0] - 2026-12-28
 

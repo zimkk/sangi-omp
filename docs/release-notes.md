@@ -1,16 +1,20 @@
-# Sangi 1.1 — MCP Integrations and workspace continuity
+# Sangi 1.2.0 — MCP session permissions
 
-**Connect your development tools.** In Settings → Project → MCP Integrations, choose Codex, Claude Code, Antigravity CLI (agy) or generic MCP. Copy the command or JSON and follow the [setup guide](mcp.md). Sharing is off by default. Start with read-only access.
+Change the permission mode of a single Sangi chat from Codex, Claude Code, agy or another local MCP client. The new `set_permission_mode` tool supports Ask, Plan, Auto-edits and Bypass. It leaves other chats and your new-chat defaults alone.
 
-**Follow work as it happens.** The bridge exposes 18 tools for open sessions, agent control, workflow dependencies, Git patches, chat artifacts and usage. Subscribe to `sangi://events` or use `wait_for_event` to track approvals, failures and completion. Keep the desktop open for MCP. Client support for subscriptions varies.
+## Enable it for a project
 
-**Reconnect to active work.** A local worker keeps active OMP sessions and terminals alive across desktop restarts and compatible updates. To stop everything, choose Profile → Stop all and quit. A reboot or sign-out can interrupt work. Background work may continue to incur provider charges.
+1. Open **Settings → Project → MCP Integrations** and set project access to **Development**.
+2. Choose **Standard** under **Permission control** for Ask, Plan and Auto-edits. Choose **Include Bypass** only if you trust all local clients with project access.
+3. Reconnect your MCP client to discover all 19 tools. Use `list_sessions` to find the chat, then check its mode with `get_status` or follow permission events.
 
-**Reopen a conversation with its settings.** Sangi remembers each saved chat’s model, effort and permission mode on this device, including Bypass. Switch to Ask before closing if you want prompts next time. Older versions may not have saved those selections.
+**Permission control starts off**, including on previously shared projects. Pending approvals still need a response in Sangi. Switch into or out of Plan between turns. Bypass allows tools to run without asking and can persist after access is revoked. Switch the chat back to Ask first if you want approval prompts again.
 
-## Upgrading from 1.0
+[Read the MCP setup guide and examples](mcp.md)
 
-Finish active work before installing this update. Existing 1.0 processes cannot transfer into the new worker. Your saved conversations are separate from running processes.
+## Upgrading
+
+Keep your existing MCP registration if the executable and workspace paths are unchanged. Keep Sangi open while using MCP. If you are upgrading from 1.0, finish active work first because those processes cannot transfer to the background worker.
 
 ## Choose a download
 

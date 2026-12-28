@@ -31,7 +31,7 @@ Current builds are unsigned. Review the [security notes](SECURITY.md) before ins
 
 New sessions default to **Ask**. Commands run with your operating system permissions. Review requests before approving them, especially when delegating to other agents.
 
-[Connect Codex, Claude Code, agy or a generic MCP client](docs/mcp.md) to monitor shared projects, follow events and delegate tasks.
+[Connect Codex, Claude Code, agy or a generic MCP client](docs/mcp.md) to monitor shared projects, follow events and delegate tasks. To let a client change a single chat’s permission mode, turn on **Permission control** under **Settings → Project → MCP Integrations**. It starts off, even for previously shared projects.
 
 ## Build and contribute
 
