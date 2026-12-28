@@ -24,13 +24,35 @@ Claude Code registration is user-scoped. If a client already has a server called
 
 > Ask Sangi to review inventory saving and loading in parallel, then summarize both reports in a dependent step. Wait for an event and tell me if I need to approve anything.
 
-Sangi shows approval requests in the relevant session. The bridge cannot approve requests. New workflows use Ask. Existing chats retain their permission mode. The bridge refuses prompts, redirects and reconnects in Bypass. Stopping a running task is still possible.
+Sangi shows approval requests in the relevant session. The bridge cannot approve requests. New workflows use Ask. Existing chats retain their permission mode. By default, the bridge refuses prompts, redirects and reconnects in Bypass. Stopping a running task is still possible.
+
+## Change a session’s permission mode
+
+In the next release after 1.1.0, set **Project access → Development** and choose **Permission control**. The default is **Off**, including for previously shared projects.
+
+| Permission control | What local clients can do |
+| --- | --- |
+| Off | Leave permission choices to the desktop user |
+| Standard | Switch to Ask, Plan or Auto-edits, including switching out of Bypass |
+| Include Bypass | Also enable Bypass and send prompts, redirect agents or reconnect while in Bypass |
+
+Get the exact session ID with `list_sessions`. Call `set_permission_mode` with these arguments, replacing the example ID.
+
+```json
+{"session":"<session ID>","mode":"auto"}
+```
+
+Choose `ask` for normal approval prompts, `plan` for OMP planning, `auto` to accept in-workspace file edits, or `bypass` to run tools without asking. The response includes the previous and current mode. Verify with `get_status.mode` or watch for a `permission:ask`, `permission:plan`, `permission:auto` or `permission:bypass` event. The older `permission` status field still reports `auto_edits` and `yolo`.
+
+The target must be connected. Resolve pending requests in Sangi before switching. Enter or leave Plan between turns. A change affects future requests in that chat and persists when the chat is saved. It does not change new-chat defaults or undo work already running.
+
+**Include Bypass** applies to all local clients with project access. Use it only if you trust those clients. Switch the chat back to Ask before revoking permission control if you want prompts again. Changing project access resets permission control to Off without changing saved chat modes.
 
 ## What is shared
 
 The setting persists per project and defaults to Off. All local clients running as your OS user can use this bridge for enabled projects. The client name in Recent MCP activity is self-reported. Enable access only for trusted projects and clients. A client may send results to its model provider.
 
-Only open sessions in the exact shared folder qualify. Sessions with extra folders and separate worktree paths are excluded. Read access includes conversation text, Git patches, tool outputs, attached screenshots and reported usage. These may contain sensitive material. There is no arbitrary file reader, shell tool, permission switch or approval endpoint.
+Only open sessions in the exact shared folder qualify. Sessions with extra folders and separate worktree paths are excluded. Read access includes conversation text, Git patches, tool outputs, attached screenshots and reported usage. These may contain sensitive material. There is no arbitrary file reader, shell tool or endpoint for answering pending approvals.
 
 Set access to **Off** to revoke future calls. Work already dispatched may continue. Use the removal command above to unregister a client. Repeat setup if the executable moves.
 
@@ -49,6 +71,7 @@ Check the session ID and kind before acting. Events include working, approval_re
 | `get_events`, `wait_for_event` | Cursor-based event history and waiting |
 | `read_messages`, `get_changes` | Recent chat text and the current Git patch |
 | `list_artifacts`, `read_artifact` | Tool results, patches and supported images already attached to a tool call |
+| `set_permission_mode` | Switch one shared session using `session` and `mode` with explicit project permission control |
 | `send_prompt`, `send_feedback` | Queue a follow-up or steer the current run |
 | `redirect_agent`, `cancel_agent` | Redirect or stop one OMP agent by ID. A finished agent's follow-up goes to its lead. |
 | `resume_session`, `cancel_task` | Reconnect a disconnected saved chat or request a stop for the lead and agents |

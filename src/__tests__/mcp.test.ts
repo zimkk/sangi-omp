@@ -10,10 +10,11 @@ function setup() {
     pendingUiRequests: [], gitStatus: { files: [] },
   } as unknown as SessionTab;
   const sent: string[] = [];
-  const update = (mcp: "off" | "read" | "develop" = "develop") =>
-    hub.update([tab, { ...tab, id:"private", cwd:"C:/Other" }], { "c:/project": { mcp } });
+  const update = (mcp: "off" | "read" | "develop" = "develop", mcpPermissions?: "off" | "standard" | "bypass") =>
+    hub.update([tab, { ...tab, id:"private", cwd:"C:/Other" }], { "c:/project": { mcp, mcpPermissions } });
   const run = (name:string, args: Record<string,unknown> = {}) =>
     hub.run({ name, args, client:"test" }, {
+      permission: async (target, mode) => { target.permissionMode = mode; },
       send: (_,message) => sent.push(message),
       start: async () => "new",
       resume: async () => {},
@@ -124,4 +125,48 @@ test("agent controls target a known OMP agent and require development access", a
   tab.ompState.sessionFile = "C:/chat.jsonl";
   update();
   expect(await run("resume_session",{session:tab.id})).toEqual({reconnecting:true});
+});
+
+test("MCP permission changes require development and explicit project consent", async () => {
+  const { tab, update, run, sent } = setup();
+  const set = (mode: string, session = tab.id) => run("set_permission_mode", {session,mode});
+  update("read","bypass");
+  await denied(set("bypass"));
+  update();
+  await denied(set("auto"));
+  update("develop","standard");
+  for (const invalid of ["bypass","yolo","constructor","__proto__","unknown"]) await denied(set(invalid));
+  await denied(set("auto","private"));
+  expect(tab.permissionMode).toBe("ask");
+  expect(await set("auto")).toEqual({session:tab.id,previous:"ask",mode:"auto"});
+  expect(tab.permissionMode).toBe("auto_edits");
+  await set("plan");
+  expect(tab.permissionMode).toBe("plan");
+  update("develop","bypass");
+  await set("bypass");
+  expect(tab.permissionMode).toBe("yolo");
+  update("develop","bypass");
+  const feed = await run("get_events") as {events:{kind:string}[]};
+  expect(feed.events.some(e => e.kind === "permission:bypass")).toBe(true);
+  await run("send_prompt",{session:tab.id,message:"test"});
+  expect(sent).toEqual(["test"]);
+  update("develop","standard");
+  await denied(run("send_prompt",{session:tab.id,message:"test"}));
+  await set("ask");
+  expect(tab.permissionMode).toBe("ask");
+});
+
+test("remote changes never answer a pending approval or interrupt Plan mode", async () => {
+  const { tab, update, run } = setup();
+  update("develop","bypass");
+  const set = (mode:string) => run("set_permission_mode",{session:tab.id,mode});
+  tab.pendingUiRequests = [{} as SessionTab["pendingUiRequests"][number]];
+  await denied(set("bypass"));
+  expect(tab.pendingUiRequests.length).toBe(1);
+  tab.pendingUiRequests = [];
+  tab.ompState.isStreaming = true;
+  await denied(set("plan"));
+  tab.connectionStatus = "disconnected";
+  await denied(set("auto"));
+  expect(tab.permissionMode).toBe("ask");
 });

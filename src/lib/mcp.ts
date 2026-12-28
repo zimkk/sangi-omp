@@ -1,11 +1,21 @@
-import type { FlowPlan, SessionTab } from "../types/omp";
+import type { FlowPlan, PermissionMode, SessionTab } from "../types/omp";
 import { isRunning } from "./subagents";
 import { flowProblem } from "./flow";
 import { isBusy, sessionStage } from "./orchestration";
 import { projectKey, type Projects } from "./projects";
 
 export type Call = { name: string; client: string; args: Record<string, unknown> };
+const modes = { ask: "ask", plan: "plan", auto: "auto_edits", bypass: "yolo" } as const;
+const publicMode = (mode: PermissionMode) => mode === "yolo" ? "bypass" : mode === "auto_edits" ? "auto" : mode;
+function requestedMode(value: unknown): PermissionMode {
+  if (typeof value !== "string" || !Object.prototype.hasOwnProperty.call(modes, value)) {
+    throw Error("Choose ask, plan, auto or bypass.");
+  }
+  return modes[value as keyof typeof modes];
+}
+
 type Actions = {
+  permission: (tab: SessionTab, mode: PermissionMode) => Promise<void>;
   send: (tab: SessionTab, message: string, steer: boolean) => void;
   start: (tab: SessionTab, plan: FlowPlan) => Promise<string>;
   resume: (tab: SessionTab) => Promise<void>;
@@ -70,12 +80,12 @@ function runState(t: SessionTab) {
 function status(t: SessionTab) {
   const latest = tools(t).at(-1);
   return { session: id(t), title: t.title, stage: sessionStage(t), state: runState(t), connection: t.connectionStatus,
-    permission: t.permissionMode, model: t.ompState.model?.id, requests: t.pendingUiRequests.length,
+    permission: t.permissionMode, mode: publicMode(t.permissionMode), model: t.ompState.model?.id, requests: t.pendingUiRequests.length,
     lastActivity: Math.max(t.entries.at(-1)?.timestamp ?? 0, latest?.finishedAt ?? latest?.startedAt ?? 0),
     tool: latest && { name: latest.toolName, status: latest.status }, queued: t.queuedPrompts.length };
 }
 type Notice = { cursor: number; project: string; session: string; agent?: string; kind: string; at: number };
-type Activity = { at: number; client: string; name: string; project?: string; failed: boolean };
+type Activity = { at: number; client: string; name: string; mode?: string; project?: string; failed: boolean };
 let log: Activity[] = [];
 const listeners = new Set<() => void>();
 export const activity = {
@@ -110,6 +120,12 @@ export class McpWorkspace {
         this.events.push({ cursor: ++this.cursor, project: key(t), session: id(t), agent: suffix.slice(1) || undefined, kind, at: Date.now() });
       };
       record("",state);
+      const modeKey = id(t) + ":permission";
+      const mode = publicMode(t.permissionMode);
+      if (this.previous.has(modeKey) && this.previous.get(modeKey) !== mode) {
+        this.events.push({ cursor: ++this.cursor, project: key(t), session: id(t), kind: "permission:" + mode, at: Date.now() });
+      }
+      next.set(modeKey, mode);
       for (const agent of t.subagents) record("/"+agent.id, "agent:" + agent.agent + ":" + agent.status);
     }
     this.previous = next;
@@ -133,7 +149,9 @@ export class McpWorkspace {
     const project = typeof args.project === "string" ? projectKey(args.project) : t && key(t);
     const audit = (failed: boolean) => {
       if (!this.tabs.length || name === "wait_for_event") return;
-      log = [{ at: Date.now(), client: call.client, name, failed, project }, ...log.slice(0,39)];
+      const mode = name === "set_permission_mode" && typeof args.mode === "string" &&
+        Object.prototype.hasOwnProperty.call(modes, args.mode) ? args.mode : undefined;
+      log = [{ at: Date.now(), client: call.client, name, mode, failed, project }, ...log.slice(0,39)];
       listeners.forEach(fn => fn());
     };
     try {
@@ -182,12 +200,29 @@ export class McpWorkspace {
       }
     }
     if (!canWrite) throw Error("Development access required.");
+    const control = this.projects[project]?.mcpPermissions;
+    if (name === "set_permission_mode") {
+      const mode = requestedMode(args.mode);
+      if (control !== "standard" && control !== "bypass") {
+        throw Error("Enable Permission control in Sangi project settings under MCP Integrations.");
+      }
+      if (mode === "yolo" && control !== "bypass") throw Error("Select Include Bypass in Sangi first.");
+      if (t.connectionStatus !== "ready" || t.pendingUiRequests.length) throw Error("Resolve pending requests in Sangi and wait for a ready session.");
+      const previous = publicMode(t.permissionMode);
+      if (mode !== t.permissionMode) {
+        if ((mode === "plan" || t.permissionMode === "plan") && runState(t) === "working") {
+          throw Error("Wait for the current turn to finish before switching Plan mode.");
+        }
+        await actions.permission(t,mode);
+      }
+      return { session:id(t), previous, mode:publicMode(mode) };
+    }
     if (name === "cancel_task" && isBusy(t)) { await actions.stop(t); return { requested:true }; }
     const agent = t.subagents.find(a => a.id === args.agent && !a.local);
     if (name === "cancel_agent" && agent && isRunning(agent)) {
       return { cancelled: await actions.cancel(t,agent.id) };
     }
-    if (t.permissionMode === "yolo") throw Error("Switch this session out of Bypass in Sangi first.");
+    if (t.permissionMode === "yolo" && control !== "bypass") throw Error("Switch this session out of Bypass or select Include Bypass in Sangi first.");
     if (name === "resume_session" && ["error","disconnected"].includes(t.connectionStatus) && t.ompState.sessionFile) {
       await actions.resume(t);
       return { reconnecting:true };

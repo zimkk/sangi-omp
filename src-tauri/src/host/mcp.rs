@@ -165,6 +165,12 @@ fn tools() -> Vec<Value> {
             !matches!(name, "cancel_task" | "resume_session"),
         );
     }
+    tool(
+        "set_permission_mode",
+        "Change one ready session's permissions. Requires project opt-in. Auto accepts workspace edits. Bypass runs tools without asking and requires additional opt-in. Resolve pending requests in Sangi first.",
+        json!({"session":session,"mode":{"type":"string","enum":["ask","plan","auto","bypass"]}}),
+        false,
+    );
     let agent = json!({"type":"string","description":"Agent id from list_agents"});
     tool(
         "redirect_agent",

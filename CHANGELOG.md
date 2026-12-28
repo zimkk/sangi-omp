@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- Add a project-level opt-in for MCP clients to change one session’s permission mode. Bypass requires a separate choice.
+
 ## [1.1.0] - 2026-12-28
 
 - Add an opt-in [local MCP bridge](docs/mcp.md) for Codex, Claude Code, agy and generic stdio clients with project access controls, session and agent management, workflow dependencies, event subscriptions, artifacts and usage.

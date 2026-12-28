@@ -3,6 +3,7 @@ import type { SavedSessionSummary } from "../types/omp";
 /** What the app remembers about one project folder. */
 export interface ProjectSettings {
   mcp?: "off" | "read" | "develop";
+  mcpPermissions?: "off" | "standard" | "bypass";
   /** omp keeps lessons about the project and gives them to its next sessions. */
   memory?: boolean;
   /** New sessions work in a git worktree of their own. */

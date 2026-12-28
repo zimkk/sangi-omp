@@ -2,6 +2,7 @@ import {
   applySelections, forgetPreferences, preferencesOf, rememberPreferences,
   savedPreferences, type SessionPreferences,
 } from "../lib/sessionPreferences";
+import { flushSync } from "react-dom";
 import { McpWorkspace, type Call } from "../lib/mcp";
 import { attachment, trackWorkspace, host, watchHost } from "../lib/workspaceHost";
 import React, {
@@ -1051,11 +1052,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setOmpPlanMode = useCallback(
-    async (tabId: string, enabled: boolean) => {
+    async (tabId: string, enabled: boolean, verify = false) => {
       planSwitches.current.set(tabId, (planSwitches.current.get(tabId) ?? 0) + 1);
       try {
-        await requestRpc(tabId, { type: "prompt", message: `/plan ${enabled ? "on" : "off"}` });
+        await requestRpc(tabId, { type: "prompt", message: `/plan ${enabled ? "on" : "off"}` }, verify ? 8000 : 30000);
+        if (verify) {
+          const state = await requestRpc<OmpSessionState>(tabId, { type: "get_state" }, 5000);
+          if (state.planModeEnabled !== enabled) throw Error("OMP did not confirm the Plan mode change.");
+        }
       } catch (err) {
+        if (verify) throw err;
         addNotice(tabId, `Could not turn plan mode ${enabled ? "on" : "off"}: ${errorText(err)}`, "error");
       } finally {
         planSwitches.current.set(tabId, (planSwitches.current.get(tabId) ?? 1) - 1);
@@ -3004,6 +3010,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [addNotice, localAgents, stopAgent, stopLead]
   );
 
+  const changeMcpPermission = useCallback(async (tab: SessionTab, mode: PermissionMode) => {
+    const tabId = tab.id;
+    const boot = boots.current.get(tabId);
+    const check = () => {
+      const current = tabsRef.current.find(t => t.id === tabId);
+      const project = projectsRef.current[projectKey(tab.cwd)];
+      const control = project?.mcpPermissions;
+      if (project?.mcp !== "develop" || (control !== "bypass" && (control !== "standard" || mode === "yolo")) ||
+          !current || current.mcpId !== tab.mcpId || current.cwd !== tab.cwd || current.extraDirs.length ||
+          current.pendingUiRequests.length || current.connectionStatus !== "ready" ||
+          current.permissionMode !== tab.permissionMode || boots.current.get(tabId) !== boot ||
+          planSwitches.current.get(tabId)) {
+        throw Error("Session or project permissions changed. Refresh the session before retrying.");
+      }
+    };
+    check();
+    if (mode === "plan" || tab.permissionMode === "plan") {
+      await setOmpPlanMode(tabId, mode === "plan", true);
+      check();
+    }
+    // Never restore an earlier Bypass when OMP exits a remotely requested plan.
+    modeBeforePlan.current.delete(tabId);
+    // A remote switch only affects future requests. Leave the desktop's
+    // local approval and site-consent handlers out of this path.
+    flushSync(() => updateTab(tabId, t => ({ ...t, permissionMode: mode })));
+  }, [setOmpPlanMode, updateTab]);
+
   const [bridge] = useState(() => new McpWorkspace());
   React.useLayoutEffect(() => bridge.update(tabs, projects), [bridge, tabs, projects]);
   useEffect(() => watchHost("mcp-call", (ticket: number) => {
@@ -3011,6 +3044,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       let result;
       try {
         const value = await bridge.run(call, {
+          permission: changeMcpPermission,
           diff: cwd => getGitDiff(cwd),
           stop: tab => stopEverything(tab.id),
           redirect: (tab, agent, message) => messageAgent(tab.id, agent, message),
@@ -3033,7 +3067,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       await host("mcpReply", { ticket, result });
     }).catch(() => { /* The client left or the ticket expired. */ });
-  }), [bridge, messageAgent, restartTab, sendPromptTo, startTask, stopAgent, stopEverything]);
+  }), [bridge, changeMcpPermission, messageAgent, restartTab, sendPromptTo, startTask, stopAgent, stopEverything]);
 
   const abortTurn = useCallback(async () => {
     const tabId = activeTabIdRef.current;

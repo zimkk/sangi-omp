@@ -286,14 +286,26 @@ function McpIntegrations({ root }: { root: string }) {
   return (
     <SettingCard title="MCP Integrations" description="Share open chats, patches and tool results with local MCP clients on your account.">
       <SettingRow title="Project access" description={mode === "develop"
-        ? "Clients can send prompts, start runs and stop work. Bypass sessions cannot receive prompts."
+        ? "Clients can send prompts, start runs and stop work."
         : "Sessions with extra folders are excluded."}
         control={<select aria-label="MCP project access" className={FIELD} value={mode}
-          onChange={e => updateProject(root, { mcp: e.target.value as typeof mode })}>
+          onChange={e => updateProject(root, { mcp: e.target.value as typeof mode, mcpPermissions: "off" })}>
           <option value="off">Off</option>
           <option value="read">Read only</option>
           <option value="develop">Development</option>
         </select>} />
+      {mode === "develop" && (
+        <SettingRow title="Permission control"
+          description={project.mcpPermissions === "bypass"
+            ? "Local clients can enable Bypass and send prompts without tool approvals. The session remembers its mode."
+            : "Let local clients switch individual chats to Ask, Plan or Auto-edits. Pending requests still need you."}
+          control={<select aria-label="MCP permission control" className={FIELD} value={project.mcpPermissions ?? "off"}
+            onChange={e => updateProject(root, { mcpPermissions: e.target.value as typeof project.mcpPermissions })}>
+            <option value="off">Off</option>
+            <option value="standard">Standard</option>
+            <option value="bypass">Include Bypass</option>
+          </select>} />
+      )}
       {mode !== "off" && <div className="space-y-2 px-4 pb-4 text-caption text-[var(--text-muted)]">
         <div className="flex items-center justify-between gap-2">
           <select aria-label="MCP client" className={FIELD + " max-w-44"} value={client}
@@ -320,7 +332,7 @@ function McpIntegrations({ root }: { root: string }) {
         <details>
           <summary className="cursor-pointer">Recent MCP activity</summary>
           {calls.map((a,i) =>
-            <div key={i} className="mt-1 truncate">{new Date(a.at).toLocaleTimeString()} · {a.client} · {a.name}{a.failed ? " (failed)" : ""}</div>)}
+            <div key={i} className="mt-1 truncate">{new Date(a.at).toLocaleTimeString()} · {a.client} · {a.name}{a.mode && ` → ${a.mode}`}{a.failed ? " (failed)" : ""}</div>)}
           {!calls.length && <p>No calls yet</p>}
         </details>
       </div>}

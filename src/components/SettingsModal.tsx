@@ -191,7 +191,7 @@ const SETTINGS: SettingEntry[] = [
   { section: "general", title: "Export active session", words: "markdown save conversation" },
   { section: "general", title: "Reset remembered approvals", words: "forget permissions" },
   { section: "general", title: SHORTCUTS_TITLE, words: SHORTCUTS.map((s) => s.desc).join(" ") },
-  { section: "project", title: "MCP Integrations", words: "codex claude code agy antigravity generic stdio server sharing" },
+  { section: "project", title: "MCP Integrations", words: "codex claude code agy antigravity generic stdio server sharing permission control bypass" },
   { section: "project", title: "Instructions", words: "agents.md claude.md conventions" },
   { section: "project", title: "Memory", words: "remember lessons" },
   { section: "project", title: "Start sessions in a worktree", words: "git isolation copy" },
