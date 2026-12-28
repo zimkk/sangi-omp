@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { activity } from "../lib/mcp";
+import { projectKey } from "../lib/projects";
 import { useApp } from "../store/useAppStore";
 import {
   getProjectInstructions,
@@ -263,6 +266,46 @@ function Memory({ root, onRestartNeeded }: { root: string; onRestartNeeded: () =
   );
 }
 
+function CodexAccess({ root }: { root: string }) {
+  const { project, updateProject } = useApp();
+  const recent = React.useSyncExternalStore(activity.subscribe, activity.read);
+  const [command, setCommand] = useState("");
+  const [copied, setCopied] = useState(false);
+  const mode = project.mcp ?? "off";
+  useEffect(() => {
+    if (mode !== "off") void invoke<string>("mcp_command").then(setCommand).catch(() => setCommand(""));
+  }, [mode]);
+  return (
+    <SettingCard title="Codex access" description="Share open chats in this folder with local MCP clients. Includes messages, patches and tool results.">
+      <SettingRow title="Project access" description={mode === "develop"
+        ? "Clients can send prompts, start runs and stop work. Bypass sessions cannot receive prompts."
+        : "Sessions with extra folders are excluded."}
+        control={<select aria-label="Codex access" className={FIELD} value={mode}
+          onChange={e => updateProject(root, { mcp: e.target.value as typeof mode })}>
+          <option value="off">Off</option>
+          <option value="read">Read only</option>
+          <option value="develop">Development</option>
+        </select>} />
+      {mode !== "off" && <div className="space-y-2 px-4 pb-4 text-caption text-[var(--text-muted)]">
+        <p>Run once in PowerShell, then open a new Codex session. Keep Sangi open.</p>
+        <div className="flex items-center gap-2">
+          <input readOnly value={command} onFocus={e => e.target.select()} aria-label="Codex setup command" className={FIELD} />
+          <button className={BUTTON} disabled={!command} onClick={async () => {
+            try { await navigator.clipboard.writeText(command); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+            catch { setCopied(false); }
+          }}>{copied ? "Copied" : "Copy"}</button>
+        </div>
+        <details>
+          <summary className="cursor-pointer">Recent MCP activity</summary>
+          {recent.filter(a => !a.project || a.project === projectKey(root)).slice(0,8).map((a,i) =>
+            <div key={i} className="mt-1 truncate">{new Date(a.at).toLocaleTimeString()} · {a.client} · {a.name}{a.failed ? " (failed)" : ""}</div>)}
+          {!recent.length && <p>No calls yet</p>}
+        </details>
+      </div>}
+    </SettingCard>
+  );
+}
+
 /** Settings of the project the active session belongs to. */
 export function ProjectSettingsPanel({ onRestartNeeded }: { onRestartNeeded: () => void }) {
   const { activeTab, project, updateProject } = useApp();
@@ -277,6 +320,7 @@ export function ProjectSettingsPanel({ onRestartNeeded }: { onRestartNeeded: () 
         </div>
       </div>
       <Instructions root={root} />
+      <CodexAccess root={root} />
       <Memory root={root} onRestartNeeded={onRestartNeeded} />
       <SettingCard>
         <SettingRow

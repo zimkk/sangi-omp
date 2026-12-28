@@ -2,7 +2,8 @@ import {
   applySelections, forgetPreferences, preferencesOf, rememberPreferences,
   savedPreferences, type SessionPreferences,
 } from "../lib/sessionPreferences";
-import { attachment, trackWorkspace } from "../lib/workspaceHost";
+import { McpWorkspace, type Call } from "../lib/mcp";
+import { attachment, trackWorkspace, host, watchHost } from "../lib/workspaceHost";
 import React, {
   createContext,
   useCallback,
@@ -16,6 +17,7 @@ import {
   deleteSavedSession,
   exportSessionToDisk,
   getDefaultWorkspaceDir,
+  getGitDiff,
   getGitStatus,
   getProjectRoot,
   getWorktreeReview,
@@ -38,7 +40,7 @@ import {
 import { inSangi, parseExtraEnv } from "../lib/format";
 import { clockRun } from "../lib/activity";
 import { isPanelShortcut } from "../lib/terminals";
-import { BLOCKED_FLOW, needsTaskTool } from "../lib/flow";
+import { BLOCKED_FLOW, flowPrompt, needsTaskTool } from "../lib/flow";
 import { attemptBranch, isBusy, samePath } from "../lib/orchestration";
 import { parseProjects, patchProject, projectKey, type ProjectSettings } from "../lib/projects";
 import {
@@ -2210,8 +2212,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startTask = useCallback(
-    async ({ prompt, models, isolated, flow, permissionMode }: NewTask) => {
-      const source = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    async ({ prompt, models, isolated, flow, permissionMode }: NewTask, origin?: SessionTab) => {
+      const source = origin ?? tabsRef.current.find((t) => t.id === activeTabIdRef.current);
       if (flow && source?.ompState.canStartAgents === false && needsTaskTool(flow, settingsRef.current.team)) {
         throw new Error(BLOCKED_FLOW);
       }
@@ -2514,7 +2516,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       modeBeforePlan.current.delete(tabId);
       updateTab(tabId, () => ({
         ...createEmptyTab(path, "New session", false, settingsRef.current.defaultPermissionMode),
-        id: tabId,
+        id: tabId, mcpId: makeId("session"),
       }));
       await bootTabOmp(tabId, path);
     },
@@ -2607,7 +2609,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       modeBeforePlan.current.delete(tabId);
       updateTab(tabId, () => ({
         ...createEmptyTab(targetCwd, "New session", false, settingsRef.current.defaultPermissionMode),
-        id: tabId,
+        id: tabId, mcpId: makeId("session"),
       }));
       await bootTabOmp(tabId, targetCwd);
     },
@@ -2646,7 +2648,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       modeBeforePlan.current.delete(tabId);
       updateTab(tabId, () => ({
         ...createEmptyTab(targetCwd, session.title, false, settingsRef.current.defaultPermissionMode),
-        id: tabId,
+        id: tabId, mcpId: makeId("session"),
       }));
       await bootTabOmp(tabId, targetCwd, { resumePath: session.path, preferences, extraDirs });
     },
@@ -3001,6 +3003,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [addNotice, localAgents, stopAgent, stopLead]
   );
+
+  const [bridge] = useState(() => new McpWorkspace());
+  React.useLayoutEffect(() => bridge.update(tabs, projects), [bridge, tabs, projects]);
+  useEffect(() => watchHost("mcp-call", (ticket: number) => {
+    void host<Call>("mcpClaim", { ticket }).then(async call => {
+      let result;
+      try {
+        const value = await bridge.run(call, {
+          diff: cwd => getGitDiff(cwd),
+          stop: tab => stopEverything(tab.id),
+          redirect: (tab, agent, message) => messageAgent(tab.id, agent, message),
+          cancel: (tab, agent) => stopAgent(tab.id, agent),
+          resume: tab => restartTab(tab.id),
+          send: (tab, message, steer) => {
+            // OMP may acknowledge only at the end of the turn.
+            void sendPromptTo(tab.id, message, steer ? "steer" : "follow_up");
+          },
+          start: async (tab, flow) => {
+            const [session] = await startTask({
+              flow, prompt: flowPrompt(flow), models: [""], isolated: false, permissionMode: "ask",
+            }, tab);
+            return session;
+          },
+        });
+        result = { Ok: value };
+      } catch (err) {
+        result = { Err: errorText(err) };
+      }
+      await host("mcpReply", { ticket, result });
+    }).catch(() => { /* The client left or the ticket expired. */ });
+  }), [bridge, messageAgent, restartTab, sendPromptTo, startTask, stopAgent, stopEverything]);
 
   const abortTurn = useCallback(async () => {
     const tabId = activeTabIdRef.current;

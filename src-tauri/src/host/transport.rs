@@ -53,7 +53,7 @@ async fn read_frame<R: AsyncRead + Unpin, T: serde::de::DeserializeOwned>(
     input.read_exact(&mut buf).await?;
     Ok(serde_json::from_slice(&buf)?)
 }
-async fn exchange(key: &[u8; 64], req: &Request) -> io::Result<Reply> {
+pub(super) async fn exchange(key: &[u8; 64], req: &Request) -> io::Result<Reply> {
     let address = endpoint(key);
     #[cfg(unix)]
     let mut conn = tokio::net::UnixStream::connect(address).await?;
@@ -169,19 +169,23 @@ impl Connection {
     }
 }
 
+pub(super) fn workspace_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    Ok(root.join(if cfg!(debug_assertions) {
+        "workspace-dev-v1"
+    } else {
+        "workspace-v1"
+    }))
+}
+
 #[tauri::command]
 pub async fn workspace(
     app: tauri::AppHandle,
     client: tauri::State<'_, Client>,
     request: Request,
 ) -> Reply {
-    use tauri::Manager;
-    let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    let dir = root.join(if cfg!(debug_assertions) {
-        "workspace-dev-v1"
-    } else {
-        "workspace-v1"
-    });
+    let dir = workspace_dir(&app)?;
     let session = client
         .0
         .get_or_try_init(|| Connection::open(dir))

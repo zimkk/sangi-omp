@@ -31,6 +31,8 @@ Current builds are unsigned. Review the [security notes](SECURITY.md) before ins
 
 New sessions default to **Ask**. Commands run with your operating system permissions. Review requests before approving them, especially when delegating to other agents.
 
+[Connect Codex over MCP](docs/codex.md) in the next-release build to monitor shared projects, follow events and delegate tasks.
+
 ## Build and contribute
 
 Sangi uses React, TypeScript, Tauri and Rust. With Bun, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) in place, run these commands from the repository root.

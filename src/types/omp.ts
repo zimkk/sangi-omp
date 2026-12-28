@@ -539,6 +539,8 @@ export interface ProjectInstructions {
 }
 
 export interface SessionTab {
+  /** Changes when this tab is reused for a different conversation. */
+  mcpId?: string;
   composerDraft?: string;
   composerImages?: ImageAttachment[];
   lastRewind?: string;

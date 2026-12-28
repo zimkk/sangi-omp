@@ -20,6 +20,7 @@ use tokio::{
     time::timeout,
 };
 
+pub mod mcp;
 pub mod transport;
 pub use transport::{run_worker, Client};
 
@@ -165,6 +166,16 @@ impl Events {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Request {
+    McpCall {
+        call: Value,
+    },
+    McpClaim {
+        ticket: u64,
+    },
+    McpReply {
+        ticket: u64,
+        result: Reply,
+    },
     Attach,
     Read {
         after: u64,
@@ -204,6 +215,7 @@ pub enum Request {
 }
 #[derive(Default)]
 struct Host {
+    bridge: mcp::Bridge,
     events: Events,
     omp: OmpManager,
     terminals: TerminalManager,
@@ -213,7 +225,11 @@ impl Host {
     async fn handle(&self, req: Request) -> Reply {
         use Request::*;
         match req {
+            McpCall { call } => return self.bridge.call(&self.events, call).await,
+            McpClaim { ticket } => return self.bridge.claim(ticket),
+            McpReply { ticket, result } => self.bridge.finish(ticket, result),
             Attach => {
+                self.bridge.clear();
                 let running = self.omp.list_running().await;
                 let mut s = self.events.memory.lock().unwrap();
                 s.detached = false;
@@ -238,11 +254,13 @@ impl Host {
                 return Ok(self.events.memory.lock().unwrap().read(after));
             }
             Detach { snapshot } => {
+                self.bridge.clear();
                 let mut s = self.events.memory.lock().unwrap();
                 s.snapshot = snapshot;
                 s.detached = true;
             }
             StopAll => {
+                self.bridge.clear();
                 let _guard = self.lifecycle.lock().await;
                 self.terminals.kill_all();
                 self.omp.stop_all().await;

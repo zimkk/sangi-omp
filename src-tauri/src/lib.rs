@@ -602,7 +602,7 @@ async fn browser_clear(app: AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if host::run_worker() { return; }
+    if host::mcp::run() || host::run_worker() { return; }
     session_files::remove_stale();
     session_files::keep_fresh();
     std::thread::spawn(omp::login_path);
@@ -636,6 +636,7 @@ pub fn run() {
             app_finish_update,
             open_external_url,
             host::transport::workspace,
+            host::mcp::mcp_command,
             omp_update_agents,
             local_agent_send,
             local_agent_stop,
