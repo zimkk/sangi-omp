@@ -93,10 +93,14 @@ export function UpdatePill() {
   const { phase } = useSummary();
   const { sidebarOpen, openSettings } = useApp();
   if (sidebarOpen || notices.length === 0) return null;
+  const says =
+    phase === "updating" ? "Updating Sangi" : phase === "restart" ? "Restart to update" : "Sangi needs an update";
   return (
     <button
       type="button"
       onClick={() => openSettings("updates")}
+      title={says}
+      aria-label={says}
       className="mr-1 inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-caption font-medium whitespace-nowrap"
       style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
     >
@@ -105,7 +109,7 @@ export function UpdatePill() {
       ) : (
         <ArrowUpCircle className="h-3 w-3" strokeWidth={2} />
       )}
-      {phase === "updating" ? "Updating Sangi" : phase === "restart" ? "Restart to update" : "Sangi needs an update"}
+      <span className="hidden lg:inline">{says}</span>
     </button>
   );
 }

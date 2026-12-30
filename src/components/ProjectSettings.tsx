@@ -12,6 +12,7 @@ import {
   writeWorkspaceFile,
 } from "../lib/tauri";
 import { baseName } from "../lib/format";
+import { isImeKey, isMod, takeKey } from "../lib/input";
 import type { ProjectInstructions } from "../types/omp";
 import { SettingCard, SettingRow, ToggleSwitch } from "./SettingsModal";
 
@@ -76,7 +77,7 @@ function Instructions({ root }: { root: string }) {
             setStatus(null);
           }}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+            if (isMod(e) && e.key.toLowerCase() === "s") {
               e.preventDefault();
               if (changed) void save();
             }
@@ -184,7 +185,7 @@ function Memory({ root, onRestartNeeded }: { root: string; onRestartNeeded: () =
                 aria-label="Something to remember"
                 value={adding}
                 onChange={(e) => setAdding(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void add()}
+                onKeyDown={(e) => e.key === "Enter" && !isImeKey(e) && void add()}
                 placeholder="Add something to remember"
                 className={FIELD}
               />
@@ -213,8 +214,9 @@ function Memory({ root, onRestartNeeded }: { root: string; onRestartNeeded: () =
                     defaultValue={item}
                     rows={2}
                     onKeyDown={(e) => {
+                      if (isImeKey(e)) return;
                       if (e.key === "Escape") {
-                        e.stopPropagation();
+                        takeKey(e);
                         setEditing(null);
                       }
                       if (e.key === "Enter" && !e.shiftKey) {
@@ -272,7 +274,7 @@ function McpIntegrations({ root }: { root: string }) {
   const recent = React.useSyncExternalStore(activity.subscribe, activity.read);
   const [client, setClient] = useState<Client>("Codex");
   const [setup, setSetup] = useState<McpSetup>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState("");
   const [copied, setCopied] = useState(false);
   const mode = project.mcp ?? "off";
   const command = setup ? setupFor(client, setup) : "";
@@ -280,8 +282,8 @@ function McpIntegrations({ root }: { root: string }) {
   const calls = recent.filter(a => !a.project || a.project === projectKey(root)).slice(0, 8);
   useEffect(() => {
     if (mode === "off") return;
-    setFailed(false);
-    void invoke<McpSetup>("mcp_setup").then(setSetup).catch(() => setFailed(true));
+    setFailed("");
+    void invoke<McpSetup>("mcp_setup").then(setSetup).catch((err) => setFailed(message(err)));
   }, [mode]);
   return (
     <SettingCard title="MCP Integrations" description="Share open chats, patches and tool results with local MCP clients on your account.">
@@ -323,7 +325,7 @@ function McpIntegrations({ root }: { root: string }) {
               }
             }}>{copied ? "Copied" : generic ? "Copy JSON" : "Copy command"}</button>
         </div>
-        {failed ? <p role="alert">Could not locate Sangi. Reopen Settings to retry.</p> : <>
+        {failed ? <p role="alert">{failed}</p> : <>
           <p>{generic ? "Merge the sangi entry into your client’s MCP servers. Use stdio transport."
             : "Run once in " + (setup?.windows ? "PowerShell" : "your terminal") + ", then open a new " + client + " session."} Keep Sangi open.</p>
           <textarea id="mcp-config" readOnly rows={generic ? 7 : 3} value={command}

@@ -55,7 +55,8 @@ describe("a preset omp refuses", () => {
 
 describe("a session that did not start", () => {
   it("points at accounts only when none is connected", () => {
-    expect(startProblem("No default model selected. Use /login, set an API key…")).toBe("account");
+    expect(startProblem("No default model selected. Use /login, set an API key…")).toBe("provider");
+    expect(startProblem("Error: ZAI_API_KEY is not valid")).toBe("account");
     expect(startProblem('omp stopped by itself (code 1): Model "zzz" not found')).toBe("models");
     expect(startProblem("omp stopped by itself (code 1): Model preset not found: mast")).toBe("models");
     expect(startProblem('omp stopped by itself (code 1): Error: Invalid OMP profile "a b".')).toBe("omp");

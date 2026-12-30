@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Info,
   KeyRound,
   Keyboard,
   Monitor,
@@ -28,17 +29,21 @@ import {
   XCircle,
 } from "lucide-react";
 import { useApp, type SettingsSection } from "../store/useAppStore";
-import { ompDetect, ompInstallCli, openExternalUrl } from "../lib/tauri";
+import { ompDetect, ompInstallCli } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
 import { modelSelector, providerLabel } from "../lib/modelPicker";
-import { shortcut } from "../lib/platform";
+import { CODE_INPUT, isImeKey, isMod, takeKey } from "../lib/input";
+import { isMacPlatform, shortcut } from "../lib/platform";
 import { useCover } from "../lib/covers";
 import { SangiVoxelLogo } from "./SangiLogo";
 import { AccountsPanel } from "./AccountsPanel";
+import { isSigningIn } from "./ProviderSignIn";
 import { ProjectSettingsPanel } from "./ProjectSettings";
 import { LayoutSettings } from "./LayoutSettings";
+import { AboutPanel } from "./AboutPanel";
 import { BrowserSettings } from "./BrowserSettings";
 import { cleanVersion } from "../lib/updates";
+import { BrowserChoice } from "./BrowserChoice";
 import { UpdatesPanel } from "./Updates";
 import { useUpdates } from "../store/useUpdates";
 import { ToolsExtensionsPanel } from "./WorkspaceSettingsPanels";
@@ -52,7 +57,7 @@ import type {
   WatermarkIntensity,
 } from "../types/omp";
 
-const GROUPS = ["Workspace", "Interface", "AI & Engine"] as const;
+const GROUPS = ["Workspace", "Interface", "AI & Engine", "Sangi"] as const;
 
 interface NavItem {
   id: SettingsSection;
@@ -100,8 +105,8 @@ const NAV_ITEMS: NavItem[] = [
     id: "accounts",
     group: "AI & Engine",
     label: "Accounts & Models",
-    summary: "Sign-ins, local servers, and which models to use",
-    keywords: "auto detect claude codex google antigravity agy copilot oauth subscription login ollama lm studio local llm models.yml smol slow plan preset",
+    summary: "Providers, keys, local servers, and which models to use",
+    keywords: "auto detect scan provider key claude codex google gemini copilot opencode z.ai zai glm groq openrouter deepseek mistral xai grok kimi qwen bedrock azure vertex oauth subscription login ollama lm studio local llm models.yml smol slow plan preset",
     icon: KeyRound,
   },
   {
@@ -122,11 +127,19 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     id: "updates",
-    group: "AI & Engine",
+    group: "Sangi",
     label: "Updates",
     summary: "New versions of Sangi and its engine",
     keywords: "update upgrade version release new latest check omp cli app",
     icon: RefreshCcwDot,
+  },
+  {
+    id: "about",
+    group: "Sangi",
+    label: "About",
+    summary: "What Sangi is, who makes it, and common questions",
+    keywords: "about version author creator hassan nazir zimkk github source code license faq questions answers help guide report bug problem free cost",
+    icon: Info,
   },
 ];
 
@@ -154,7 +167,8 @@ const SHIFT_KEY = shortcut("⇧").replace("+", "");
 const SHORTCUTS = [
   { keys: [MOD_KEY, "K"], desc: "Command palette" },
   { keys: [MOD_KEY, ","], desc: "Settings" },
-  { keys: [MOD_KEY, "M"], desc: "Accounts & Models" },
+  // On a Mac ⌘M minimizes the window
+  ...(isMacPlatform() ? [] : [{ keys: [MOD_KEY, "M"], desc: "Accounts & Models" }]),
   { keys: [MOD_KEY, "B"], desc: "Toggle sidebar" },
   { keys: [MOD_KEY, "I"], desc: "Toggle inspector (Git / Plan / Files / Agents)" },
   { keys: [MOD_KEY, "J"], desc: "Toggle terminal" },
@@ -187,6 +201,8 @@ const SETTINGS: SettingEntry[] = [
   { section: "general", title: "Agents at once", words: "subagents parallel concurrency limit" },
   { section: "general", title: "Agents may start agents", words: "nested subagents" },
   { section: "general", title: "Agents may use the browser", words: "always allowed sites pages", browser: true },
+  { section: "accounts", title: "Sign in with", words: "login accounts providers default browser chrome edge firefox safari" },
+  { section: "general", title: "Open links with", words: "url web address terminal browser default chrome edge firefox safari" },
   { section: "general", title: "Clear browser data", words: "cookies sign-ins sign out", browser: true },
   { section: "general", title: "Export active session", words: "markdown save conversation" },
   { section: "general", title: "Reset remembered approvals", words: "forget permissions" },
@@ -209,6 +225,9 @@ const SETTINGS: SettingEntry[] = [
   { section: "terminal", title: "Cursor blink" },
   { section: "terminal", title: "Font size", words: "text" },
   { section: "terminal", title: "Branded shell banner", words: "header" },
+  ...(isMacPlatform()
+    ? [{ section: "terminal" as const, title: "Option as Meta", words: "alt key" }]
+    : []),
   { section: "accounts", title: "Default model", words: "new sessions" },
   { section: "accounts", title: "Role models & presets", words: "smol slow plan fast reasoning preset" },
   { section: "harness", title: "Binary path", words: "omp install verify detect" },
@@ -550,9 +569,11 @@ export function SettingsModal() {
       const dialog = dialogRef.current;
       const active = document.activeElement;
       if (!dialog || e.defaultPrevented) return;
+      // Whoever comes back from the browser may press it, and must not end the sign-in
+      if (e.key === "Escape" && isSigningIn()) return e.preventDefault();
       const inside = dialog.contains(active);
       if (!inside && active !== document.body) return;
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      if (isMod(e) && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         showNavRef.current("search");
         return;
@@ -722,7 +743,8 @@ export function SettingsModal() {
         pressedOutside.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
-        if (pressedOutside.current && e.target === e.currentTarget) setSettingsOpen(false);
+        // Whoever comes back from the browser may click anywhere, and must not end the sign-in
+        if (pressedOutside.current && e.target === e.currentTarget && !isSigningIn()) setSettingsOpen(false);
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 backdrop-blur-xs md:p-5"
     >
@@ -760,9 +782,10 @@ export function SettingsModal() {
               title={`Search settings (${shortcut("⌘F")})`}
               onChange={(e) => setNavSearch(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeKey(e)) return;
                 if (e.key === "Escape" && navSearch) {
                   // The first Esc clears the search, the next one closes the settings
-                  e.stopPropagation();
+                  takeKey(e);
                   setNavSearch("");
                 } else if (e.key === "Enter") {
                   e.preventDefault();
@@ -1000,6 +1023,15 @@ export function SettingsModal() {
                     />
                   </SettingCard>
 
+                  <SettingCard title="Links">
+                    <BrowserChoice
+                      title="Open links with"
+                      description={`Links in chats, agents and the terminal. ${shortcut("⌘click")} opens one right away, without asking.`}
+                      value={settings.linkBrowser}
+                      onChange={(to) => patchSetting("linkBrowser", to)}
+                    />
+                  </SettingCard>
+
                   {browser.supported && <BrowserSettings patchSetting={patchSetting} />}
 
                   <SettingCard title="Session & Approvals">
@@ -1101,15 +1133,15 @@ export function SettingsModal() {
                             id: "light",
                             label: "Light",
                             icon: Sun,
-                            bg: "#fcfcfb",
-                            rail: "#f4f4f2",
-                            bar: "#dedad2",
+                            bg: "#eeece7",
+                            rail: "#e3e0d9",
+                            bar: "#c6c1b7",
                           },
                           {
                             id: "system",
                             label: "System",
                             icon: Monitor,
-                            bg: "linear-gradient(135deg, #212120 50%, #fcfcfb 50%)",
+                            bg: "linear-gradient(135deg, #212120 50%, #eeece7 50%)",
                             rail: "#18161d",
                             bar: "#8a837b",
                           },
@@ -1323,6 +1355,18 @@ export function SettingsModal() {
                       />
                     }
                   />
+                  {isMacPlatform() && (
+                    <SettingRow
+                      title="Option as Meta"
+                      description="Sends Option with a key to the shell as Alt, for shortcuts such as Option+B. Option then types no accents or symbols."
+                      control={
+                        <ToggleSwitch
+                          checked={settings.terminalOptionAsMeta}
+                          onChange={(v) => patchSetting("terminalOptionAsMeta", v)}
+                        />
+                      }
+                    />
+                  )}
                 </SettingCard>
               )}
 
@@ -1330,6 +1374,15 @@ export function SettingsModal() {
               {section === "accounts" && (
                 <div className="space-y-7">
                   <AccountsPanel />
+
+                  <SettingCard>
+                    <BrowserChoice
+                      title="Sign in with"
+                      description="Where the sign-in page of a provider opens."
+                      value={settings.signInBrowser}
+                      onChange={(to) => patchSetting("signInBrowser", to)}
+                    />
+                  </SettingCard>
 
                   <SettingCard
                     title="Role models & presets"
@@ -1379,6 +1432,7 @@ export function SettingsModal() {
                           </span>
                           <input
                             type="text"
+                            {...CODE_INPUT}
                             list={field.list}
                             value={settings[field.key]}
                             onChange={(e) => patchSetting(field.key, e.target.value, true)}
@@ -1399,35 +1453,6 @@ export function SettingsModal() {
               {section === "updates" && (
                 <>
                   <UpdatesPanel />
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-[var(--text-muted)]">
-                    <div className="truncate opacity-85">
-                      by{" "}
-                      <a
-                        href="https://github.com/zimkk"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void openExternalUrl("https://github.com/zimkk").catch(() => {});
-                        }}
-                        rel="noreferrer"
-                        className="underline decoration-[var(--border-default)] underline-offset-2 hover:text-[var(--text-primary)]"
-                      >
-                        Hassan "zimkk" Nazir
-                      </a>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-1 opacity-70">
-                      <a
-                        href="https://github.com/zimkk/sangi-omp"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void openExternalUrl("https://github.com/zimkk/sangi-omp").catch(() => {});
-                        }}
-                        rel="noreferrer"
-                        className="truncate hover:text-[var(--text-primary)] hover:underline"
-                      >
-                        Source code
-                      </a>
-                    </div>
-                  </div>
                   <SettingCard>
                     <SettingRow
                       title="Check for updates automatically"
@@ -1442,6 +1467,8 @@ export function SettingsModal() {
                   </SettingCard>
                 </>
               )}
+
+              {section === "about" && <AboutPanel />}
 
               {/* 6. ENGINE */}
               {section === "harness" && (
@@ -1465,6 +1492,7 @@ export function SettingsModal() {
                           <input
                             id="settings-omp-path"
                             type="text"
+                            {...CODE_INPUT}
                             value={settings.ompPath}
                             onChange={(e) => patchSetting("ompPath", e.target.value, true)}
                             placeholder="~/.local/bin/omp or PATH"
@@ -1529,6 +1557,7 @@ export function SettingsModal() {
                         <input
                           id="settings-omp-profile"
                           type="text"
+                          {...CODE_INPUT}
                           value={settings.profile}
                           onChange={(e) => patchSetting("profile", e.target.value, true)}
                           placeholder="default (~/.omp/agent)"
@@ -1616,6 +1645,7 @@ export function SettingsModal() {
                             <div key={idx} className="flex items-center gap-2">
                               <input
                                 type="text"
+                                {...CODE_INPUT}
                                 value={row.key}
                                 onChange={(e) => {
                                   const next = envRows.map((r, i) =>
@@ -1629,6 +1659,7 @@ export function SettingsModal() {
                               />
                               <input
                                 type={showSecrets ? "text" : "password"}
+                                {...CODE_INPUT}
                                 value={row.value}
                                 onChange={(e) => {
                                   const next = envRows.map((r, i) =>

@@ -1,38 +1,44 @@
 mod browser;
+mod browsers;
+#[cfg(all(target_os = "macos", feature = "browser-check"))]
+pub mod browser_check;
 #[cfg(windows)]
 mod closing;
+#[cfg(windows)]
+mod end_tree;
 mod frames;
 mod host;
 mod local_agents;
+#[cfg(target_os = "macos")]
+mod mac;
 mod manage;
+mod models_file;
 mod omp;
+mod omp_dirs;
 mod past_agents;
 mod project;
 mod providers;
 mod session_files;
 mod sessions;
+mod sign_in;
 mod terminal;
 mod updates;
+mod user_env;
 mod workspace;
 
 use local_agents::LocalAgents;
 use manage::{
     create_skill, delete_mcp_server, list_instruction_docs, list_mcp_servers, list_skills,
-    list_workspace_artifacts, omp_agent_dir, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
+    list_workspace_artifacts, save_mcp_server, ArtifactDoc, InstructionDoc, McpServerEntry,
     McpServerUpsert, SkillInfo,
 };
 use omp::{
-    detect_omp, install_omp_cli, resolve_omp_binary, OmpDetectResult,
-};
-use providers::{
-    detect_installed_agents, get_providers_status, probe_local_llms, read_models_yml,
-    refresh_omp_models, register_local_provider_in_models_yml, write_models_yml,
-    DetectedAgentInfo, LocalLlmServerInfo, LocalProviderRegistration, ProvidersStatusResult,
+    detect_omp, install_omp_cli, OmpDetectResult,
 };
 use serde_json::Value;
 use sessions::{delete_saved_session, export_text_file, list_saved_sessions, SavedSessionSummary};
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use terminal::TerminalManager;
 use updates::{
     check_omp_update, open_external, update_app, update_omp, AppUpdateResult, OmpUpdateCheck,
@@ -50,6 +56,7 @@ use workspace::{
 pub struct AppState {
     pub local: Arc<LocalAgents>,
     pub terminal: Arc<TerminalManager>,
+    pub sign_ins: sign_in::SignIns,
 }
 
 #[tauri::command]
@@ -91,9 +98,15 @@ async fn app_finish_update(
     state: State<'_, AppState>,
     restart: bool,
 ) -> Result<(), String> {
+    state.sign_ins.stop_all().await;
     state.terminal.kill_all();
     state.local.stop_all().await;
     if restart {
+        #[cfg(target_os = "macos")]
+        if mac::open_again() {
+            app.exit(0);
+            return Ok(());
+        }
         app.restart();
     }
     app.exit(0);
@@ -134,16 +147,10 @@ fn local_agent_save(
     local_agents::save_chat(&session_file, &agent_id, &records)
 }
 
-#[tauri::command(async)]
-fn omp_update_agents(
-    instance_id: String,
-    agents: Vec<session_files::SessionAgent>,
-) -> Result<(), String> {
-    session_files::update_agents(&instance_id, &agents).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-fn sessions_list(cwd_filter: Option<String>, limit: Option<usize>) -> Vec<SavedSessionSummary> {
+#[tauri::command]
+async fn sessions_list(cwd_filter: Option<String>, limit: Option<usize>) -> Vec<SavedSessionSummary> {
+    // The user's shell can say that they are somewhere else
+    user_env::ready().await;
     list_saved_sessions(cwd_filter, limit.unwrap_or(usize::MAX))
 }
 
@@ -251,17 +258,12 @@ async fn workspace_git_create_worktree(
 
 /// The folder omp keeps a profile's settings, sessions and memories in.
 pub(crate) fn agent_dir(profile: Option<&str>) -> Option<std::path::PathBuf> {
-    let agent = omp_agent_dir()?;
-    match (profile.filter(|p| !p.trim().is_empty()), agent.parent()) {
-        (Some(profile), Some(root)) => {
-            Some(root.join("profiles").join(profile.trim()).join("agent"))
-        }
-        _ => Some(agent),
-    }
+    omp_dirs::agent(profile)
 }
 
-fn memory_dir(profile: Option<String>) -> Result<std::path::PathBuf, String> {
-    agent_dir(profile.as_deref()).ok_or_else(|| "Cannot locate ~/.omp/agent".to_string())
+async fn memory_dir(profile: Option<String>) -> Result<std::path::PathBuf, String> {
+    user_env::ready().await;
+    omp_dirs::state(profile.as_deref()).ok_or_else(|| "Cannot locate ~/.omp/agent".to_string())
 }
 
 #[tauri::command]
@@ -276,7 +278,7 @@ async fn project_instructions(cwd: String) -> Result<project::ProjectInstruction
 
 #[tauri::command]
 async fn project_memory(cwd: String, profile: Option<String>) -> Result<Vec<String>, String> {
-    project::read_memory(&memory_dir(profile)?, &cwd)
+    project::read_memory(&memory_dir(profile).await?, &cwd)
 }
 
 #[tauri::command]
@@ -286,7 +288,7 @@ async fn project_memory_update(
     old: Option<String>,
     new: Option<String>,
 ) -> Result<Vec<String>, String> {
-    project::update_memory(&memory_dir(profile)?, &cwd, old.as_deref(), new.as_deref())
+    project::update_memory(&memory_dir(profile).await?, &cwd, old.as_deref(), new.as_deref())
 }
 
 /// Lends the project's memory to a worktree, or brings back what was learned there.
@@ -297,7 +299,7 @@ async fn project_memory_share(
     profile: Option<String>,
     collect: bool,
 ) -> Result<(), String> {
-    let dir = memory_dir(profile)?;
+    let dir = memory_dir(profile).await?;
     if collect {
         project::collect_memory(&dir, &project, &worktree)
     } else {
@@ -388,8 +390,9 @@ fn workspace_default_dir() -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
-#[tauri::command(async)]
-fn manage_list_mcp(cwd: String) -> Vec<McpServerEntry> {
+#[tauri::command]
+async fn manage_list_mcp(cwd: String) -> Vec<McpServerEntry> {
+    user_env::ready().await;
     list_mcp_servers(&cwd)
 }
 
@@ -403,8 +406,9 @@ fn manage_delete_mcp(cwd: String, scope: String, name: String) -> Result<(), Str
     delete_mcp_server(&cwd, &scope, &name)
 }
 
-#[tauri::command(async)]
-fn manage_list_skills(cwd: String) -> Vec<SkillInfo> {
+#[tauri::command]
+async fn manage_list_skills(cwd: String) -> Vec<SkillInfo> {
+    user_env::ready().await;
     list_skills(&cwd)
 }
 
@@ -429,68 +433,83 @@ fn manage_list_artifacts(cwd: String) -> Vec<ArtifactDoc> {
     list_workspace_artifacts(&cwd)
 }
 
+/// Signs in to a provider in a terminal, for those that need a browser or ask more than a key.
+/// Goes on by itself, and says what happens in "sign-in" events.
 #[tauri::command]
-fn pty_spawn_omp_login(
+async fn sign_in_start(
     app: AppHandle,
     state: State<'_, AppState>,
-    pty_id: String,
-    cwd: String,
-    provider: Option<String>,
-    omp_path: Option<String>,
-    cols: u16,
-    rows: u16,
+    id: String,
+    provider: String,
+    setup: providers::Setup,
 ) -> Result<(), String> {
-    let binary = resolve_omp_binary(omp_path.as_deref())
-        .ok_or_else(|| "Sangi's engine was not found".to_string())?;
-    let mut args = vec!["login".to_string()];
-    if let Some(p) = provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        args.push(p.to_string());
-    }
-    state.terminal.spawn_command(
-        app,
-        pty_id,
-        cwd,
-        binary.to_string_lossy().to_string(),
-        args,
-        cols,
-        rows,
-        true,
-    )
+    user_env::ready().await;
+    setup.keeps_accounts_here().await?;
+    state.sign_ins.start(app, id, &provider, &setup)
 }
 
 #[tauri::command]
-async fn providers_status(omp_path: Option<String>) -> ProvidersStatusResult {
-    get_providers_status(omp_path).await
+fn sign_in_answer(state: State<'_, AppState>, id: String, text: String) -> Result<(), String> {
+    state.sign_ins.answer(&id, &text)
+}
+
+/// Returns once it has ended, as it may have been through with it after all.
+#[tauri::command]
+async fn sign_in_stop(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.sign_ins.stop(&id).await;
+    Ok(())
+}
+
+// Linux asks a program for it, and the other systems want to be asked from the main thread
+#[cfg_attr(target_os = "linux", tauri::command(async))]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+fn browsers_list() -> Vec<browsers::Browser> {
+    browsers::list()
 }
 
 #[tauri::command]
-async fn providers_refresh_models(omp_path: Option<String>) -> Result<String, String> {
-    refresh_omp_models(omp_path).await
+fn browsers_open(id: String, url: String) -> Result<(), String> {
+    browsers::open(&id, &url)
 }
 
 #[tauri::command]
-async fn providers_probe_local(custom_url: Option<String>) -> Vec<LocalLlmServerInfo> {
-    probe_local_llms(custom_url).await
+async fn providers_scan(setup: providers::Setup, fresh: bool) -> providers::ProviderScan {
+    providers::scan(setup, fresh).await
 }
 
 #[tauri::command]
-fn providers_register_local(reg: LocalProviderRegistration) -> Result<String, String> {
-    register_local_provider_in_models_yml(reg)
+async fn providers_save_key(setup: providers::Setup, id: String, key: String) -> Result<(), String> {
+    providers::save_key(setup, id, key).await
 }
 
 #[tauri::command]
-fn providers_read_models_yml() -> Result<(String, String), String> {
-    read_models_yml()
+async fn providers_switch_on(setup: providers::Setup, id: String) -> Result<(), String> {
+    providers::switch_on(setup, id).await
 }
 
 #[tauri::command]
-fn providers_write_models_yml(content: String) -> Result<String, String> {
-    write_models_yml(&content)
+async fn providers_disconnect(setup: providers::Setup, id: String) -> Result<(), String> {
+    providers::disconnect(setup, id).await
 }
 
 #[tauri::command]
-async fn providers_detect_agents(omp_path: Option<String>) -> Vec<DetectedAgentInfo> {
-    detect_installed_agents(omp_path).await
+async fn providers_connect_server(
+    setup: providers::Setup,
+    name: String,
+    url: String,
+    key: String,
+) -> Result<providers::Connected, String> {
+    providers::connect_server(setup, name, url, key).await
+}
+
+#[tauri::command]
+async fn providers_read_models_yml(setup: providers::Setup) -> Result<(String, String), String> {
+    providers::read_models_yml(setup).await
+}
+
+#[tauri::command(async)]
+fn providers_write_models_yml(setup: providers::Setup, content: String) -> Result<(), String> {
+    providers::write_models_yml(setup, &content)
 }
 
 #[tauri::command]
@@ -523,7 +542,7 @@ fn pty_kill_all(state: State<'_, AppState>) {
 fn browser_supported(app: AppHandle) -> bool {
     // Asked when the window loads. Pages from before a reload are known to nobody any more.
     let _ = app.run_on_main_thread(browser::close_all);
-    cfg!(windows)
+    browser::SUPPORTED
 }
 
 #[tauri::command]
@@ -533,8 +552,9 @@ async fn browser_open(
     url: String,
     bounds: Option<browser::Bounds>,
     by_agent: bool,
+    private: bool,
 ) -> Result<(), String> {
-    browser::open(app, page, url, bounds, by_agent).await
+    browser::open(app, page, url, bounds, by_agent, private).await
 }
 
 #[tauri::command]
@@ -600,12 +620,18 @@ async fn browser_clear(app: AppHandle) -> Result<(), String> {
     browser::clear(app).await
 }
 
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if host::mcp::run() || host::run_worker() { return; }
+    if user_env::print_if_asked() || host::mcp::run() || host::run_worker() { return; }
+    #[cfg(target_os = "macos")]
+    mac::set_defaults();
     session_files::remove_stale();
     session_files::keep_fresh();
-    std::thread::spawn(omp::login_path);
+    user_env::start();
     let local_agents = Arc::new(LocalAgents::default());
     let terminal_manager = Arc::new(TerminalManager::default());
 
@@ -613,19 +639,23 @@ pub fn run() {
     let term_cleanup = terminal_manager.clone();
 
     #[allow(unused_mut)]
-    let mut context = tauri::generate_context!();
+    let mut context = context();
     // The bundle keeps its old name, by which older versions find it when they update
     #[cfg(target_os = "macos")]
     {
         context.package_info_mut().name = "Sangi".into();
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac::menu).on_menu_event(mac::chosen);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(host::Client::default())
         .manage(AppState {
             local: local_agents,
             terminal: terminal_manager,
+            sign_ins: Default::default(),
         })
         .invoke_handler(tauri::generate_handler![
             omp_detect,
@@ -637,7 +667,6 @@ pub fn run() {
             open_external_url,
             host::transport::workspace,
             host::mcp::mcp_setup,
-            omp_update_agents,
             local_agent_send,
             local_agent_stop,
             local_agent_list,
@@ -685,18 +714,22 @@ pub fn run() {
             manage_create_skill,
             manage_list_instructions,
             manage_list_artifacts,
-            pty_spawn_omp_login,
             pty_write,
             pty_resize,
             pty_kill,
             pty_kill_all,
-            providers_status,
-            providers_refresh_models,
-            providers_probe_local,
-            providers_register_local,
+            sign_in_start,
+            sign_in_answer,
+            sign_in_stop,
+            browsers_list,
+            browsers_open,
+            providers_scan,
+            providers_save_key,
+            providers_switch_on,
+            providers_disconnect,
+            providers_connect_server,
             providers_read_models_yml,
             providers_write_models_yml,
-            providers_detect_agents,
             browser_supported,
             browser_open,
             browser_close,
@@ -717,16 +750,22 @@ pub fn run() {
         })
         .build(context)
         .expect("error while running Sangi")
-        .run(move |_app, event| {
+        .run(move |app, event| {
             #[cfg(windows)]
             if let tauri::RunEvent::Ready = event {
-                closing::watch(_app);
+                closing::watch(app);
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Ready = event {
+                mac::run_out_of_sight(app);
             }
             // Waited for here: once this returns the process is gone, and nothing cleans up
             if let tauri::RunEvent::Exit = event {
+                tauri::async_runtime::block_on(app.state::<host::Client>().leave());
                 browser::close_all();
                 term_cleanup.kill_all();
                 tauri::async_runtime::block_on(async {
+                    app.state::<AppState>().sign_ins.stop_all().await;
                     local_cleanup.stop_all().await;
                 });
             }

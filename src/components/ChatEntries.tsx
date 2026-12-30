@@ -8,6 +8,7 @@ import { parseRelay } from "../lib/subagents";
 import { MarkdownView } from "./MarkdownView";
 import { ToolCallCard } from "./ToolCallCard";
 import type { ChatEntry, ToolCallItem } from "../types/omp";
+import { LinkedText } from "./WebLink";
 
 const REPORT_LINES = { completed: "has reported", failed: "failed", aborted: "was stopped" };
 const REPORT_COLORS = { completed: "--status-green", failed: "--status-red", aborted: "--text-muted" };
@@ -75,7 +76,7 @@ function renderUserTextWithMentions(text: string) {
         </span>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    return <LinkedText key={idx} text={part} />;
   });
 }
 
@@ -131,7 +132,7 @@ function ThinkingBlock({
           {isStreaming ? "Thinking" : "Thought"}
         </span>
         {durationMs !== undefined && (
-          <span className="tabular-nums font-mono text-caption opacity-70">
+          <span className="tabular-nums font-mono text-caption">
             {formatDuration(durationMs)}
           </span>
         )}
@@ -249,7 +250,7 @@ export function ChatEntries({
               <span>{entry.command || "output"}</span>
             </div>
             <pre className="m-0 max-h-80 overflow-auto whitespace-pre-wrap p-3.5 font-mono text-body leading-relaxed text-[var(--text-secondary)]">
-              {entry.text}
+              <LinkedText text={entry.text} />
             </pre>
           </div>
         );
@@ -269,7 +270,7 @@ export function ChatEntries({
                     : "var(--brand)",
             }}
           >
-            {entry.text}
+            <LinkedText text={entry.text} />
           </div>
         );
       }

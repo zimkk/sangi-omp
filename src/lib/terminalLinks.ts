@@ -85,22 +85,24 @@ export function linksAt(buffer: IBuffer, row: number): Array<{ range: IBufferRan
 }
 
 /**
- * Makes addresses in a terminal links that open with Ctrl, or ⌘ on a Mac, and a click. A click
- * alone goes on selecting text.
+ * Makes addresses in a terminal links. With Ctrl, or ⌘ on a Mac, a click opens them right away.
+ * Programs that use the mouse themselves get every other click.
  */
 export function addTerminalLinks(
   term: Terminal,
-  { open, hint }: { open: (url: string) => void; hint: (url: string) => string }
+  { open }: { open: (url: string, at: { x: number; y: number }, now: boolean) => void }
 ): IDisposable {
   const mac = isMacPlatform();
   const held = (e: MouseEvent | KeyboardEvent) => (mac ? e.metaKey : e.ctrlKey);
+  const free = () => term.modes.mouseTrackingMode === "none";
   let leave = () => {};
   const hover = (event: MouseEvent, url: string, link?: ILink) => {
     leave();
     const at = term.element;
-    if (at) at.title = `${url}\n${hint(url)} (${mac ? "⌘" : "Ctrl"}+click)`;
+    const direct = `${mac ? "⌘" : "Ctrl"}+click`;
+    if (at) at.title = `${url}\n${free() ? `Click to open, ${direct} to open it right away` : `${direct} to open`}`;
     const point = (e: MouseEvent | KeyboardEvent) => {
-      if (link?.decorations) link.decorations.pointerCursor = held(e);
+      if (link?.decorations) link.decorations.pointerCursor = free() || held(e);
     };
     // The terminal starts following the decorations once this returns
     let over = true;
@@ -117,7 +119,10 @@ export function addTerminalLinks(
     };
   };
   const activate = (event: MouseEvent, url: string) => {
-    if (event.button === 0 && held(event)) open(url);
+    if (event.button !== 0) return;
+    const now = held(event);
+    // Whoever drags over an address wants to copy it
+    if (now || (free() && !term.hasSelection())) open(url, { x: event.clientX, y: event.clientY }, now);
   };
 
   // Links a program marks as such can show any text, so the hint says where they lead

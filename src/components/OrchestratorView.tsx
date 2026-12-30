@@ -13,7 +13,7 @@ export function OrchestratorView() {
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2">
+      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-2 whitespace-nowrap">
         <h2 className="mr-2 @max-[440px]:hidden text-lead font-semibold">Orchestrations</h2>
         <div className="inline-flex rounded-xl bg-[var(--bg-rail)] p-1 text-body">
           {(["board", "flow"] as const).map((view) => (
@@ -32,7 +32,7 @@ export function OrchestratorView() {
             </button>
           ))}
         </div>
-        <div className="flex-1" />
+        <div className="min-w-0 flex-1" />
         {mainView === "board" && (
           <button
             type="button"
@@ -47,7 +47,7 @@ export function OrchestratorView() {
           type="button"
           onClick={() => setMainView("chat")}
           title={`Back to chat (${shortcut("⌘⇧O")})`}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" strokeWidth={1.65} />
         </button>

@@ -16,7 +16,7 @@ import {
 } from "../lib/tauri";
 import { baseName } from "../lib/format";
 import { addTerminalLinks } from "../lib/terminalLinks";
-import { isPanelShortcut, ptyIdOf } from "../lib/terminals";
+import { isPanelShortcut, macShellKey, ptyIdOf } from "../lib/terminals";
 import { SANGI_TERM_THEME_DARK, SANGI_TERM_THEME_LIGHT } from "../lib/brandThemes";
 
 
@@ -29,9 +29,11 @@ function SingleTerminalInstance({
   cursorStyle,
   cursorBlink,
   fontSize,
+  optionAsMeta,
   showBanner,
   visible,
   onRegisterHandles,
+  onClose,
   onEnded,
 }: {
   ptyId: string;
@@ -40,12 +42,14 @@ function SingleTerminalInstance({
   cursorStyle: "bar" | "block" | "underline";
   cursorBlink: boolean;
   fontSize: number;
+  optionAsMeta: boolean;
   showBanner: boolean;
   visible: boolean;
   onRegisterHandles: (
     ptyId: string,
     handles: { getText: () => string; clear: () => void } | null
   ) => void;
+  onClose: () => void;
   onEnded: (ptyId: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -55,6 +59,8 @@ function SingleTerminalInstance({
   showBannerRef.current = showBanner;
   const onRegisterHandlesRef = useRef(onRegisterHandles);
   onRegisterHandlesRef.current = onRegisterHandles;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const links = useOpenLink();
   const linksRef = useRef(links);
   linksRef.current = links;
@@ -67,9 +73,12 @@ function SingleTerminalInstance({
     const fit = fitRef.current;
     if (!term) return;
     term.options.theme = theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT;
+    // Programs choose their colours for a dark terminal, and white text is lost on a light one
+    term.options.minimumContrastRatio = theme === "dark" ? 1 : 4.5;
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
     term.options.fontSize = fontSize;
+    term.options.macOptionIsMeta = optionAsMeta;
     // Out of sight it has no size: it is fitted when it is shown again
     if (!containerRef.current?.offsetParent) return;
     try {
@@ -80,7 +89,7 @@ function SingleTerminalInstance({
     } catch {
       // ignore resize race
     }
-  }, [cursorBlink, cursorStyle, fontSize, ptyId, theme]);
+  }, [cursorBlink, cursorStyle, fontSize, optionAsMeta, ptyId, theme]);
 
   useLayoutEffect(() => {
     if (!visible) return;
@@ -104,6 +113,10 @@ function SingleTerminalInstance({
       fontFamily:
         '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
       theme: theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT,
+      minimumContrastRatio: theme === "dark" ? 1 : 4.5,
+      macOptionIsMeta: optionAsMeta,
+      // The only way on a Mac to select text in a program that uses the mouse
+      macOptionClickForcesSelection: true,
     });
 
     const fit = new FitAddon();
@@ -111,12 +124,22 @@ function SingleTerminalInstance({
     term.open(el);
     if (el.offsetParent) fit.fit();
     // Keep panel shortcuts available while typing in the terminal.
-    term.attachCustomKeyEventHandler((e) => !isPanelShortcut(e));
+    term.attachCustomKeyEventHandler((e) => {
+      const own = macShellKey(e);
+      if (!own) return !isPanelShortcut(e);
+      if (e.type === "keydown") {
+        // Not also the command palette, or the tab of the session
+        e.preventDefault();
+        e.stopPropagation();
+        if (own === "clear") term.clear();
+        else onCloseRef.current();
+      }
+      return false;
+    });
     termRef.current = term;
     fitRef.current = fit;
     const webLinks = addTerminalLinks(term, {
-      open: (url) => linksRef.current.openLink(url),
-      hint: (url) => (linksRef.current.opensHere(url) ? "Open in Sangi" : "Open in your browser"),
+      open: (url, at, now) => linksRef.current.openLink(url, at, now ? "now" : "click"),
     });
 
     onRegisterHandlesRef.current(ptyId, {
@@ -259,16 +282,16 @@ export function TerminalDrawer() {
       className="flex h-full flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-rail)]"
     >
       {/* Branded Sangi Terminal Chrome */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-3 select-none">
+      <div className="@container flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] px-3 select-none">
         <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
-          <div className="mr-1 flex items-center gap-1.5">
+          <div className="mr-1 flex shrink-0 items-center gap-1.5">
             <Terminal className="size-4 shrink-0 text-[var(--brand)]" />
-            <span className="text-body font-medium text-[var(--text-secondary)]">
+            <span className="hidden text-body font-medium text-[var(--text-secondary)] @xl:inline">
               Terminal
             </span>
           </div>
 
-          <div className="h-3.5 w-[1px] bg-[var(--border-subtle)]" />
+          <div className="h-3.5 w-[1px] shrink-0 bg-[var(--border-subtle)]" />
 
           {terminals.here.map((t) => {
             const active = t.id === shown?.id;
@@ -307,12 +330,12 @@ export function TerminalDrawer() {
             type="button"
             onClick={terminals.add}
             title="New shell tab"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            className="sticky right-0 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--bg-rail)] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <Plus className="h-3 w-3" strokeWidth={1.7} />
           </button>
 
-          <span className="ml-1 hidden font-mono text-micro text-[var(--text-muted)] md:inline">
+          <span className="ml-1 hidden min-w-0 truncate font-mono text-micro text-[var(--text-muted)] @xl:inline">
             {baseName(terminals.folder) || "~"}
           </span>
         </div>
@@ -321,6 +344,7 @@ export function TerminalDrawer() {
           <button
             type="button"
             onClick={sendOutputToAgent}
+            aria-label="Send to Sangi"
             title="Send selected output (or last 40 lines) into Sangi composer"
             className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 font-mono text-micro font-medium transition hover:opacity-90"
             style={{
@@ -329,7 +353,7 @@ export function TerminalDrawer() {
             }}
           >
             <Send className="h-2.5 w-2.5" strokeWidth={1.8} />
-            <span>Send to Sangi</span>
+            <span className="hidden @md:inline">Send to Sangi</span>
           </button>
 
           <button
@@ -371,9 +395,11 @@ export function TerminalDrawer() {
             cursorStyle={settings.terminalCursorStyle}
             cursorBlink={settings.terminalCursorBlink}
             fontSize={settings.terminalFontSize}
+            optionAsMeta={settings.terminalOptionAsMeta}
             showBanner={settings.terminalShowBanner}
             visible={terminals.open && t.id === shown?.id}
             onRegisterHandles={registerHandles}
+            onClose={() => terminals.close(t.id)}
             onEnded={terminals.ended}
           />
         ))}

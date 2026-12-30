@@ -13,15 +13,15 @@ import {
 import { isSentToModel, useApp } from "../store/useAppStore";
 import { gitCheckoutBranch, gitListBranches } from "../lib/tauri";
 import { baseName } from "../lib/format";
+import { CODE_INPUT, isImeKey } from "../lib/input";
 import { projectKey } from "../lib/projects";
 import type { GitBranchInfo } from "../types/omp";
-import { MenuHeading, MenuItem, PopoverPanel, useDismiss } from "./Popover";
+import { MenuFooter, MenuHeading, MenuItem, PopoverPanel, useDismiss } from "./Popover";
 
 const CHIP =
   "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 text-caption transition-colors";
 const QUIET =
   "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]";
-const DIVIDER = "my-1 border-t border-[var(--border-subtle)]";
 
 /** Where the session works: its folder, branch and worktree, and what the project tells omp. */
 export function ProjectBar() {
@@ -141,15 +141,7 @@ export function ProjectBar() {
                 </div>
               );
             })}
-            <MenuItem
-              icon={FolderOpen}
-              label="Open folder…"
-              onSelect={() => {
-                setOpen(null);
-                void addWorkspaceViaDialog();
-              }}
-            />
-            <div className={DIVIDER} />
+            {activeTab.extraDirs.length > 0 && <MenuHeading>Also in this session</MenuHeading>}
             {activeTab.extraDirs.map((dir) => (
               <div key={dir} className="flex min-h-8 items-center gap-2 px-2 text-body" title={dir}>
                 <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
@@ -166,15 +158,25 @@ export function ProjectBar() {
                 </button>
               </div>
             ))}
-            <MenuItem
-              icon={FolderPlus}
-              label="Add another folder to this session…"
-              disabled={connectionStatus !== "ready"}
-              onSelect={() => {
-                setOpen(null);
-                void addSessionDir();
-              }}
-            />
+            <MenuFooter>
+              <MenuItem
+                icon={FolderOpen}
+                label="Open folder…"
+                onSelect={() => {
+                  setOpen(null);
+                  void addWorkspaceViaDialog();
+                }}
+              />
+              <MenuItem
+                icon={FolderPlus}
+                label="Add another folder to this session…"
+                disabled={connectionStatus !== "ready"}
+                onSelect={() => {
+                  setOpen(null);
+                  void addSessionDir();
+                }}
+              />
+            </MenuFooter>
           </PopoverPanel>
         )}
       </div>
@@ -209,6 +211,7 @@ export function ProjectBar() {
               <input
                 data-item
                 type="text"
+                {...CODE_INPUT}
                 value={filter}
                 aria-label="Find a branch"
                 placeholder={isolated ? "Find a branch" : "Find or create a branch"}
@@ -217,7 +220,7 @@ export function ProjectBar() {
                   setError(null);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key !== "Enter") return;
+                  if (e.key !== "Enter" || isImeKey(e)) return;
                   if (shown[0]) void pickBranch(shown[0].name);
                   else if (canCreate && !isolated) void pickBranch(query, true);
                 }}

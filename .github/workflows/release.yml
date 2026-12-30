@@ -93,13 +93,26 @@ jobs:
             Start with the [quick guide](https://github.com/zimkk/sangi-omp/blob/${{ github.ref_name }}/docs/guide.md) or read the [changelog](https://github.com/zimkk/sangi-omp/blob/${{ github.ref_name }}/CHANGELOG.md).
 
             - Windows x64 — choose setup.exe for your account or MSI for all users.
-            - macOS — choose the DMG for Apple Silicon or Intel.
+            - macOS 13.3 or newer — choose the DMG for Apple Silicon (aarch64) or Intel (x64).
             - Linux x64 — choose AppImage, DEB or RPM.
 
-            Use the same installer type when upgrading. Builds are unsigned. Sangi installs OMP if missing and disables automatic OMP extension discovery.
+            Use the same installer type when upgrading. Builds are not signed by a registered developer. macOS therefore blocks the first launch: open **System Settings → Privacy & Security** and choose **Open Anyway**. The [Mac steps](https://github.com/zimkk/sangi-omp/blob/${{ github.ref_name }}/docs/guide.md#install-on-a-mac) explain it. Sangi installs OMP if missing and disables automatic OMP extension discovery.
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+      - name: Verify the Mac app and the copy in its disk image
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          built="src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          mount="$RUNNER_TEMP/dmg"
+          mkdir "$mount"
+          hdiutil attach "$built"/dmg/*.dmg -mountpoint "$mount" -nobrowse -readonly -quiet
+          for app in "$built/macos/Sangi-omp.app" "$mount/Sangi-omp.app"; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            test -f "$app/Contents/_CodeSignature/CodeResources"
+          done
 
   checksums:
     name: Attach checksums to the draft

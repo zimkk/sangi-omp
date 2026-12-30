@@ -7,5 +7,33 @@
   <string>Sangi</string>
   <key>CFBundleDisplayName</key>
   <string>Sangi</string>
+  <!-- macOS asks Sangi for what its agents, commands and browser want to use, and shows these.
+       Without the text for other apps, the microphone and the camera, it refuses at once. -->
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Sangi opens projects on your Desktop so that you and your agents can work on them.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Sangi opens projects in your Documents folder so that you and your agents can work on them.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Sangi opens projects and files in your Downloads folder so that you and your agents can work on them.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Sangi opens projects on external drives so that you and your agents can work on them.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Sangi opens projects on network drives so that you and your agents can work on them.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>An agent or command that you run in Sangi wants to control another app.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A command that you run in Sangi, or a page in its browser, wants to use the microphone.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>A command that you run in Sangi, or a page in its browser, wants to use the camera.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Sangi connects to model servers and websites on your local network.</string>
+  <!-- The built-in browser opens sites without https, and servers on this computer or network -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key>
+    <true/>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
 </dict>
 </plist>

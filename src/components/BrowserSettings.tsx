@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import { shortAddress } from "../lib/browser";
+import { takeKey } from "../lib/input";
 import { browserClear } from "../lib/tauri";
 import { useApp } from "../store/useAppStore";
 import type { AppSettings } from "../types/omp";
@@ -73,12 +74,14 @@ export function BrowserSettings({
         control={
           <button
             type="button"
+            // Without it WebKit gives no focus to lose on a click elsewhere
+            tabIndex={0}
             onClick={() => void clear()}
             onBlur={() => setSure(false)}
             onKeyDown={(e) => {
               if (e.key !== "Escape" || !sure) return;
               // Takes back the question instead of closing the settings
-              e.stopPropagation();
+              takeKey(e);
               setSure(false);
             }}
             className={`rounded-lg border px-3 py-1.5 text-body font-medium hover:bg-[var(--bg-surface-hover)] ${

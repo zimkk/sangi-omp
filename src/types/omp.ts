@@ -256,6 +256,8 @@ export interface GitStatusResult {
   ahead: number;
   behind: number;
   files: GitFileChange[];
+  /** Why git could not answer; null when the folder is simply not a repository. */
+  error?: string | null;
 }
 
 export interface GitWorktreeInfo {
@@ -312,60 +314,42 @@ export interface ArtifactDoc {
   content: string;
 }
 
-export interface AuthenticatedProviderSummary {
+/** How sessions are set up, so that asking the engine gives the same answer as in a session. */
+export interface ProviderSetup {
+  ompPath: string | null;
+  profile: string | null;
+  extraEnv: Record<string, string>;
+  cwd: string | null;
+}
+
+export interface ConnectedProvider {
   provider: string;
-  modelCount: number;
-  sampleModels: string[];
-  defaultSelector: string | null;
+  /** How many models it has. */
+  count: number;
+  /** "provider/model" of the first one. */
+  selector: string;
 }
 
-export interface LocalCliInfo {
-  name: string;
-  found: boolean;
-  path: string | null;
-}
-
-export interface ProvidersStatusResult {
-  ompFound: boolean;
-  totalModels: number;
-  providers: AuthenticatedProviderSummary[];
-  localClis: LocalCliInfo[];
-  modelsYmlPath: string | null;
-  modelsYmlExists: boolean;
-}
-
-export interface LocalLlmServerInfo {
-  id: string;
-  name: string;
-  baseUrl: string;
-  reachable: boolean;
-  models: string[];
-}
-
-export interface LocalProviderRegistration {
-  providerId: string;
-  baseUrl: string;
-  apiKey: string;
-  models: string[];
-  contextWindow?: number;
-  maxTokens?: number;
-}
-
-export interface DetectedAgentInfo {
-  id: string;
-  name: string;
-  kind: "subscription" | "local_llm" | string;
-  installed: boolean;
-  signedInLocally: boolean;
-  linkedInOmp: boolean;
-  modelCount: number;
-  defaultSelector: string | null;
-  ompLoginProvider: string | null;
-  importSource: "claude" | "codex" | "agy" | null;
-  binaryPath: string | null;
-  statusSummary: string;
-  localBaseUrl: string | null;
-  localModels: string[];
+/** What the engine and this computer have to say about providers. Never a key. */
+export interface ProviderScan {
+  engineFound: boolean;
+  error: string | null;
+  /** All that the engine can sign in to. */
+  offered: Array<{ id: string; name: string }>;
+  /** Those it has models of right now. */
+  models: ConnectedProvider[];
+  /** Names of the variables for providers that are set. */
+  variables: string[];
+  programs: string[];
+  /** Providers another program here is signed in to. */
+  signedIn: string[];
+  /** Providers OpenCode is connected to, by its own names. */
+  openCode: string[];
+  servers: Array<{ id: string; address: string; models: number }>;
+  /** Servers the user has added. */
+  added: string[];
+  /** Providers the engine is told not to use, whatever it is signed in to. */
+  switchedOff: string[];
 }
 
 export interface ToolCallItem {
@@ -623,6 +607,10 @@ export interface AppSettings {
   browserTools: boolean;
   /** Sites agents may use in the browser without asking. */
   browserSites: string[];
+  /** Where sign-in pages open: the id of a browser, "sangi", or empty to be asked. */
+  signInBrowser: string;
+  /** The same for links in chats and terminals. */
+  linkBrowser: string;
   smolModel: string;
   slowModel: string;
   planModel: string;
@@ -649,4 +637,6 @@ export interface AppSettings {
   terminalCursorBlink: boolean;
   terminalFontSize: number;
   terminalShowBanner: boolean;
+  /** On a Mac, where Option otherwise types accents and symbols. */
+  terminalOptionAsMeta: boolean;
 }

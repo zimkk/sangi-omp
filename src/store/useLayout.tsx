@@ -14,12 +14,14 @@ import {
   clampPanel,
   fitPanels,
   fitsBoth,
+  fitsSidebar,
   parseLayout,
   stepZoom,
   type ChatWidth,
   type LayoutState,
   type PanelId,
 } from "../lib/layout";
+import { isMod } from "../lib/input";
 import { setWebviewZoom } from "../lib/tauri";
 import { useApp } from "./useAppStore";
 
@@ -42,8 +44,9 @@ const LayoutContext = createContext<LayoutContextValue | null>(null);
 const readViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
 export function LayoutProvider({ children }: { children: React.ReactNode }) {
-  const { sidebarOpen, inspectorOpen, setInspectorOpen, browser } = useApp();
-  const { open: browserOpen, setOpen: setBrowserOpen } = browser;
+  const { sidebarOpen, setSidebarOpen, sidebarMadeRoom: madeRoom, inspectorOpen, setInspectorOpen, browser } =
+    useApp();
+  const { open: browserOpen, setOpen: setBrowserOpen, wide } = browser;
   const [layout, setLayout] = useState(() => parseLayout(localStorage.getItem(STORAGE_LAYOUT)));
   const [viewport, setViewport] = useState(readViewport);
 
@@ -53,16 +56,30 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // The one opened last stays where both do not fit
+  // The one opened last stays where they do not all fit
   const cramped = !fitsBoth(viewport.width, sidebarOpen ? PANEL_MIN.sidebar : 0);
-  const both = useRef({ inspector: inspectorOpen, browser: browserOpen });
+  const beside = inspectorOpen ? "inspector" : browserOpen ? "browser" : null;
+  const narrow = beside !== null && !fitsSidebar(viewport.width, beside, beside === "browser" && wide);
+  const last = useRef({ sidebar: sidebarOpen, inspector: inspectorOpen, browser: browserOpen });
   useEffect(() => {
-    const before = both.current;
-    both.current = { inspector: inspectorOpen, browser: browserOpen };
-    if (!cramped || !inspectorOpen || !browserOpen) return;
-    if (before.browser && !before.inspector) setBrowserOpen(false);
-    else setInspectorOpen(false);
-  }, [browserOpen, cramped, inspectorOpen, setBrowserOpen, setInspectorOpen]);
+    const before = last.current;
+    last.current = { sidebar: sidebarOpen, inspector: inspectorOpen, browser: browserOpen };
+    if (cramped && inspectorOpen && browserOpen) {
+      if (before.browser && !before.inspector) setBrowserOpen(false);
+      else setInspectorOpen(false);
+    } else if (narrow && sidebarOpen) {
+      madeRoom.current = before.sidebar;
+      if (before.sidebar) {
+        setSidebarOpen(false);
+      } else {
+        setInspectorOpen(false);
+        setBrowserOpen(false);
+      }
+    } else if (!narrow && madeRoom.current) {
+      madeRoom.current = false;
+      setSidebarOpen(true);
+    }
+  }, [browserOpen, cramped, inspectorOpen, madeRoom, narrow, setBrowserOpen, setInspectorOpen, setSidebarOpen, sidebarOpen]);
 
   // Saved once a drag settles, not on every pixel of it
   useEffect(() => {
@@ -95,7 +112,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (!isMod(e)) return;
       if (e.key === "+" || e.key === "=") zoomBy(1);
       else if (e.key === "-") zoomBy(-1);
       else if (e.key === "0") resetZoom();

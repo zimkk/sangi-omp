@@ -2,6 +2,7 @@
 //! endpoint and its separate credential stay in the user's private profile.
 use super::*;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
 use tokio::sync::OnceCell;
@@ -77,7 +78,23 @@ pub(super) async fn exchange(key: &[u8; 64], req: &Request) -> io::Result<Reply>
 }
 
 #[derive(Default)]
-pub struct Client(OnceCell<Connection>);
+pub struct Client {
+    connection: OnceCell<Connection>,
+    /// The window has saved its state, or stopped everything.
+    left: AtomicBool,
+}
+impl Client {
+    /// Tells the worker that the desktop ends, unless the window already did. The system can end
+    /// it without closing the window: Dock > Quit, logging out, shutting down.
+    pub async fn leave(&self) {
+        let Some(session) = self.connection.get().filter(|_| !self.left.load(Ordering::Relaxed))
+        else {
+            return;
+        };
+        // A worker of an older version does not know this and hangs up
+        let _ = timeout(Duration::from_secs(2), exchange(&session.key, &Request::Leave)).await;
+    }
+}
 struct Connection {
     key: [u8; 64],
     _lease: File,
@@ -123,7 +140,12 @@ impl Connection {
             };
             let mut c = Command::new(exe);
             #[cfg(not(test))]
-            c.arg(FLAG);
+            {
+                c.arg(FLAG);
+                if crate::user_env::from_terminal() {
+                    c.arg(crate::user_env::FROM_TERMINAL);
+                }
+            }
             #[cfg(test)]
             c.args(["--exact", "host::transport::tests::worker_process"])
                 .env("SANGI_TEST_WORKER", &dir)
@@ -183,17 +205,29 @@ pub(super) fn workspace_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub async fn workspace(
     app: tauri::AppHandle,
     client: tauri::State<'_, Client>,
-    request: Request,
+    mut request: Request,
 ) -> Reply {
+    if let Request::Start { options } = &mut request {
+        crate::user_env::ready().await;
+        options.user_env = Some(crate::user_env::to_share(crate::providers::env_names()));
+    }
     let dir = workspace_dir(&app)?;
     let session = client
-        .0
+        .connection
         .get_or_try_init(|| Connection::open(dir))
         .await
         .map_err(|e| e.to_string())?;
-    exchange(&session.key, &request)
+    #[cfg(target_os = "macos")]
+    if let Request::Checkpoint { working, .. } = &request {
+        crate::mac::set_working(*working);
+    }
+    let reply = exchange(&session.key, &request)
         .await
-        .map_err(|e| format!("Workspace connection lost: {e}"))?
+        .map_err(|e| format!("Workspace connection lost: {e}"))?;
+    if reply.is_ok() && matches!(request, Request::Detach { .. } | Request::StopAll) {
+        client.left.store(true, Ordering::Relaxed);
+    }
+    reply
 }
 
 async fn serve(
@@ -253,12 +287,21 @@ async fn listen(dir: PathBuf) -> io::Result<()> {
         let incoming = listener.connect();
         tokio::select! {
             _=tick.tick()=>{
-                if let Ok(_idle)=lock(&dir,"desktop.lock"){
-                    if host.omp.list_running().await.is_empty() && host.terminals.is_empty(){
-                        let _=fs::remove_file(&old);
-                        #[cfg(unix)]
-                        let _=fs::remove_file(&address);
-                        break;
+                let overdue=host.clone();
+                tokio::spawn(async move{overdue.approve_overdue().await});
+                if let Ok(idle)=lock(&dir,"desktop.lock"){
+                    // Not while something starts or stops
+                    if let Ok(guard)=host.lifecycle.clone().try_lock_owned(){
+                        if host.omp.list_running().await.is_empty() && host.terminals.is_empty(){
+                            let _=fs::remove_file(&old);
+                            #[cfg(unix)]
+                            let _=fs::remove_file(&address);
+                            break;
+                        }
+                        // The desktop crashed or was killed. A new one waits for the guard to attach.
+                        drop(idle);
+                        let host=host.clone();
+                        tokio::spawn(async move{host.leave(guard).await});
                     }
                 }
             }
@@ -290,7 +333,7 @@ pub fn run_worker() -> bool {
         return true;
     }
     crate::session_files::keep_fresh();
-    std::thread::spawn(crate::omp::login_path);
+    crate::user_env::start();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
@@ -475,6 +518,57 @@ mod tests {
                 "both engines must finish their commands while detached"
             );
         }
+    }
+    /// The system ends the desktop without the window having said anything.
+    #[tokio::test]
+    async fn a_checkpoint_stands_in_for_a_window_that_ended() {
+        let root = std::env::temp_dir().join(format!(
+            "sangi-leave-{}-{}",
+            std::process::id(),
+            u64::from_le_bytes(random().unwrap()[..8].try_into().unwrap())
+        ));
+        let dir = root.join("workspace-dev-v1");
+        let first = Connection::open(dir.clone()).await.unwrap();
+        call(&first, json!({"op":"attach"})).await;
+        let shell = json!({"op":"shell","ptyId":"sangi-term-left.0","cols":80,"rows":25,"cwd":root});
+        assert_eq!(call(&first, shell).await, true);
+        let tab = json!({"id":"lead","permissionMode":"yolo"});
+        let save = |cursor: u64, tabs: Value, busy: bool| {
+            json!({"op":"checkpoint","snapshot":{"cursor":cursor,"tabs":tabs},"busy":busy,"working":false})
+        };
+        call(&first, save(0, json!([tab]), true)).await;
+        call(&first, save(0, json!(["lead"]), true)).await;
+        call(&first, json!({"op":"leave"})).await;
+        call(&first, save(9, json!([]), false)).await;
+        drop(first);
+
+        let second = Connection::open(dir.clone()).await.unwrap();
+        let state = call(&second, json!({"op":"attach"})).await;
+        assert_eq!(state["snapshot"], json!({"cursor":0,"tabs":[tab]}));
+        assert!(state["folders"]["sangi-term-left.0"].is_string());
+        // The page is loaded again while the desktop goes on
+        call(&second, save(0, json!([{"id":"other"}]), true)).await;
+        let state = call(&second, json!({"op":"attach"})).await;
+        assert_eq!(state["snapshot"]["tabs"], json!([{"id":"other"}]));
+
+        // Killed with nothing going on: the worker ends its idle programs and itself
+        call(&second, save(0, json!(["other"]), false)).await;
+        drop(second);
+        for _ in 0..200 {
+            if !dir.join("key").exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(!dir.join("key").exists());
+        // Give Windows time to release the files of the worker and its shell.
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if fs::remove_dir_all(&root).is_ok() {
+                break;
+            }
+        }
+        assert!(!root.exists());
     }
     #[tokio::test]
     async fn shell_survives_reconnect() {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Search, Settings2, Star } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { formatContextWindow } from "../lib/format";
+import { isImeKey } from "../lib/input";
 import { buildPickerGroups, type PickerModel } from "../lib/modelPicker";
 
 /** The model list that opens from the composer. */
@@ -49,6 +50,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
     });
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (isImeKey(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : -1;

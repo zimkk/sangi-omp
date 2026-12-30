@@ -1,4 +1,4 @@
-import { host, watchHost, leaveWorkspace } from "./workspaceHost";
+import { CONNECTION_LOST, host, watchHost, leaveWorkspace } from "./workspaceHost";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -16,7 +16,7 @@ import type { PastAgent } from "./subagents";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   ArtifactDoc,
-  DetectedAgentInfo,
+  ConnectedProvider,
   FileContentResult,
   LocalKind,
   GitBranchInfo,
@@ -24,14 +24,13 @@ import type {
   GitStatusResult,
   GitWorktreeInfo,
   InstructionDoc,
-  LocalLlmServerInfo,
-  LocalProviderRegistration,
   McpServerEntry,
   McpServerUpsert,
   OmpDetectResult,
   OmpInstallLogPayload,
   OmpStartOptions,
-  ProvidersStatusResult,
+  ProviderScan,
+  ProviderSetup,
   SavedSessionSummary,
   SessionAgent,
   SkillInfo,
@@ -40,6 +39,7 @@ import type {
   WorktreeReview,
   ProjectInstructions,
 } from "../types/omp";
+import { isMacPlatform } from "./platform";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -110,6 +110,12 @@ export async function subscribeOmpInstallLogs(
   return listen<OmpInstallLogPayload>("omp-install-log", (e) => onLog(e.payload));
 }
 
+/** What is chosen in the menu bar, which only a Mac has. */
+export async function subscribeMenu(onChoice: (item: string) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("menu", (e) => onChoice(e.payload));
+}
+
 export async function ompStartSession(options: OmpStartOptions): Promise<OmpDetectResult> {
   if (!isTauriRuntime()) {
     throw new Error("Tauri Rust runtime is required to start a session.");
@@ -125,7 +131,10 @@ export async function ompStopSession(instanceId: string): Promise<void> {
 /** Changes the agents a running session can start from now on. */
 export async function ompUpdateAgents(instanceId: string, agents: SessionAgent[]): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke("omp_update_agents", { instanceId, agents });
+  return host<void>("updateAgents", { instanceId, agents }).catch((err) => {
+    // A worker that outlived an update of Sangi does not know this request
+    if (!String(err).startsWith(CONNECTION_LOST)) throw err;
+  });
 }
 
 export async function ompSendRpc(
@@ -507,75 +516,83 @@ export async function ptySpawn(
   return host("shell", { ptyId, cwd, cols, rows });
 }
 
-export async function ptySpawnOmpLogin(
-  ptyId: string,
-  cwd: string,
-  provider?: string,
-  ompPath?: string,
-  cols = 96,
-  rows = 18
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("pty_spawn_omp_login", {
-    ptyId,
-    cwd,
-    provider: provider ?? null,
-    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
-    cols,
-    rows,
-  });
-}
+/** A sign-in that goes on: what the engine writes, and in the end how it went. */
+export type SignInEvent =
+  | { kind: "text"; text: string }
+  | { kind: "error"; text: string }
+  | { kind: "end"; code: number | null };
 
-export async function getProvidersStatus(ompPath?: string): Promise<ProvidersStatusResult> {
+export const signInStart = (id: string, provider: string, setup: ProviderSetup) =>
+  invoke<void>("sign_in_start", { id, provider, setup });
+export const signInAnswer = (id: string, text: string) => invoke<void>("sign_in_answer", { id, text });
+export const signInStop = (id: string) => invoke<void>("sign_in_stop", { id });
+export const subscribeSignIn = (onEvent: (id: string, event: SignInEvent) => void) =>
+  listen<{ id: string; event: SignInEvent }>("sign-in", (e) => onEvent(e.payload.id, e.payload.event));
+
+/** A web browser that is installed on this computer. */
+export interface InstalledBrowser {
+  id: string;
+  name: string;
+  /** Links open in it. */
+  default: boolean;
+}
+export const listBrowsers = () => invoke<InstalledBrowser[]>("browsers_list");
+export const openInBrowser = (id: string, url: string) => invoke<void>("browsers_open", { id, url });
+
+/** What is connected and what could be. `fresh` also asks every provider for its models. */
+export async function scanProviders(setup: ProviderSetup, fresh = false): Promise<ProviderScan> {
   if (!isTauriRuntime()) {
     return {
-      ompFound: false,
-      totalModels: 0,
-      providers: [],
-      localClis: [],
-      modelsYmlPath: null,
-      modelsYmlExists: false,
+      engineFound: false,
+      error: null,
+      offered: [],
+      models: [],
+      variables: [],
+      programs: [],
+      signedIn: [],
+      openCode: [],
+      servers: [],
+      added: [],
+      switchedOff: [],
     };
   }
-  return invoke<ProvidersStatusResult>("providers_status", {
-    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
-  });
+  return invoke<ProviderScan>("providers_scan", { setup, fresh });
 }
 
-export async function refreshOmpModelsCatalog(ompPath?: string): Promise<string> {
-  if (!isTauriRuntime()) return "";
-  return invoke<string>("providers_refresh_models", {
-    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
-  });
+/** Rejects with the reason when the provider does not take the key. */
+export async function saveProviderKey(setup: ProviderSetup, id: string, key: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("providers_save_key", { setup, id, key });
 }
 
-export async function probeLocalLlms(customUrl?: string): Promise<LocalLlmServerInfo[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<LocalLlmServerInfo[]>("providers_probe_local", {
-    customUrl: customUrl && customUrl.trim() ? customUrl.trim() : null,
-  });
+/** Lets the engine use a provider again that its settings switch off. */
+export async function switchProviderOn(setup: ProviderSetup, id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("providers_switch_on", { setup, id });
 }
 
-export async function registerLocalProvider(reg: LocalProviderRegistration): Promise<string> {
-  if (!isTauriRuntime()) return "";
-  return invoke<string>("providers_register_local", { reg });
+export async function disconnectProvider(setup: ProviderSetup, id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("providers_disconnect", { setup, id });
 }
 
-export async function readModelsYml(): Promise<[string, string]> {
-  if (!isTauriRuntime()) return ["~/.omp/agent/models.yml", "providers:\n"];
-  return invoke<[string, string]>("providers_read_models_yml");
+export async function connectServer(
+  setup: ProviderSetup,
+  name: string,
+  url: string,
+  key: string
+): Promise<ConnectedProvider> {
+  return invoke<ConnectedProvider>("providers_connect_server", { setup, name, url, key });
 }
 
-export async function writeModelsYml(content: string): Promise<string> {
-  if (!isTauriRuntime()) return "";
-  return invoke<string>("providers_write_models_yml", { content });
+export async function readModelsYml(setup: ProviderSetup): Promise<[string, string]> {
+  if (!isTauriRuntime()) return ["~/.omp/agent/models.yml", "providers: {}\n"];
+  return invoke<[string, string]>("providers_read_models_yml", { setup });
 }
 
-export async function detectInstalledAgents(ompPath?: string): Promise<DetectedAgentInfo[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<DetectedAgentInfo[]>("providers_detect_agents", {
-    ompPath: ompPath && ompPath.trim() ? ompPath.trim() : null,
-  });
+export async function writeModelsYml(setup: ProviderSetup, content: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("providers_write_models_yml", { setup, content });
 }
 
 export async function ptyWrite(ptyId: string, data: string): Promise<void> {
@@ -659,7 +676,9 @@ export async function subscribePtyEvents(
 }
 
 /** Scales the whole interface; 1 is 100%. */
+let interfaceZoom = 1;
 export async function setWebviewZoom(scale: number): Promise<void> {
+  interfaceZoom = scale;
   if (!isTauriRuntime()) return;
   await getCurrentWebview().setZoom(scale);
 }
@@ -671,25 +690,30 @@ export interface BrowserEvent {
   data: Record<string, unknown> | string | null;
 }
 
-export async function browserSupported(): Promise<boolean> {
-  return isTauriRuntime() && invoke<boolean>("browser_supported");
-}
+let supported: Promise<boolean> | undefined;
+/** Asked once: this also closes the pages from before the window was loaded again. */
+export const browserSupported = (): Promise<boolean> =>
+  (supported ??= isTauriRuntime() ? invoke<boolean>("browser_supported") : Promise.resolve(false));
 
 export async function subscribeBrowser(onEvent: (event: BrowserEvent) => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   return listen<BrowserEvent>("browser-event", (e) => onEvent(e.payload));
 }
 
-/** Places are given in the window's own pixels. */
+/** Places are given in the window's own pixels. WebKit leaves the zoom out of its ratio. */
 const physical = (rect: Rect | null) => {
   if (!rect) return null;
-  const at = (v: number) => Math.round(v * window.devicePixelRatio);
+  const ratio = window.devicePixelRatio * (isMacPlatform() ? interfaceZoom : 1);
+  const at = (v: number) => Math.round(v * ratio);
   const [x, y] = [at(rect.x), at(rect.y)];
   return { x, y, width: Math.max(0, at(rect.x + rect.width) - x), height: Math.max(0, at(rect.y + rect.height) - y) };
 };
 
 export const browserOpen = (page: string, url: string, rect: Rect | null, byAgent: boolean) =>
-  invoke<void>("browser_open", { page, url, bounds: physical(rect), byAgent });
+  invoke<void>("browser_open", { page, url, bounds: physical(rect), byAgent, private: false });
+/** A page for signing in: it keeps nothing, and agents know nothing of it. */
+export const browserOpenPrivate = (page: string, url: string) =>
+  invoke<void>("browser_open", { page, url, bounds: null, byAgent: false, private: true });
 export const browserClose = (page: string) => invoke<void>("browser_close", { page });
 /** Without a place, or hidden, the page goes on out of sight. */
 export const browserPlace = (page: string, rect: Rect | null, hidden = false) =>

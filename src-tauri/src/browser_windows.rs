@@ -50,6 +50,10 @@ struct Page {
     logs: Rc<RefCell<Logs>>,
     /// Whether an agent is at work in it, which may not download anything.
     agent: Rc<Cell<bool>>,
+    /// For signing in: it keeps nothing, and no agent can look into it.
+    private: bool,
+    /// The page that a sign-in began with. Those that it opens end with it.
+    root: String,
     /// Size while it is out of sight.
     size: Cell<(u32, u32)>,
     question: Rc<RefCell<Option<Question>>>,
@@ -207,7 +211,8 @@ fn watch(app: &AppHandle, id: &str, page: &Page) -> Result<(), String> {
     let web = page.view.webview();
     let place = || (app.clone(), id.to_string());
 
-    for method in KEPT_EVENTS {
+    let kept = if page.private { &[][..] } else { &KEPT_EVENTS[..] };
+    for method in kept.iter().copied() {
         let logs = page.logs.clone();
         listen(&web, method, move |params| {
             logs.borrow_mut().record(method, &params)
@@ -274,6 +279,7 @@ fn watch(app: &AppHandle, id: &str, page: &Page) -> Result<(), String> {
 
             let (app, id) = place();
             let logs = page.logs.clone();
+            let private = page.private;
             // One that is broken off by another ends after that one has begun
             let latest = Rc::new(Cell::new(0));
             let current = latest.clone();
@@ -283,6 +289,10 @@ fn watch(app: &AppHandle, id: &str, page: &Page) -> Result<(), String> {
                 // Its own pages, such as the one shown when a site cannot be reached, are fine
                 if !is_page_address(&url) && !url.starts_with("chrome-error:") {
                     args.SetCancel(true)?;
+                    if private {
+                        // Some sign-ins end at an address that is meant for a program
+                        send(&app, &id, "ends-at", url.into());
+                    }
                     return Ok(());
                 }
                 if !yes(|v| args.IsRedirected(v)) {
@@ -426,8 +436,11 @@ fn watch(app: &AppHandle, id: &str, page: &Page) -> Result<(), String> {
 
     // Runtime and Log are switched on when an agent asks: sites use them to tell bots apart,
     // and what was written before then is still reported
+    call(&web, "Page.enable", &json!({}), |_| {})?;
+    if page.private {
+        return Ok(());
+    }
     for (method, params) in [
-        ("Page.enable", json!({})),
         (
             "Network.enable",
             json!({ "maxTotalBufferSize": 4_000_000, "maxResourceBufferSize": 1_000_000 }),
@@ -456,6 +469,7 @@ fn build(
     id: &str,
     bounds: Option<Bounds>,
     by_agent: bool,
+    private: Option<&str>,
 ) -> Result<Rc<Page>, String> {
     if PAGES.with_borrow(|pages| pages.len() >= MAX_PAGES) {
         return Err("Too many pages are open. Close some first.".to_string());
@@ -478,6 +492,7 @@ fn build(
             .with_focused(false)
             .with_devtools(true)
             .with_hotkeys_zoom(true)
+            .with_incognito(private.is_some())
             .with_new_window_req_handler(move |url, _| popup(&popup_app, &popup_opener, &url));
         if let Some(environment) = environment {
             builder = builder.with_environment(environment);
@@ -496,6 +511,8 @@ fn build(
         view,
         logs: Rc::default(),
         agent: Rc::new(Cell::new(by_agent)),
+        private: private.is_some(),
+        root: private.unwrap_or_default().to_string(),
         size: Cell::new(size),
         question: Rc::default(),
         asked: Rc::default(),
@@ -522,9 +539,14 @@ fn popup(app: &AppHandle, opener: &str, url: &str) -> NewWindowResponse {
     let number = POPUPS.get() + 1;
     POPUPS.set(number);
     let id = format!("popup-{number}");
-    match build(app, &id, None, from.agent.get()) {
+    match build(app, &id, None, from.agent.get(), from.private.then_some(from.root.as_str())) {
+        // Messages are handled while it is made, and the sign-in can end among them
+        Ok(_) if from.private && page(&from.root).is_err() => {
+            PAGES.with_borrow_mut(|pages| pages.remove(&id));
+            NewWindowResponse::Deny
+        }
         Ok(page) => {
-            send(app, &id, "popup", json!({ "opener": opener, "url": url }));
+            send(app, &id, "popup", json!({ "opener": opener, "url": url, "private": from.private }));
             NewWindowResponse::Create {
                 webview: page.view.webview(),
             }
@@ -539,13 +561,14 @@ pub async fn open(
     url: String,
     bounds: Option<Bounds>,
     by_agent: bool,
+    private: bool,
 ) -> Result<(), String> {
     if !is_page_address(&url) {
         return Err(format!("The browser cannot open {url}"));
     }
     let handle = app.clone();
     on_main(&app, move || {
-        build(&handle, &id, bounds, by_agent)?
+        build(&handle, &id, bounds, by_agent, private.then_some(id.as_str()))?
             .view
             .load_url(&url)
             .map_err(text)
@@ -556,8 +579,10 @@ pub async fn open(
 pub async fn close(app: AppHandle, id: String) -> Result<(), String> {
     let asking = app.clone();
     on_main(&app, move || {
-        let page = PAGES.with_borrow_mut(|pages| pages.remove(&id));
-        if let Some(page) = page {
+        let closed: Vec<_> = PAGES.with_borrow_mut(|pages| {
+            pages.extract_if(|other, page| *other == id || (page.private && page.root == id)).collect()
+        });
+        for (id, page) in closed {
             answer(&asking, &id, &page, false, None);
         }
         Ok(())
@@ -684,8 +709,12 @@ pub async fn cdp(
     let (tx, rx) = oneshot::channel();
     let name = method.clone();
     on_main(&app, move || {
-        let web = page(&id)?.view.webview();
-        call(&web, &name, &params, move |answer| {
+        let page = page(&id)?;
+        // Somebody still has to answer what it asks
+        if page.private && name != "Page.handleJavaScriptDialog" {
+            return Err("This page is closed.".to_string());
+        }
+        call(&page.view.webview(), &name, &params, move |answer| {
             let _ = tx.send(answer);
         })
     })
@@ -708,7 +737,7 @@ pub async fn clear(app: AppHandle) -> Result<(), String> {
         .map_err(text)?
         .join("browser");
     on_main(&app, move || {
-        let any = PAGES.with_borrow(|pages| pages.values().next().cloned());
+        let any = PAGES.with_borrow(|pages| pages.values().find(|p| !p.private).cloned());
         match any {
             Some(page) => page.view.clear_all_browsing_data().map_err(text),
             None if folder.exists() => {

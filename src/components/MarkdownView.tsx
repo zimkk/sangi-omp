@@ -1,9 +1,10 @@
 import React, { useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CodePreview } from "./CodePreview";
 import { Check, Copy } from "lucide-react";
-import { useOpenLink } from "../store/useOpenLink";
+import { findLinks } from "../lib/terminalLinks";
+import { WebLink } from "./WebLink";
 
 interface CodeBlockProps {
   language?: string;
@@ -41,51 +42,42 @@ function CodeBlock({ language, code }: CodeBlockProps) {
   );
 }
 
-export function MarkdownView({ content }: { content: string }) {
-  const { openLink } = useOpenLink();
+const PLUGINS = [remarkGfm];
+/** Not made anew for each render: React would replace every link while text is still arriving, and
+ * the click on one would get lost. */
+const COMPONENTS: Components = {
+  code({ className, children, ...props }) {
+    const match = /language-(\w+)/.exec(className || "");
+    const text = String(children).replace(/\n$/, "");
+    const isBlock = Boolean(match) || text.includes("\n");
+    if (isBlock) {
+      return <CodeBlock language={match?.[1]} code={text} />;
+    }
+    // Written as code, an address is still one that people want to open
+    const [link] = findLinks(text);
+    return (
+      <code
+        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-body text-[var(--text-primary)]"
+        {...props}
+      >
+        {link?.text === text ? <WebLink href={link.url}>{children}</WebLink> : children}
+      </code>
+    );
+  },
+  a({ href, children }) {
+    return <WebLink href={href}>{children}</WebLink>;
+  },
+  pre({ children }) {
+    return <>{children}</>;
+  },
+};
+
+export const MarkdownView = React.memo(function MarkdownView({ content }: { content: string }) {
   return (
     <div className="sangi-prose break-words">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          code({ className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || "");
-            const text = String(children).replace(/\n$/, "");
-            const isBlock = Boolean(match) || text.includes("\n");
-            if (isBlock) {
-              return <CodeBlock language={match?.[1]} code={text} />;
-            }
-            return (
-              <code
-                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-body text-[var(--text-primary)]"
-                {...props}
-              >
-                {children}
-              </code>
-            );
-          },
-          // A plain link would replace the app itself with the page
-          a({ href, children }) {
-            return (
-              <a
-                href={href}
-                title={href}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (href) openLink(href, e.ctrlKey || e.metaKey);
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
-          pre({ children }) {
-            return <>{children}</>;
-          },
-        }}
-      >
+      <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
         {content}
       </ReactMarkdown>
     </div>
   );
-}
+});

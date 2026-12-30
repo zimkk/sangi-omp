@@ -27,8 +27,10 @@ export const refusesPreset = (words: string) =>
   /^Model preset (not found:|".*" is malformed:)/m.test(words);
 
 /** What the user can do about a session that did not start. */
-export function startProblem(error: string): "account" | "models" | "omp" {
-  if (/No default model selected|_API_KEY|models\.yml/.test(error)) return "account";
+export function startProblem(error: string): "provider" | "account" | "models" | "omp" {
+  // Nothing is wrong: there is no provider yet
+  if (/No default model selected|No models available/.test(error)) return "provider";
+  if (/_API_KEY|models\.yml/.test(error)) return "account";
   if (/^(.*: )?Model /m.test(error)) return "models";
   return "omp";
 }

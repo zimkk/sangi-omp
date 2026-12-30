@@ -16,25 +16,6 @@ pub struct SavedSessionSummary {
     pub model: Option<String>,
 }
 
-fn omp_sessions_root() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("PI_CODING_AGENT_DIR") {
-        let p = PathBuf::from(custom).join("sessions");
-        if p.exists() {
-            return Some(p);
-        }
-    }
-    let home = dirs::home_dir()?;
-    let primary = home.join(".omp").join("agent").join("sessions");
-    if primary.exists() {
-        return Some(primary);
-    }
-    let fallback = home.join(".pi").join("agent").join("sessions");
-    if fallback.exists() {
-        return Some(fallback);
-    }
-    Some(primary)
-}
-
 fn summarize_session_file(path: &Path) -> Option<SavedSessionSummary> {
     let meta = fs::metadata(path).ok()?;
     let updated_at = meta
@@ -158,7 +139,7 @@ fn extract_text_from_content(content: Option<&Value>) -> Option<String> {
 }
 
 pub fn list_saved_sessions(cwd_filter: Option<String>, limit: usize) -> Vec<SavedSessionSummary> {
-    let Some(root) = omp_sessions_root() else {
+    let Some(root) = crate::omp_dirs::sessions() else {
         return Vec::new();
     };
     if !root.exists() {
@@ -210,7 +191,7 @@ pub fn list_saved_sessions(cwd_filter: Option<String>, limit: usize) -> Vec<Save
 }
 
 pub fn delete_saved_session(path_str: &str) -> Result<(), String> {
-    let root = omp_sessions_root()
+    let root = crate::omp_dirs::sessions()
         .ok_or_else(|| "Could not determine the sessions directory".to_string())?
         .canonicalize()
         .map_err(|e| format!("Sessions directory not accessible: {}", e))?;

@@ -25,7 +25,8 @@ import { searchWorkspaceFiles } from "../lib/tauri";
 import { baseName } from "../lib/format";
 import { projectFolder } from "../lib/projects";
 import { modelSelector, providerLabel } from "../lib/modelPicker";
-import { shortcut } from "../lib/platform";
+import { isImeKey } from "../lib/input";
+import { isMacPlatform, shortcut } from "../lib/platform";
 import type { WorkspaceFileEntry } from "../types/omp";
 
 interface PaletteItem {
@@ -129,8 +130,9 @@ export function CommandPalette() {
       {
         id: "act-manage-accounts",
         group: "Settings & Agents",
-        label: "Settings → Accounts, OAuth & Local LLMs",
-        hint: shortcut("⌘M"),
+        label: "Settings → Accounts, Providers & Models",
+        // On a Mac ⌘M minimizes the window
+        hint: isMacPlatform() ? undefined : shortcut("⌘M"),
         icon: Sliders,
         run: () => openSettings("accounts"),
       },
@@ -370,6 +372,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeKey(e)) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSelected((i) => (i + 1) % Math.max(1, items.length));

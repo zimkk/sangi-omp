@@ -3,6 +3,12 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import { attachWorkspace } from "./lib/workspaceHost";
+import { keepsMenu } from "./lib/input";
+
+// The menu of an empty spot offers to load the window again, which would lose what is open in it
+document.addEventListener("contextmenu", (e) => {
+  if (!keepsMenu(e)) e.preventDefault();
+});
 
 void attachWorkspace().then(() => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

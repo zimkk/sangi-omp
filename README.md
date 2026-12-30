@@ -13,7 +13,7 @@ A desktop workspace for coding with [Oh My Pi](https://omp.sh/). Keep conversati
 1. **Open a project.** Start a chat in a folder or resume a conversation from the sidebar. Search across projects without expanding each one.
 2. **Plan the work.** Mention files with `@` or ask Sangi to trace a feature. Open **Orchestrations** to split a larger task into steps.
 3. **Follow the agents.** Open an agent by name to see its work. Active agents stay visible as the team grows. The overflow menu keeps the conversation in view.
-4. **Check the result.** Run tests in the terminal, inspect the Git diff in **Changes**, and preview a local site in the built-in browser on Windows.
+4. **Check the result.** Run tests in the terminal, inspect the Git diff in **Changes**, and preview a local site in the built-in browser on Windows and macOS.
 
 ![Agent status cubes and overflow menu](docs/images/cube-row.png)
 
@@ -24,10 +24,10 @@ Choose a package from the [releases page](https://github.com/zimkk/sangi-omp/rel
 | Platform | Package |
 | --- | --- |
 | Windows x64 | `setup.exe` for your account or `.msi` for all users |
-| macOS | `.dmg` for Apple Silicon (aarch64) or Intel (x64) |
+| macOS 13.3 or newer | `.dmg` for Apple Silicon (aarch64) or Intel (x64) |
 | Linux x64 | AppImage, Debian package or RPM |
 
-Current builds are unsigned. Review the [security notes](SECURITY.md) before installing. On first launch Sangi checks for OMP and installs it if missing. Open **Settings → Accounts & Models** to connect a provider or local model server.
+Current builds are not signed by a registered developer. On a Mac the first launch is blocked until you allow it, as [the Mac steps](docs/guide.md#install-on-a-mac) show. Review the [security notes](SECURITY.md) before installing. On first launch Sangi checks for OMP and installs it if missing. Open **Settings → Accounts & Models** to connect a provider or local model server.
 
 New sessions default to **Ask**. Commands run with your operating system permissions. Review requests before approving them, especially when delegating to other agents.
 

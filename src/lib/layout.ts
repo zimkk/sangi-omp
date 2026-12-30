@@ -71,6 +71,10 @@ export function fitPanels(
   return { sidebar, inspector, terminal, browser };
 }
 
+/** Whether the sidebar fits next to the inspector or the browser without squeezing the chat, if that is shown. */
+export const fitsSidebar = (width: number, panel: "inspector" | "browser", chatHidden = false): boolean =>
+  width >= PANEL_MIN.sidebar + (chatHidden ? 0 : CHAT_MIN_WIDTH) + PANEL_MIN[panel];
+
 /** Whether the inspector and the browser fit next to each other without squeezing the chat. */
 export const fitsBoth = (width: number, sidebar: number): boolean =>
   width - sidebar >= CHAT_MIN_WIDTH + PANEL_MIN.inspector + PANEL_MIN.browser;

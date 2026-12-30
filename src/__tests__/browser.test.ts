@@ -65,6 +65,8 @@ describe("addresses", () => {
     expect(toAddress("example.com")).toBe("https://example.com");
     expect(toAddress(" https://a.b/c ")).toBe("https://a.b/c");
     expect(toAddress("C:\\a b\\x#1.html")).toBe("file:///C:/a%20b/x%231.html");
+    expect(toAddress("/Users/me/a b/x#1?.html", true)).toBe("file:///Users/me/a%20b/x%231%3F.html");
+    expect(toAddress("//cdn.example.com/x", true)).not.toStartWith("file:");
     expect(toAddress("192.168.0.2:80")).toBe("http://192.168.0.2:80");
     expect(toAddress("how do I")).toBe("https://www.google.com/search?q=how%20do%20I");
     expect(toAddress("javascript:alert(1)")).toStartWith("https://www.google.com/search");
@@ -218,7 +220,7 @@ describe("reading a page", () => {
 function world(options: { url?: string; from?: string; allow?: boolean } = {}) {
   const page: BrowserPage = {
     id: "p1", tabId: "t", url: options.url ?? "http://localhost:3000/", title: "Shop", icon: "", loading: false, loads: 1, drawn: 1, from: options.from ?? null, blocked: null, opener: null, stray: false,
-    canGoBack: false, canGoForward: false, failed: null, crashed: false, ready: true, zoom: 1, dialog: null, refused: null, size: null,
+    canGoBack: false, canGoForward: false, failed: null, crashed: false, ready: true, zoom: 1, dialog: null, refused: null, saved: null, size: null,
   };
   const state = { pages: [page], asked: [] as string[], sent: [] as Array<{ method: string; params: Record<string, unknown> }>, covered: "", scale: 1, onSend: (_: string): unknown => undefined, wait: (_: string): Promise<void> | undefined => undefined,
     history: null as string | null, arrives: {} as Partial<BrowserPage> };

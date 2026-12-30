@@ -21,15 +21,17 @@ Keep your existing MCP registration if the executable and workspace paths are un
 | Platform | Package |
 | --- | --- |
 | Windows x64 | `setup.exe` for your account or `.msi` for all users |
-| macOS | `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel |
+| macOS 13.3 or newer | `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel |
 | Linux x64 | AppImage, DEB or RPM |
 
-The packages are unsigned. Compare your download with the SHA-256 digest in `SHA256SUMS`. When upgrading, finish active work first and use the same installer type as before.
+The packages are not signed by a registered developer. macOS blocks the first launch: open **System Settings → Privacy & Security** and choose **Open Anyway**. If it calls the app damaged, run `xattr -dr com.apple.quarantine /Applications/Sangi-omp.app` in Terminal. [The Mac steps](guide.md#install-on-a-mac) explain both. macOS can ask for permissions again after an update.
+
+Compare your download with the SHA-256 digest in `SHA256SUMS`. When upgrading, finish active work first and use the same installer type as before.
 
 ## Before you start
 
 Sangi installs Oh My Pi (OMP) if it’s missing. Sangi uses OMP for sessions and delegation and disables automatic OMP extension discovery, including when resuming a session. Review workflows that relied on those extensions. Project instructions, model providers and configured MCP servers are separate.
 
-The built-in browser is Windows-only. Windows upgrade routing was tested offline. A live installer upgrade and fresh sign-in on every platform remain unverified.
+The built-in browser of 1.2.0 is Windows-only. The next release also has it on macOS. Windows upgrade routing was tested offline. A live installer upgrade and fresh sign-in on every platform remain unverified.
 
 [Quick start](guide.md) · [Security](../SECURITY.md) · [Full changelog](../CHANGELOG.md)

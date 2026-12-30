@@ -26,6 +26,7 @@ import type { FlowPlan, FlowStep, SessionTab, TeamMember } from "../types/omp";
 import { AgentRow, ModelSelect, sessionStatus, useNow } from "./AgentsPanel";
 import { RunPermissions } from "./RunPermissions";
 import { FlowCanvas } from "./FlowCanvas";
+import { LinkedText } from "./WebLink";
 
 const STORAGE_FLOWS = "sangi_omp_flows_v1";
 const DESIGN = "design";
@@ -417,7 +418,7 @@ function LiveFlow({ tab }: { tab: SessionTab }) {
             <div className="text-body font-medium text-[var(--text-primary)]">{node.title}</div>
             {node.step?.task && (
               <p className="text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
-                {node.step.task}
+                <LinkedText text={node.step.task} />
               </p>
             )}
             {node.agent ? (

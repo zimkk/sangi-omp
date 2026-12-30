@@ -2,6 +2,7 @@
 //! holds a separate lock and may come and go without owning their handles.
 use crate::{
     omp::{OmpManager, OmpStartOptions},
+    session_files::{self, SessionAgent},
     terminal::TerminalManager,
 };
 use serde::{Deserialize, Serialize};
@@ -12,11 +13,11 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::Notify,
+    sync::{Notify, OwnedMutexGuard},
     time::timeout,
 };
 
@@ -26,6 +27,9 @@ pub use transport::{run_worker, Client};
 
 const JOURNAL: usize = 16 * 1024 * 1024;
 const TAIL: usize = 128 * 1024;
+/// The window asks for events all the time. Without a question for this long it is hidden and
+/// put to sleep by the system, or stuck.
+const SILENCE: Duration = Duration::from_secs(15);
 type Reply = Result<Value, String>;
 
 #[derive(Default)]
@@ -33,13 +37,83 @@ struct Memory {
     seq: u64,
     bytes: usize,
     dropped: u64,
+    /// The last event that had to be left out, for a window that starts over from the snapshot.
+    lost: u64,
     events: VecDeque<(u64, usize, Value)>,
     tails: HashMap<String, String>,
     folders: HashMap<String, String>,
+    /// The state of the window: as it left it, or its last checkpoint while it is open.
     snapshot: Value,
+    /// Whether something in that state goes on without the window.
+    busy: bool,
+    /// A window is open and has not said that it leaves.
+    attached: bool,
     detached: bool,
+    read_to: u64,
+    last_read: Option<Instant>,
 }
 impl Memory {
+    /// Events the saved state already contains are not needed any more.
+    fn release(&mut self, upto: u64) {
+        while self.events.front().is_some_and(|e| e.0 <= upto) {
+            self.bytes -= self.events.pop_front().unwrap().1;
+        }
+    }
+    fn save(&mut self, snapshot: Value) {
+        self.release(snapshot["cursor"].as_u64().unwrap_or(0));
+        self.snapshot = snapshot;
+    }
+    /// Keeps the state of an open window. A tab that did not change comes as its ID only.
+    fn checkpoint(&mut self, mut snapshot: Value, busy: bool) -> Result<(), String> {
+        // It can overtake the window's leaving, whose snapshot is newer
+        if !self.attached {
+            return Ok(());
+        }
+        for tab in snapshot["tabs"].as_array_mut().into_iter().flatten() {
+            if let Some(id) = tab.as_str() {
+                let known = self.snapshot["tabs"].as_array().into_iter().flatten();
+                *tab = known
+                    .filter(|t| t["id"] == id)
+                    .map(Value::clone)
+                    .next()
+                    .ok_or("Unknown tab in the checkpoint")?;
+            }
+        }
+        self.save(snapshot);
+        self.busy = busy;
+        Ok(())
+    }
+    /// Nobody answers requests: the window left, or does not run at the moment.
+    fn unattended(&self) -> bool {
+        self.detached || self.last_read.is_some_and(|at| at.elapsed() > SILENCE)
+    }
+    fn bypasses(&self, instance: &str) -> bool {
+        let tabs = self.snapshot["tabs"].as_array();
+        tabs.into_iter()
+            .flatten()
+            .any(|tab| tab["id"] == instance && tab["permissionMode"] == "yolo")
+    }
+    /// An answered request is not asked again by a window that starts over from its checkpoint.
+    fn answered(&mut self, instance: &str, reply: &Value) {
+        if !matches!(
+            reply["type"].as_str(),
+            Some("extension_ui_response" | "host_tool_result")
+        ) {
+            return;
+        }
+        let asked = self.events.iter().position(|(_, _, e)| {
+            e[1] == "omp-event"
+                && e[2]["instanceId"] == instance
+                && e[2]["event"]["id"] == reply["id"]
+                && matches!(
+                    e[2]["event"]["type"].as_str(),
+                    Some("extension_ui_request" | "host_tool_call")
+                )
+        });
+        if let Some(event) = asked.and_then(|at| self.events.remove(at)) {
+            self.bytes -= event.1;
+        }
+    }
     fn push(&mut self, topic: &str, payload: Value) {
         self.seq += 1;
         if topic == "pty-exit" {
@@ -98,16 +172,15 @@ impl Memory {
             let (seq, n, _) = self.events.remove(pos).unwrap();
             self.bytes -= n;
             self.dropped = self.dropped.max(seq);
+            self.lost = self.lost.max(seq);
         }
     }
+    /// What the window has read stays until a checkpoint contains it.
     fn read(&mut self, after: u64) -> Value {
-        while self.events.front().is_some_and(|e| e.0 <= after) {
-            self.bytes -= self.events.pop_front().unwrap().1;
-        }
         let mut bytes = 0;
         let batch: Vec<_> = self
             .events
-            .iter()
+            .range(self.events.partition_point(|e| e.0 <= after)..)
             .take_while(|e| {
                 let keep = bytes < 512 * 1024;
                 bytes += e.1;
@@ -126,32 +199,35 @@ pub struct Events {
     ready: Arc<Notify>,
 }
 impl Events {
-    // The UI normally handles tool approvals. While detached, only a
-    // session explicitly in Bypass can approve a structured tool request.
+    // The UI normally handles tool approvals. While it is away or asleep, only
+    // a session explicitly in Bypass can approve a structured tool request.
     // Questions, browser operations and all other modes wait for the UI.
-    pub fn detached_approval(&self, id: &str, event: &Value) -> Option<Value> {
-        if event["type"] != "extension_ui_request"
-            || event["method"] != "select"
-            || event["approval"] != true
-            || !event["title"]
-                .as_str()?
-                .strip_prefix("Allow tool: ")?
-                .starts_with(|c: char| !c.is_whitespace())
-            || !event["options"].as_array()?.iter().any(|v| v == "Approve")
-        {
-            return None;
-        }
-        let request = event["id"].as_str()?;
+    pub fn unattended_approval(&self, id: &str, event: &Value) -> Option<Value> {
+        let reply = approval(event)?;
         let state = self.memory.lock().unwrap();
-        if !state.detached {
-            return None;
+        (state.unattended() && state.bypasses(id)).then_some(reply)
+    }
+
+    /// The same for requests that came just before the UI went away.
+    fn overdue_approvals(&self) -> Vec<(String, Value)> {
+        let mut state = self.memory.lock().unwrap();
+        if !state.unattended() {
+            return Vec::new();
         }
-        let tab = state.snapshot["tabs"]
-            .as_array()?
-            .iter()
-            .find(|tab| tab["id"] == id)?;
-        (tab["permissionMode"] == "yolo")
-            .then(|| json!({"type":"extension_ui_response","id":request,"value":"Approve"}))
+        let unread = state.events.partition_point(|e| e.0 <= state.read_to);
+        let mut replies = Vec::new();
+        for (_, _, e) in state.events.range(unread..) {
+            let Some(id) = e[2]["instanceId"].as_str().filter(|_| e[1] == "omp-event") else {
+                continue;
+            };
+            if let Some(reply) = approval(&e[2]["event"]).filter(|_| state.bypasses(id)) {
+                replies.push((id.to_owned(), reply));
+            }
+        }
+        for (id, reply) in &replies {
+            state.answered(id, reply);
+        }
+        replies
     }
 
     pub fn emit(&self, topic: &str, payload: impl Serialize) -> serde_json::Result<()> {
@@ -163,6 +239,23 @@ impl Events {
         Ok(())
     }
 }
+/// The approval of a request to run a tool, or nothing for any other event.
+fn approval(event: &Value) -> Option<Value> {
+    if event["type"] != "extension_ui_request"
+        || event["method"] != "select"
+        || event["approval"] != true
+        || !event["title"]
+            .as_str()?
+            .strip_prefix("Allow tool: ")?
+            .starts_with(|c: char| !c.is_whitespace())
+        || !event["options"].as_array()?.iter().any(|v| v == "Approve")
+    {
+        return None;
+    }
+    let request = event["id"].as_str()?;
+    Some(json!({"type":"extension_ui_response","id":request,"value":"Approve"}))
+}
+
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Request {
@@ -180,15 +273,28 @@ pub enum Request {
     Read {
         after: u64,
     },
+    /// The state of the window while it is open, for when it ends without a word.
+    Checkpoint {
+        snapshot: Value,
+        busy: bool,
+        /// Whether agents are at work, which only the desktop needs to know.
+        working: bool,
+    },
     Detach {
         snapshot: Value,
     },
+    /// The system ends the desktop, which could not save anything itself.
+    Leave,
     StopAll,
     Start {
         options: Box<OmpStartOptions>,
     },
     Stop {
         instance_id: String,
+    },
+    UpdateAgents {
+        instance_id: String,
+        agents: Vec<SessionAgent>,
     },
     Send {
         instance_id: String,
@@ -219,9 +325,35 @@ struct Host {
     events: Events,
     omp: OmpManager,
     terminals: TerminalManager,
-    lifecycle: tokio::sync::Mutex<()>,
+    lifecycle: Arc<tokio::sync::Mutex<()>>,
 }
 impl Host {
+    /// What the window does when it is closed, from its last checkpoint. Does nothing when it
+    /// has done so itself.
+    async fn leave(&self, _guard: OwnedMutexGuard<()>) {
+        {
+            let mut s = self.events.memory.lock().unwrap();
+            if !s.attached {
+                return;
+            }
+            s.attached = false;
+            s.detached = true;
+        }
+        self.bridge.clear();
+        if !self.events.memory.lock().unwrap().busy {
+            self.stop_all().await;
+        }
+    }
+    async fn stop_all(&self) {
+        self.terminals.kill_all();
+        self.omp.stop_all().await;
+        *self.events.memory.lock().unwrap() = Memory::default();
+    }
+    async fn approve_overdue(&self) {
+        for (id, reply) in self.events.overdue_approvals() {
+            let _ = self.omp.send_rpc(&id, reply).await;
+        }
+    }
     async fn handle(&self, req: Request) -> Reply {
         use Request::*;
         match req {
@@ -230,41 +362,58 @@ impl Host {
             McpReply { ticket, result } => self.bridge.finish(ticket, result),
             Attach => {
                 self.bridge.clear();
+                // A session that is starting or stopping is counted once that is over
+                let _guard = self.lifecycle.lock().await;
                 let running = self.omp.list_running().await;
                 let mut s = self.events.memory.lock().unwrap();
+                if s.snapshot.is_null() {
+                    let seen = s.read_to;
+                    s.release(seen);
+                } else {
+                    // The window goes on from this state, so what is missing since then counts again
+                    s.dropped = s.lost;
+                }
+                s.read_to = s.snapshot["cursor"].as_u64().unwrap_or(0);
+                s.last_read = Some(Instant::now());
                 s.detached = false;
-                let snapshot = s.snapshot.take();
+                s.attached = true;
+                // Until its first checkpoint says otherwise
+                s.busy = true;
                 return Ok(
-                    json!({"snapshot":snapshot,"running":running,"tails":s.tails,"folders":s.folders,"seq":s.seq}),
+                    json!({"snapshot":s.snapshot,"running":running,"tails":s.tails,"folders":s.folders,"seq":s.seq}),
                 );
             }
             Read { after } => {
                 let wake = self.events.ready.notified();
-                if !self
-                    .events
-                    .memory
-                    .lock()
-                    .unwrap()
-                    .events
-                    .back()
-                    .is_some_and(|e| e.0 > after)
-                {
+                let waiting = {
+                    let mut s = self.events.memory.lock().unwrap();
+                    s.read_to = after;
+                    s.last_read = Some(Instant::now());
+                    s.events.back().is_none_or(|e| e.0 <= after)
+                };
+                if waiting {
                     let _ = timeout(Duration::from_secs(2), wake).await;
                 }
                 return Ok(self.events.memory.lock().unwrap().read(after));
             }
+            Checkpoint { snapshot, busy, .. } => {
+                self.events.memory.lock().unwrap().checkpoint(snapshot, busy)?
+            }
             Detach { snapshot } => {
                 self.bridge.clear();
                 let mut s = self.events.memory.lock().unwrap();
-                s.snapshot = snapshot;
+                s.save(snapshot);
+                s.attached = false;
                 s.detached = true;
+            }
+            Leave => {
+                let guard = self.lifecycle.clone().lock_owned().await;
+                self.leave(guard).await;
             }
             StopAll => {
                 self.bridge.clear();
                 let _guard = self.lifecycle.lock().await;
-                self.terminals.kill_all();
-                self.omp.stop_all().await;
-                *self.events.memory.lock().unwrap() = Memory::default();
+                self.stop_all().await;
             }
             Start { options } => {
                 let _guard = self.lifecycle.lock().await;
@@ -275,10 +424,17 @@ impl Host {
                 let _guard = self.lifecycle.lock().await;
                 self.omp.stop(&instance_id).await?;
             }
+            UpdateAgents {
+                instance_id,
+                agents,
+            } => session_files::update_agents(&instance_id, &agents).map_err(|e| e.to_string())?,
             Send {
                 instance_id,
                 payload,
-            } => self.omp.send_rpc(&instance_id, payload).await?,
+            } => {
+                self.events.memory.lock().unwrap().answered(&instance_id, &payload);
+                self.omp.send_rpc(&instance_id, payload).await?
+            }
             Shell {
                 pty_id,
                 cwd,
@@ -334,16 +490,95 @@ mod tests {
             state.detached = true;
             drop(state);
             assert_eq!(
-                bus.detached_approval("a", &request).is_some(),
+                bus.unattended_approval("a", &request).is_some(),
                 mode == "yolo"
             );
-            assert!(bus.detached_approval("b", &request).is_none());
+            assert!(bus.unattended_approval("b", &request).is_none());
         }
         let mut custom = request.clone();
         custom["approval"] = json!(false);
-        assert!(bus.detached_approval("a", &custom).is_none());
+        assert!(bus.unattended_approval("a", &custom).is_none());
         bus.memory.lock().unwrap().detached = false;
-        assert!(bus.detached_approval("a", &request).is_none());
+        assert!(bus.unattended_approval("a", &request).is_none());
+    }
+    fn asks(id: &str) -> Value {
+        json!({"instanceId":"a","event":{"type":"extension_ui_request","method":"select","title":"Allow tool: read","id":id,"approval":true,"options":["Approve","Deny"]}})
+    }
+    #[test]
+    fn a_silent_window_lets_bypass_go_on() {
+        let bus = Events::default();
+        {
+            let mut s = bus.memory.lock().unwrap();
+            s.attached = true;
+            s.checkpoint(json!({"tabs":[{"id":"a","permissionMode":"yolo"}]}), true)
+                .unwrap();
+            s.push("omp-event", asks("read"));
+            s.push("omp-event", asks("waiting"));
+            s.read_to = 1;
+            s.last_read = Some(Instant::now());
+        }
+        assert!(bus.unattended_approval("a", &asks("new")["event"]).is_none());
+        assert!(bus.overdue_approvals().is_empty());
+        let Some(long_ago) = Instant::now().checked_sub(SILENCE * 2) else {
+            return;
+        };
+        bus.memory.lock().unwrap().last_read = Some(long_ago);
+        assert!(bus.unattended_approval("a", &asks("new")["event"]).is_some());
+        let replies = bus.overdue_approvals();
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].1["id"], "waiting");
+        assert!(bus.overdue_approvals().is_empty());
+        // The mode of the last checkpoint counts, not an earlier one
+        let mut s = bus.memory.lock().unwrap();
+        s.checkpoint(json!({"tabs":[{"id":"a","permissionMode":"ask"}]}), true)
+            .unwrap();
+        s.push("omp-event", asks("later"));
+        drop(s);
+        assert!(bus.unattended_approval("a", &asks("new")["event"]).is_none());
+        assert!(bus.overdue_approvals().is_empty());
+    }
+    #[tokio::test]
+    async fn a_running_session_gets_its_new_agents() {
+        let id = format!("test_agents_{}", std::process::id());
+        let agent = |content: &str| json!([{"name":"Coder","content":content}]);
+        let old: Vec<SessionAgent> = serde_json::from_value(agent("old")).unwrap();
+        let args = session_files::write(&id, Path::new("."), None, None, &old, None).unwrap();
+        let file = Path::new(&args[1]).join("agents/Coder.md");
+        let request = json!({"op":"updateAgents","instanceId":id,"agents":agent("new")});
+        let host = Host::default();
+        host.handle(serde_json::from_value(request).unwrap()).await.unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), "new");
+        session_files::remove(&id);
+    }
+    #[test]
+    fn a_checkpoint_keeps_what_came_after_it() {
+        let mut s = Memory { attached: true, ..Default::default() };
+        for id in ["one", "two", "three"] {
+            s.push("omp-event", asks(id));
+        }
+        let ids = |v: &Value| -> Vec<u64> {
+            v["events"].as_array().unwrap().iter().map(|e| e[0].as_u64().unwrap()).collect()
+        };
+        let tab = json!({"id":"a","title":"First"});
+        s.checkpoint(json!({"cursor":1,"tabs":[tab, {"id":"b"}]}), true).unwrap();
+        // Read, but not in the saved state yet
+        assert_eq!(ids(&s.read(3)), [0; 0]);
+        assert_eq!(ids(&s.read(1)), [2, 3]);
+        // Answered, so a window that starts over must not ask again
+        s.answered("b", &json!({"type":"extension_ui_response","id":"two"}));
+        assert_eq!(ids(&s.read(1)), [2, 3]);
+        s.answered("a", &json!({"type":"extension_ui_response","id":"two"}));
+        assert_eq!(ids(&s.read(1)), [3]);
+
+        s.checkpoint(json!({"cursor":3,"tabs":["a"]}), false).unwrap();
+        assert_eq!(s.snapshot, json!({"cursor":3,"tabs":[tab]}));
+        assert!(s.events.is_empty() && s.bytes == 0 && !s.busy);
+        assert!(s.checkpoint(json!({"cursor":4,"tabs":["b"]}), true).is_err());
+        assert_eq!(s.snapshot["cursor"], 3);
+        // Once the window has left, a late one does not replace what it left
+        s.attached = false;
+        s.checkpoint(json!({"cursor":9,"tabs":[]}), false).unwrap();
+        assert_eq!(s.snapshot["cursor"], 3);
     }
     #[test]
     fn replay_starts_after_last_rendered_event_and_skips_detached_pty_output() {

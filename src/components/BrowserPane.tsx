@@ -34,6 +34,8 @@ import {
   type BrowserPage,
 } from "../lib/browser";
 import { useIsCovered } from "../lib/covers";
+import { baseName } from "../lib/format";
+import { isImeKey } from "../lib/input";
 import { shortcut } from "../lib/platform";
 import { browserLocalServers, openExternalUrl } from "../lib/tauri";
 import { useApp } from "../store/useAppStore";
@@ -131,7 +133,7 @@ function Notice({
 }
 
 /** A message of the page, which waits for its answer. */
-function DialogCard({
+export function DialogCard({
   dialog,
   site,
   onAnswer,
@@ -152,7 +154,7 @@ function DialogCard({
         onAnswer(true, isPrompt ? text : undefined);
       }}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || isImeKey(e)) return;
         e.preventDefault();
         e.stopPropagation();
         onAnswer(false);
@@ -213,7 +215,7 @@ function StartPage({ onOpen }: { onOpen: (url: string) => void }) {
     };
   }, []);
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+    <div className="flex h-full flex-col items-center justify-center-safe gap-4 overflow-y-auto px-6 py-4 text-center">
       <Globe className="h-6 w-6 text-[var(--text-muted)]" strokeWidth={1.4} />
       <div className="max-w-[320px]">
         <p className="text-body font-medium text-[var(--text-primary)]">Open a page</p>
@@ -222,14 +224,14 @@ function StartPage({ onOpen }: { onOpen: (url: string) => void }) {
         </p>
       </div>
       {servers.length > 0 && (
-        <div className="flex w-full max-w-[320px] flex-col gap-1">
+        <div className="flex w-full max-w-[320px] shrink-0 flex-col gap-1">
           <span className="text-caption text-[var(--text-muted)]">Running on this computer</span>
           {servers.map((url) => (
             <button
               key={url}
               type="button"
               onClick={() => onOpen(url)}
-              className="flex h-8 items-center gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 text-left text-body text-[var(--text-secondary)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              className="flex h-8 shrink-0 items-center gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 text-left text-body text-[var(--text-secondary)] transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-green)]" />
               {shortAddress(url)}
@@ -242,7 +244,7 @@ function StartPage({ onOpen }: { onOpen: (url: string) => void }) {
 }
 
 /** Stands in for a page that cannot be shown. */
-function Trouble({ title, detail, onRetry }: { title: string; detail: string; onRetry: () => void }) {
+export function Trouble({ title, detail, onRetry }: { title: string; detail: string; onRetry: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-1 px-6 text-center">
       <p className="text-body font-medium text-[var(--text-primary)]">{title}</p>
@@ -296,13 +298,17 @@ function AddressBar({ page, onGo }: { page?: BrowserPage; onGo: (url: string) =>
         onBlur={() => setTyped(null)}
         onChange={(e) => setTyped(e.target.value)}
         onKeyDown={(e) => {
+          if (isImeKey(e)) {
+            if (e.key === "Enter") e.preventDefault();
+            return;
+          }
           if (e.key !== "Escape") return;
           // Must not also stop the running turn
           e.stopPropagation();
           e.preventDefault();
           e.currentTarget.blur();
         }}
-        className="sangi-quiet-focus min-w-0 flex-1 bg-transparent text-body text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+        className="sangi-quiet-focus min-w-0 flex-1 bg-transparent text-body text-ellipsis text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
       />
     </form>
   );
@@ -457,7 +463,7 @@ export function BrowserPane() {
   return (
     <section
       aria-label="Browser"
-      className="flex h-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]"
+      className="browser-pane flex h-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-rail)]"
     >
       {/* There from the start, so that nothing moves when the first page opens */}
       <div role="tablist" aria-label="Browser tabs" className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto px-2 pt-1">
@@ -507,7 +513,7 @@ export function BrowserPane() {
         </button>
       </div>
 
-      <div className="relative flex h-12 shrink-0 items-center gap-0.5 border-b border-[var(--border-subtle)] px-2">
+      <div className="browser-bar relative flex h-12 shrink-0 items-center gap-0.5 border-b border-[var(--border-subtle)] px-2">
         {page?.loading && (
           <div className="absolute inset-x-0 -bottom-px h-[2px] overflow-hidden">
             <div className="sangi-loading h-full w-1/3 bg-[var(--brand)]" />
@@ -541,7 +547,7 @@ export function BrowserPane() {
           disabled={!usable}
           onClick={point}
         />
-        <div ref={menus} className="flex items-center gap-0.5">
+        <div ref={menus} className="browser-menus flex items-center gap-0.5">
           <div className="relative">
             <IconButton
               icon={SIZE_ICONS[size] ?? MonitorSmartphone}
@@ -673,6 +679,11 @@ export function BrowserPane() {
           }}
         >
           Not downloaded: the agent is at work, and only you can download
+        </Notice>
+      )}
+      {page?.saved && (
+        <Notice icon={Globe} action="OK" onAction={() => browser.dismissNote(page.id)}>
+          Saved {baseName(page.saved)} in your Downloads folder
         </Notice>
       )}
       {page?.stray && (

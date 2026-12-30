@@ -225,19 +225,28 @@ fn is_page_address(url: &str) -> bool {
 #[path = "browser_windows.rs"]
 mod engine;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "browser_mac.rs"]
+mod engine;
+
+#[cfg(any(target_os = "macos", test))]
+#[path = "browser_script.rs"]
+mod script;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod engine {
     use super::{Bounds, Logs};
     use serde_json::Value;
     use tauri::AppHandle;
 
-    const MISSING: &str = "The browser is only available on Windows so far.";
+    const MISSING: &str = "The browser is only available on Windows and macOS so far.";
 
     pub async fn open(
         _: AppHandle,
         _: String,
         _: String,
         _: Option<Bounds>,
+        _: bool,
         _: bool,
     ) -> Result<(), String> {
         Err(MISSING.into())
@@ -280,6 +289,9 @@ mod engine {
 }
 
 pub use engine::*;
+
+/// Whether this system has an engine to open pages in.
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
 
 #[cfg(test)]
 mod tests {

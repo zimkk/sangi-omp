@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { baseName, formatRelativeTime } from "../lib/format";
+import { isImeKey, takeKey } from "../lib/input";
 import { projectFolder, projectKey, sessionProjects } from "../lib/projects";
 import {
   addFolder,
@@ -210,6 +211,8 @@ export function ThreadList() {
   /** What is open below a session. */
   const [panel, setPanel] = useState<{ path: string; kind: "move" | "delete" } | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** The session being dragged. Not every WebKit hands on data of a type of its own. */
+  const dragged = React.useRef<string | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_FOLDERS, JSON.stringify(state));
@@ -269,7 +272,7 @@ export function ThreadList() {
     const key = folderId ?? "loose";
     return {
       onDragOver: (e: React.DragEvent) => {
-        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        if (!dragged.current) return;
         e.preventDefault();
         setDropTarget(key);
       },
@@ -279,7 +282,9 @@ export function ThreadList() {
         }
       },
       onDrop: (e: React.DragEvent) => {
-        const path = e.dataTransfer.getData(DRAG_TYPE);
+        const path = dragged.current;
+        // The row moves away with the drop, so its own dragend may never arrive
+        dragged.current = null;
         setDropTarget(null);
         if (!path) return;
         e.preventDefault();
@@ -292,7 +297,7 @@ export function ThreadList() {
     const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key !== "Escape") return;
       // Esc must not also stop the running turn
-      e.stopPropagation();
+      takeKey(e);
       focusRow(e);
       setPanel(null);
     };
@@ -371,10 +376,14 @@ export function ThreadList() {
         data-session
         draggable
         onDragStart={(e) => {
+          dragged.current = sess.path;
           e.dataTransfer.setData(DRAG_TYPE, sess.path);
           e.dataTransfer.effectAllowed = "move";
         }}
-        onDragEnd={() => setDropTarget(null)}
+        onDragEnd={() => {
+          dragged.current = null;
+          setDropTarget(null);
+        }}
         className={`group/row rounded-lg transition-colors ${
           active
             ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
@@ -493,9 +502,10 @@ export function ThreadList() {
                 setRenaming(null);
               }}
               onKeyDown={(e) => {
+                if (isImeKey(e)) return;
                 if (e.key === "Enter") e.currentTarget.blur();
                 if (e.key === "Escape") {
-                  e.stopPropagation();
+                  takeKey(e);
                   e.currentTarget.value = folder.name;
                   e.currentTarget.blur();
                 }
@@ -633,8 +643,8 @@ export function ThreadList() {
             aria-label="Search sessions"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key !== "Escape") return;
-              e.stopPropagation();
+              if (e.key !== "Escape" || isImeKey(e)) return;
+              takeKey(e);
               setQuery("");
               setSearchOpen(false);
               searchButton.current?.focus();
@@ -664,7 +674,7 @@ export function ThreadList() {
           aria-label="Show sessions of"
           value={only}
           onChange={(e) => setProjectFilter(e.target.value)}
-          className="-ml-1 min-w-0 cursor-pointer truncate rounded-md bg-transparent [field-sizing:content] py-0.5 text-caption font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          className="-ml-1 min-w-0 max-w-[9rem] cursor-pointer truncate rounded-md bg-transparent [field-sizing:content] supports-[field-sizing:content]:max-w-full py-0.5 text-caption font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
         >
           <option value="">All projects</option>
           {folderPaths.map((path) => (

@@ -6,6 +6,57 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **111 providers in Accounts & Models**, such as OpenCode Zen and Go, Z.AI, Groq, DeepSeek, OpenRouter, Amazon Bedrock and local servers. Search the list, then paste a key, sign in in the browser, or enter the address of a server. Sangi checks the key where the provider allows it before it is saved.
+- **Choose where you sign in.** When a provider needs a browser, Sangi asks which one: a browser on your computer, Sangi's own, or a link to copy. It remembers your choice, and you can change it under **Settings → Accounts & Models → Sign in with**. The terminal that used to open for this is gone. Sangi shows each step, asks its questions in proper fields, and lets you open the page again or go on in another browser.
+- **Every link lets you choose where it opens.** Click a web address in a chat, in the output of a tool or in the terminal, and pick Sangi's browser, one on your computer, or copy it. Tick **Always open links there** to skip the question, and change it under **Settings → General → Open links with**. `Ctrl`+click (`⌘` on a Mac) still opens a link right away. Addresses in code and tool output, which were plain text before, are links too.
+- **An About page** in Settings, with what Sangi is, who makes it, and answers to common questions.
+- **Scan again** finds what you can already use: accounts of the engine, keys in your environment, OpenCode, Codex and Claude on this computer, and model servers that are running. Providers that are switched off in the engine's settings can be turned on again.
+- **The built-in browser on macOS**: open sites and local servers beside the conversation, and let agents use them, as on Windows. `⇧⌘B` shows and hides it.
+- **A menu bar for Sangi on macOS**, with Settings, New Session, Open Project, Close Tab, Command Palette and a link to the guide. `⌘M` minimizes the window, as in other apps. Accounts & Models is in Settings.
+- **Terminal on macOS**: `⌘K` clears it and `⌘W` closes its shell instead of the conversation. Hold Option and drag to select text in programs that use the mouse. **Settings → Terminal → Option as Meta** sends Option to the shell.
+- At the first start Sangi asks for a project folder instead of starting in your home folder, where macOS asked for permission for one folder after another.
+- [Steps to install on a Mac](docs/guide.md#install-on-a-mac), with what to do when macOS blocks the first launch.
+
+### Changed
+
+- **Light mode is dimmer.** Its near-white areas are now a soft paper tone, with clearer borders and stronger text, so panels stand apart. In a light terminal, text that programs print in white or pale colours stays readable.
+- Menus are drawn over the whole window, so the terminal and side panels no longer cut them off. **Open folder…** stays in view however many projects the list has.
+- In a narrow or enlarged window the sidebar makes room for a side panel, and comes back when the panel closes.
+- Sangi for Mac needs macOS 13.3 or newer. On older versions it opened an empty window. Now macOS says so, and so does the install script.
+- The Mac app carries a complete signature, so macOS should offer **Open Anyway** instead of calling a downloaded copy damaged. It is still not signed by a registered developer: macOS can ask for permissions again after an update.
+- In the flow editor, two fingers on a trackpad move the canvas and a pinch zooms. A mouse wheel zooms as before. On a Mac, hold `⌘` while turning it.
+- On a Mac, a key you hold repeats instead of offering accents. Quotes, dashes and spelling stay as you type them, so that commands and configuration are not changed.
+
+### Fixed
+
+- **Signing in to Claude no longer starts over again and again.** Sangi took a finished sign-in for a missing one when it could not read the engine's list of models, for example because an add-on printed something, or when the provider was switched off, and then offered the same sign-in once more. It now asks the engine which accounts it has, and says why an account has no models.
+- Signing in uses the engine profile and variables from Settings, like sessions do. Before, an account could be saved where sessions did not look for it.
+- A click beside Settings, or `Esc`, no longer ends a sign-in that is waiting for the browser.
+- A server that was added to an empty `models.yml` no longer makes the engine ignore all servers in it.
+- **What your shell sets now counts when Sangi is opened from the Dock or a menu**: API keys, proxies and the folders of nvm, volta and similar tools reach the engine, its agents, terminals and sign-ins. Agents get the versions of `node`, `python` and `ruby` that you chose. Sangi no longer installs a second engine beside one that only your shell knows about.
+- Sangi follows your engine's folder settings (`XDG_*`, `PI_CONFIG_DIR`, `OMP_PROFILE`), so sessions and memory are found where the engine keeps them.
+- Quitting with `⌘Q` or from the Dock keeps the workspace, as closing the window does. After a crash, work that was going on continues, and its tabs, drafts and queued prompts come back.
+- Agents no longer stall on a Mac while the window is minimized or covered by others. A session in Bypass goes on when the window cannot answer.
+- On macOS and Linux, stopping or restarting a session also ends what its agent started, such as development servers.
+- On Windows, an agent that you stop no longer gets to start the next command of its script, and a terminal that you close right after opening it no longer leaves a hidden shell behind.
+- A change of reasoning effort reaches the agents of a running session.
+- The menus of the sidebar and **+N more** agents work on macOS. They closed before the click arrived.
+- Enter, Tab and the arrow keys no longer send a message or pick a command while you compose Chinese, Japanese or Korean text.
+- On a Mac, `Ctrl` with a letter edits text again, as in other apps, instead of closing tabs or opening panels. Only `⌘` starts Sangi's shortcuts.
+- `⌘W` in the profile window closes that window, not Sangi. Escape no longer takes a Mac window out of full screen when it only closes a panel.
+- A right click no longer offers to load the window again, which lost what was open in it.
+- The buttons of a Mac window are in line with the tabs. Their space is used in full screen, and there is always room to drag the window.
+- The terminal shows characters that arrive in two parts, such as emoji, and uses UTF-8 on macOS. Backspace removes a whole character.
+- Changes handles file names with accents, spaces and symbols, such as those of Mac screenshots, and projects in a subfolder of a repository. Discarding a new folder asks first and then removes it.
+- When Git is missing or fails, Changes says why. On a Mac, Sangi no longer opens Apple's dialog for the command line tools again and again.
+- File search finds names with accents that were created in Finder.
+- **Updates on macOS**: a failed update leaves the installed copy in place. Copies outside the shared Applications folder and accounts without administrator rights can update. An Apple Silicon Mac that had the Intel version gets the right one. An update no longer installs a second engine, and a finished one no longer reports a failure when the disk image is busy.
+- When Sangi runs from the disk image or from a download, the update and the MCP setup ask you to move it to the Applications folder, instead of failing or giving clients a path that stops working.
+- Commands and agents started from Sangi can ask for the microphone, the camera and control of other apps on a Mac. macOS refused them without asking.
+- When the interface cannot load, the window says so instead of staying empty.
+
 ## [1.2.0] - 2026-12-28
 
 - Add a project-level opt-in for MCP clients to change one session’s permission mode. Bypass requires a separate choice.

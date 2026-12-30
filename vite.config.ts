@@ -7,6 +7,8 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  // The oldest web view Sangi's macOS version comes with
+  build: process.env.TAURI_ENV_PLATFORM === "darwin" ? { target: "safari16.4" } : undefined,
   // Tauri build caches contain copies of index.html from earlier releases.
   optimizeDeps: { entries: ["index.html"] },
   server: {

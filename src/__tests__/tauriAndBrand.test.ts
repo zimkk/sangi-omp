@@ -6,11 +6,9 @@ import {
   mergeAppSettings,
 } from "../lib/brandThemes";
 import {
-  detectInstalledAgents,
   getDefaultWorkspaceDir,
   getGitDiff,
   getGitStatus,
-  getProvidersStatus,
   gitCommitDiff,
   gitListBranches,
   gitListWorktrees,
@@ -22,7 +20,7 @@ import {
   listSkills,
   listWorkspaceArtifacts,
   ompDetect,
-  probeLocalLlms,
+  scanProviders,
   readModelsYml,
   searchWorkspaceFiles,
   subscribeOmpEvents,
@@ -119,14 +117,9 @@ describe("Tauri IPC bridge browser-safe fallbacks", () => {
     expect(await listInstructionDocs("/tmp")).toEqual([]);
     expect(await listWorkspaceArtifacts("/tmp")).toEqual([]);
 
-    expect(await getProvidersStatus()).toMatchObject({
-      ompFound: false,
-      totalModels: 0,
-      providers: [],
-    });
-    expect(await probeLocalLlms()).toEqual([]);
-    expect(await detectInstalledAgents()).toEqual([]);
-    expect(await readModelsYml()).toEqual(["~/.omp/agent/models.yml", "providers:\n"]);
+    const setup = { ompPath: null, profile: null, extraEnv: {}, cwd: null };
+    expect(await scanProviders(setup)).toMatchObject({ engineFound: false, offered: [], models: [] });
+    expect(await readModelsYml(setup)).toEqual(["~/.omp/agent/models.yml", "providers: {}\n"]);
 
     // Event subscriptions return no-op cleanup functions without throwing
     const unsubOmp = await subscribeOmpEvents(() => {}, () => {}, () => {});

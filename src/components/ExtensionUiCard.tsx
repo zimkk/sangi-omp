@@ -7,6 +7,7 @@ import { agentTitle } from "../lib/localAgents";
 import { assignments } from "../lib/subagents";
 import { MarkdownView } from "./MarkdownView";
 import type { ExtensionUiRequest } from "../types/omp";
+import { LinkedText, useLinksInside } from "./WebLink";
 
 const CARD =
   "sangi-rise my-4 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-sm";
@@ -83,7 +84,7 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
               {agents.length > 1 ? "For all agents" : "Background"}
             </div>
             <p className="mt-1 max-h-40 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
-              {shared}
+              <LinkedText text={shared} />
             </p>
           </div>
         )}
@@ -96,7 +97,7 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
               )}
             </div>
             <p className="mt-1 max-h-40 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
-              {agent.task}
+              <LinkedText text={agent.task} />
             </p>
           </div>
         ))}
@@ -109,7 +110,7 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
         )}
         {message && (
           <p className="max-h-72 overflow-y-auto text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
-            {message}
+            <LinkedText text={message} />
           </p>
         )}
         {typeof request.raw.browserSite === "string" && (
@@ -124,7 +125,7 @@ function ApprovalCard({ request, submitting, onSubmit }: CardProps) {
           !message &&
           (tool ? (
             <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-body leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
-              {body}
+              <LinkedText text={body} />
             </pre>
           ) : (
             <div className="max-h-96 overflow-y-auto">
@@ -195,7 +196,7 @@ function QuestionsCard({ request, submitting, onSubmit }: CardProps) {
       <div className="space-y-4 p-4">
         {questions.map((q) => (
           <div key={q.id} className="space-y-1.5">
-            <div className="text-body font-medium text-[var(--text-primary)]">{q.question}</div>
+            <div className="text-body font-medium text-[var(--text-primary)]"><LinkedText text={q.question} /></div>
             {q.options.map((o) => {
               const active = (picked[q.id] ?? []).includes(o.label) && (q.multi || !custom[q.id]?.trim());
               return (
@@ -272,6 +273,8 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
     }
   };
 
+  const links = useLinksInside();
+
   // Kept as one object: a new one on each render would make React reset the form's answers
   const askInnerHtml = useMemo(
     () => (request.html ? { __html: prepareAskHtml(request.html) } : null),
@@ -302,7 +305,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
             <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--status-amber)]" />
           )}
           <span className="text-body font-medium whitespace-pre-wrap text-[var(--text-primary)]">
-            {request.title || (isQuestion ? "Sangi has a question" : "Confirm")}
+            <LinkedText text={request.title || (isQuestion ? "Sangi has a question" : "Confirm")} />
           </span>
         </div>
       </div>
@@ -310,7 +313,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
       <div className="space-y-3 p-4">
         {request.message && (
           <p className="whitespace-pre-wrap text-body leading-relaxed text-[var(--text-secondary)]">
-            {request.message}
+            <LinkedText text={request.message} />
           </p>
         )}
 
@@ -318,6 +321,7 @@ export function ExtensionUiCard({ request, onRespond }: ExtensionUiCardProps) {
           <form onSubmit={handleHtmlFormSubmit} className="space-y-3">
             <div
               className="sangi-prose rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-body [&_fieldset]:my-2 [&_fieldset]:rounded-md [&_fieldset]:border [&_fieldset]:border-[var(--border-subtle)] [&_fieldset]:p-2.5 [&_input[type=text]]:w-full [&_input[type=text]]:rounded [&_input[type=text]]:border [&_input[type=text]]:border-[var(--border-default)] [&_input[type=text]]:bg-[var(--bg-input)] [&_input[type=text]]:px-2.5 [&_input[type=text]]:py-1.5 [&_label]:flex [&_label]:items-center [&_label]:gap-2 [&_label]:py-1 [&_legend]:px-1 [&_legend]:text-xs [&_legend]:font-medium [&_select]:rounded [&_select]:border [&_select]:border-[var(--border-default)] [&_select]:bg-[var(--bg-input)] [&_select]:px-2 [&_select]:py-1 [&_textarea]:w-full [&_textarea]:rounded [&_textarea]:border [&_textarea]:border-[var(--border-default)] [&_textarea]:bg-[var(--bg-input)] [&_textarea]:p-2"
+              {...links}
               dangerouslySetInnerHTML={askInnerHtml}
             />
             <div className="flex items-center justify-end gap-2">

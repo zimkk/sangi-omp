@@ -189,13 +189,13 @@ export function BoardView() {
       <div className="flex items-center gap-3">
         <select aria-label="Filter board by project" value={selected?.path ?? ""}
           onChange={(e) => setProject(e.target.value)}
-          className="min-w-0 max-w-[65%] truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-body">
+          className="min-w-0 max-w-[60%] truncate rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-body">
           <option value="">All projects</option>
           {projects.map(({ path }) => (
             <option key={path} value={path}>{path}</option>
           ))}
         </select>
-        <span className="text-caption text-[var(--text-secondary)]">{tabs.length} open {tabs.length === 1 ? "session" : "sessions"}</span>
+        <span className="shrink-0 whitespace-nowrap text-caption text-[var(--text-secondary)]">{tabs.length} open {tabs.length === 1 ? "session" : "sessions"}</span>
       </div>
       {groups.map((group) => (
         <CompareTable key={group[0].group} tabs={group} onReview={setReviewing} />

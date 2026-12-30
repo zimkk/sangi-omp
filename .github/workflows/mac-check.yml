@@ -1,0 +1,143 @@
+name: Mac check
+
+# Builds the Mac app and opens it on both kinds of Mac. Publishes nothing and needs no secrets.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feature/**mac**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP: /Applications/Sangi-omp.app
+
+jobs:
+  app:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Apple Silicon
+            platform: macos-latest
+            arch: arm64
+          - label: Intel
+            platform: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: bun install --frozen-lockfile
+      - name: Build frontend assets for native tests
+        run: bun run build
+      - name: Run Rust unit tests
+        run: cargo test --lib --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+
+      - name: Open pages in the browser
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --test mac_browser --features browser-check
+
+      - name: Check the install script
+        run: sh scripts/test-install.sh
+
+      - name: Build the app and its disk image
+        run: bun run tauri build --bundles app,dmg
+
+      - name: Check signature, macOS version and processor
+        run: |
+          set -euo pipefail
+          built=src-tauri/target/release/bundle
+          dmg="$(ls "$PWD/$built"/dmg/*.dmg)"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach "$dmg" -mountpoint "$RUNNER_TEMP/dmg" -nobrowse -readonly -quiet
+          for app in "$built/macos/Sangi-omp.app" "$RUNNER_TEMP/dmg/Sangi-omp.app"; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            test -f "$app/Contents/_CodeSignature/CodeResources"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = 13.3
+            test "$(lipo -archs "$app/Contents/MacOS/sangi-omp")" = "${{ matrix.arch }}"
+          done
+
+      - name: Install it
+        run: |
+          ditto "$RUNNER_TEMP/dmg/Sangi-omp.app" "$APP"
+          hdiutil detach "$RUNNER_TEMP/dmg" -quiet || hdiutil detach "$RUNNER_TEMP/dmg" -force
+
+      - name: Open it and check that it runs
+        run: |
+          open "$APP"
+          sleep 20
+          screencapture -x "$RUNNER_TEMP/sangi.png" || true
+          ps -axo pid,ppid,command | grep -i -e sangi -e '[o]mp ' || true
+          # The page starts the worker, so this also shows that the interface loaded
+          pgrep -f "^$APP/Contents/MacOS/sangi-omp$" || { echo "Sangi does not run"; exit 1; }
+          pgrep -f -- "--sangi-workspace-host-v1" || { echo "The worker does not run"; exit 1; }
+
+      - name: Quit it and check that nothing is left
+        run: |
+          osascript -e 'with timeout of 30 seconds' -e 'tell application id "com.sangi.omp" to quit' -e 'end timeout'
+          # The app, its worker and an engine that had no work
+          ours="$APP/Contents/MacOS/|omp .*--mode rpc"
+          for _ in $(seq 20); do
+            pgrep -f "$ours" > /dev/null || exit 0
+            sleep 1
+          done
+          echo "Still running after Quit:"
+          pgrep -fl "$ours"
+          exit 1
+
+      - name: Update the installed copy with the install script
+        run: |
+          set -euo pipefail
+          # Answers as GitHub would, with the disk image built here
+          home="$RUNNER_TEMP/home"
+          mkdir -p "$home/.local/bin"
+          cat > "$home/.local/bin/curl" <<'SH'
+          #!/bin/sh
+          out=""
+          while [ $# -gt 0 ]; do
+            [ "$1" != -o ] || out="$2"
+            shift
+          done
+          if [ -n "$out" ]; then
+            cp "$DMG" "$out"
+          else
+            echo '"https://example.invalid/Sangi_aarch64.dmg" "https://example.invalid/Sangi_x64.dmg"'
+          fi
+          SH
+          chmod +x "$home/.local/bin/curl"
+          before="$(stat -f %i "$APP")"
+          HOME="$home" SANGI_OMP_UPDATE=1 SANGI_OMP_DEST="$APP" sh scripts/install.sh
+          test "$(stat -f %i "$APP")" != "$before"
+          codesign --verify --deep --strict "$APP"
+          test -z "$(find /Applications -maxdepth 1 -name '.Sangi-omp*')"
+
+      - name: Collect what the system logged
+        if: failure()
+        run: |
+          log show --last 15m --style compact --predicate 'process == "sangi-omp"' > "$RUNNER_TEMP/sangi.log" || true
+          cp ~/Library/Logs/DiagnosticReports/*angi* "$RUNNER_TEMP/" 2>/dev/null || true
+
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sangi-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/sangi.png
+            ${{ runner.temp }}/sangi.log
+            ${{ runner.temp }}/*.ips
+          if-no-files-found: warn

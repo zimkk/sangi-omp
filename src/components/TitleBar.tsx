@@ -22,6 +22,27 @@ import { UpdatePill } from "./Updates";
 import { isMacPlatform, shortcut } from "../lib/platform";
 import { formatTokens } from "../lib/format";
 
+/** Whether a Mac's window shows its three buttons, which it takes away in full screen. */
+function useMacButtons(): boolean {
+  const [shown, setShown] = React.useState(isMacPlatform);
+  React.useEffect(() => {
+    if (!isMacPlatform() || !isTauriRuntime()) return;
+    let disposed = false;
+    const win = getCurrentWindow();
+    const sync = async () => {
+      const full = await win.isFullscreen();
+      if (!disposed) setShown(!full);
+    };
+    void sync();
+    const listener = win.onResized(sync);
+    return () => {
+      disposed = true;
+      void listener.then(unlisten => unlisten());
+    };
+  }, []);
+  return shown;
+}
+
 function WindowControls() {
   const [maximized, setMaximized] = React.useState(false);
   const win = React.useMemo(() => getCurrentWindow(), []);
@@ -98,15 +119,20 @@ export function TitleBar() {
   const ctxTokens = sessionStats?.contextUsage?.tokens;
   const ctxWindow = sessionStats?.contextUsage?.contextWindow;
   const integrated = isTauriRuntime() && /^Win/i.test(navigator.platform);
+  const macWindow = isTauriRuntime() && isMacPlatform();
+  const macButtons = useMacButtons();
 
   return (
     <header
       data-tauri-drag-region
-      className={`relative flex h-10 shrink-0 select-none items-center bg-[var(--bg-rail)] ${integrated ? "windows-caption" : "pr-2.5"}`}
+      className={`relative flex ${
+        // The system's buttons keep their size whatever the zoom, so the bar does too
+        macWindow ? "h-[max(30px,calc(40px/var(--ui-zoom,1)))]" : "h-10"
+      } shrink-0 select-none items-center bg-[var(--bg-rail)] ${integrated ? "windows-caption" : "pr-2.5"}`}
     >
       {/* Left: macOS traffic lights clearance + Sidebar toggle + Integrated Branded Tabs */}
       <div
-        className={`flex min-w-0 flex-1 items-center gap-1 ${isMacPlatform() ? "pl-[calc(76px/var(--ui-zoom,1))]" : "pl-2"}`}
+        className={`flex min-w-0 flex-1 items-center gap-1 ${macButtons ? "pl-[calc(76px/var(--ui-zoom,1))]" : "pl-2"}`}
         data-tauri-drag-region
       >
         <button
@@ -125,7 +151,7 @@ export function TitleBar() {
         <div className="mx-1 h-3.5 w-[1px] shrink-0 bg-[var(--border-subtle)]" />
 
         {/* Keep the new-session control outside the scrolling strip. */}
-        <div className="caption-tabs flex min-w-0 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none]">
+        <div className="caption-tabs flex min-w-0 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
             const streaming = isAtWork(tab);
@@ -193,7 +219,7 @@ export function TitleBar() {
       </div>
 
       {/* Preserve a draggable area even when the tab list overflows. */}
-      {integrated && <div data-tauri-drag-region className="h-full w-16 shrink-0" />}
+      {(integrated || macWindow) && <div data-tauri-drag-region className="h-full w-6 shrink-0 md:w-16" />}
       <div className="caption-tools flex shrink-0 items-center gap-0.5 pl-2">
         {ctxPercent !== undefined && ctxPercent > 0 && (
           <button
@@ -225,7 +251,7 @@ export function TitleBar() {
           }`}
         >
           <Workflow className="h-[14px] w-[14px]" strokeWidth={1.65} />
-          <span className="hidden sm:inline">Orchestrations</span>
+          <span className="hidden lg:inline">Orchestrations</span>
           {tabs.some((t) => t.id !== activeTabId && sessionStage(t) === "needs_you") && (
             <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--status-amber)]" />
           )}

@@ -163,6 +163,8 @@ describe("a session's team", () => {
     expect(video(models)).toContain("You can watch videos");
     expect(video(models.slice(0, 2))).toContain("still frames of a video");
     expect(fromPreset(TEAM_PRESETS[0], "x", [models[2]], [], 0).model).toBe("");
+    const other = { provider: "zai", id: "glm-5" };
+    expect(fromPreset(TEAM_PRESETS[0], "x", [models[2], other], [], 0).model).toBe("zai/glm-5");
   });
   it("lets only agents that may edit start their own", () => {
     const [coder, qa] = teamFiles(team, { nested: true }).agents;

@@ -114,13 +114,13 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                     }}
                   >
                     <td
-                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-micro text-[var(--text-muted)]"
+                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-micro text-[var(--text-secondary)]"
                       style={{ backgroundColor: isDel ? "var(--diff-del-gutter)" : undefined }}
                     >
                       {line.oldLine ?? ""}
                     </td>
                     <td
-                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-micro text-[var(--text-muted)]"
+                      className="w-9 select-none border-r border-[var(--border-subtle)]/40 px-2 text-right text-micro text-[var(--text-secondary)]"
                       style={{ backgroundColor: isAdd ? "var(--diff-add-gutter)" : undefined }}
                     >
                       {line.newLine ?? ""}
@@ -175,7 +175,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                 return (
                   <tr key={idx}>
                     <td
-                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-micro text-[var(--text-muted)]"
+                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-micro text-[var(--text-secondary)]"
                       style={{ backgroundColor: isDel ? "var(--diff-del-gutter)" : undefined }}
                     >
                       {row.left?.oldLine ?? ""}
@@ -190,7 +190,7 @@ export function DiffView({ diff, maxHeight = "360px", showModeToggle = true }: D
                       {row.left?.text ?? ""}
                     </td>
                     <td
-                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-micro text-[var(--text-muted)]"
+                      className="w-8 select-none border-r border-[var(--border-subtle)]/40 px-1.5 text-right text-micro text-[var(--text-secondary)]"
                       style={{ backgroundColor: isAdd ? "var(--diff-add-gutter)" : undefined }}
                     >
                       {row.right?.newLine ?? ""}

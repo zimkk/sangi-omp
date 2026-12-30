@@ -144,9 +144,11 @@ export function fromPreset(
   const offered = models.filter((m) => m.provider === provider);
   // Antigravity has other makers' models too, which its video checks do not need
   const listed = offered.find((m) => m.id.startsWith("gemini")) ?? offered.at(0);
+  // Someone with other providers only gets the model that omp ranks first of those
+  const best = [...rows.slice(recentCount), ...models].find((m) => m.provider !== "antigravity-cli");
   const model =
     (provider && provider !== "antigravity-cli" && preferredModelForProvider(provider, rows, recentCount)) ||
-    (listed ? modelSelector(listed) : "");
+    (listed ? modelSelector(listed) : best ? modelSelector(best) : "");
   return { ...rest, id, model, thinking: "", instructions: instructionsOf({ ...rest, model }) };
 }
 

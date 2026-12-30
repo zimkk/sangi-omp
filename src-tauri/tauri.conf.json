@@ -21,7 +21,9 @@
         "dragDropEnabled": false,
         "backgroundColor": "#212120",
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 18 },
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

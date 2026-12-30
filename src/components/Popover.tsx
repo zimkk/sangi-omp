@@ -1,17 +1,25 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useCover } from "../lib/covers";
+import { isImeKey } from "../lib/input";
 
 const TITLE_BAR = 48;
 const EDGE = 16;
 const SIDE = 8;
+const GAP = 8;
+const LEAST = 140;
+
+/** The open menus, which are drawn elsewhere, each with the box it belongs to. */
+const menus = new Map<HTMLElement, HTMLElement>();
+
+/** Whether `target` is in `el` or in a menu that belongs to it. */
+export const holds = (el: HTMLElement | null, target: Node) =>
+  !!el && (el.contains(target) || [...menus].some(([menu, box]) => menu.contains(target) && el.contains(box)));
 
 /** What the part of the window that `el` is in leaves it from left to right. */
 function column(el: HTMLElement): { left: number; right: number } {
   for (let up = el.parentElement; up; up = up.parentElement) {
-    if (getComputedStyle(up).overflowX === "visible") continue;
-    // Focus moving into a menu that sticks out has scrolled it sideways
-    up.scrollLeft = 0;
-    return up.getBoundingClientRect();
+    if (getComputedStyle(up).overflowX !== "visible") return up.getBoundingClientRect();
   }
   return { left: 0, right: window.innerWidth };
 }
@@ -27,10 +35,10 @@ export function useDismiss(
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) close.current(false);
+      if (!holds(ref.current, e.target as Node)) close.current(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || isImeKey(e)) return;
       // Esc closes the menu; it must not also stop the running turn
       e.preventDefault();
       close.current(true);
@@ -47,71 +55,147 @@ export function useDismiss(
   }, [open, ref]);
 }
 
-/**
- * A button's menu, which must be in a `relative` box with it. Opens on the side with room and
- * never grows past the window or the column it is in. Arrow keys move through its buttons unless `ownKeys` is set.
- */
-export function PopoverPanel({
-  align = "left",
-  ownKeys = false,
-  className,
-  children,
-}: {
+interface PanelProps {
   align?: "left" | "right";
   ownKeys?: boolean;
   className: string;
   children: React.ReactNode;
-}) {
+}
+
+/**
+ * The menu of the box it is put in, such as one around a button. Drawn over the whole window, as
+ * the terminal and other panels would cut it off. Opens on the side with room and never grows past
+ * the window or the column it is in. Arrow keys move through its buttons unless `ownKeys` is set.
+ */
+export function PopoverPanel(props: PanelProps) {
+  const mark = useRef<HTMLSpanElement>(null);
+  const [box, setBox] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setBox(mark.current?.parentElement ?? null), []);
+  return (
+    <>
+      <span ref={mark} hidden />
+      {box && createPortal(<Panel box={box} {...props} />, document.body)}
+    </>
+  );
+}
+
+const frameOf = (box: HTMLElement) => {
+  const { left, top, width, height } = box.getBoundingClientRect();
+  const side = column(box);
+  return { left, top, width, height, from: side.left, to: side.right, tall: window.innerHeight };
+};
+
+function Panel({ box, align = "left", ownKeys = false, className, children }: PanelProps & { box: HTMLElement }) {
+  const [frame, setFrame] = useState(() => ({ ...frameOf(box), content: 0 }));
   const ref = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState({ above: true, max: 480, shift: 0, wide: undefined as number | undefined });
+  const [place, setPlace] = useState({ above: true, max: 480, shift: 0, back: 0, wide: undefined as number | undefined });
   useCover(ref);
 
   useLayoutEffect(() => {
     const panel = ref.current;
-    if (!panel?.parentElement) return;
-    const side = column(panel);
-    const box = panel.parentElement.getBoundingClientRect();
-    const over = box.top - TITLE_BAR;
-    const under = window.innerHeight - box.bottom - EDGE;
-    const above = panel.scrollHeight <= over || over >= under;
-    const wide = side.right - side.left - 2 * SIDE;
+    if (!panel) return;
+    const over = frame.top - TITLE_BAR;
+    const under = frame.tall - frame.top - frame.height - EDGE;
+    const above = frame.content <= over || over >= under;
+    const wide = frame.to - frame.from - 2 * SIDE;
     const width = Math.min(panel.offsetWidth, wide);
-    const left = align === "left" ? box.left : box.right - width;
-    const shift = Math.max(side.left + SIDE, Math.min(left, side.right - SIDE - width)) - left;
-    setPlace({ above, max: Math.max(140, above ? over : under), shift, wide });
-    if (!ownKeys) {
+    const left = align === "left" ? frame.left : frame.left + frame.width - width;
+    const shift = Math.max(frame.from + SIDE, Math.min(left, frame.to - SIDE - width)) - left;
+    const room = above ? over : under;
+    const max = Math.max(LEAST, room);
+    // Where not even that fits it covers a part of its box
+    setPlace({ above, max, shift, back: Math.max(0, Math.min(frame.content, max) - room), wide });
+  }, [align, frame]);
+
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (!panel) return;
+    menus.set(panel, box);
+    // Its box moves with the window, the panels around it, and what is typed next to it
+    let next = 0;
+    const follow = () => {
+      const seen = frameOf(box);
+      setFrame((was) => {
+        // The longest it has been, so that it does not change sides while its choices are filtered
+        const now = { ...seen, content: Math.max(was.content, panel.scrollHeight) };
+        return (Object.keys(now) as (keyof typeof now)[]).every((k) => was[k] === now[k]) ? was : now;
+      });
+      next = requestAnimationFrame(follow);
+    };
+    follow();
+    return () => {
+      cancelAnimationFrame(next);
+      menus.delete(panel);
+    };
+  }, [box]);
+
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (panel && !ownKeys) {
       const start =
-        panel.querySelector<HTMLElement>("input") ??
+        panel.querySelector<HTMLElement>('input:not([type="checkbox"])') ??
         panel.querySelector<HTMLElement>('[aria-checked="true"]') ??
         items(panel)[0];
       start?.focus({ preventScroll: true });
     }
-  }, [align, ownKeys]);
+  }, [ownKeys]);
+
+  // The choice it starts with, which can be far down
+  useLayoutEffect(() => {
+    if (!ownKeys) ref.current?.querySelector(":focus")?.scrollIntoView({ block: "nearest" });
+  }, [ownKeys, place.max]);
 
   return (
     <div
-      ref={ref}
-      style={
-        {
-          boxShadow: "var(--shadow-popover)",
-          maxHeight: place.max,
-          maxWidth: place.wide,
-          [align === "left" ? "marginLeft" : "marginRight"]: align === "left" ? place.shift : -place.shift,
-          "--popover-max": `${place.max}px`,
-        } as React.CSSProperties
-      }
-      onKeyDown={(e) => {
-        if (ownKeys || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
-        e.preventDefault();
-        const all = items(e.currentTarget);
-        const at = all.indexOf(document.activeElement as HTMLElement);
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        all[(at + step + all.length) % all.length]?.focus();
-      }}
-      className={`sangi-pop absolute z-30 overflow-x-hidden overflow-y-auto rounded-2xl bg-[var(--bg-elevated)] ${
-        place.above ? "bottom-full mb-2 origin-bottom" : "top-full mt-2 origin-top"
-      } ${align === "left" ? "left-0" : "right-0"} ${className}`}
+      className="pointer-events-none fixed z-40"
+      // Nothing while its box is hidden, which then has no size
+      hidden={!frame.width && !frame.height}
+      style={{ left: frame.left, top: frame.top, width: frame.width, height: frame.height }}
     >
+      <div
+        ref={ref}
+        style={
+          {
+            boxShadow: "var(--shadow-popover)",
+            maxHeight: place.max,
+            maxWidth: place.wide,
+            [place.above ? "marginBottom" : "marginTop"]: GAP - place.back,
+          [align === "left" ? "marginLeft" : "marginRight"]: align === "left" ? place.shift : -place.shift,
+            "--popover-max": `${place.max}px`,
+          } as React.CSSProperties
+        }
+        onKeyDown={(e) => {
+          if (e.key === "Tab" && !isImeKey(e)) {
+            // Out of the menu the way goes on from its button, not from the end of the page
+            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input")].filter(
+              (el) => el.tabIndex >= 0 && !el.matches(":disabled")
+            );
+            if (document.activeElement !== (e.shiftKey ? all[0] : all[all.length - 1])) return;
+            if (e.shiftKey) e.preventDefault();
+            box.querySelector("button")?.focus();
+            return;
+          }
+          if (ownKeys || isImeKey(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+          e.preventDefault();
+          const all = items(e.currentTarget);
+          const at = all.indexOf(document.activeElement as HTMLElement);
+          const step = e.key === "ArrowDown" ? 1 : -1;
+          all[(at + step + all.length) % all.length]?.focus();
+        }}
+        className={`sangi-pop pointer-events-auto absolute overflow-x-hidden overflow-y-auto rounded-2xl has-data-menu-end:scroll-pb-22 bg-[var(--bg-elevated)] ${
+          place.above ? "bottom-full origin-bottom" : "top-full origin-top"
+        } ${align === "left" ? "left-0" : "right-0"} ${className}`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** The end of a menu that stays in view however long the rest of it is. Needs a menu with `p-1`. */
+export function MenuFooter({ children }: { children: React.ReactNode }) {
+  return (
+    <div data-menu-end className="sticky bottom-0 -mx-1 mt-1 -mb-1 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 shadow-[0_4px_0_var(--bg-elevated)]">
       {children}
     </div>
   );
@@ -121,7 +205,7 @@ function items(panel: HTMLElement): HTMLElement[] {
   return [...panel.querySelectorAll<HTMLElement>("[data-item]:not(:disabled)")];
 }
 
-/** One choice in a menu. */
+/** One choice in a menu. WebKit gives a button the focus on a click only when it has a tabIndex. */
 export function MenuItem({
   icon: Icon,
   label,
@@ -142,6 +226,7 @@ export function MenuItem({
   return (
     <button
       type="button"
+      tabIndex={0}
       data-item
       role={checked === undefined ? "menuitem" : "menuitemradio"}
       aria-checked={checked}

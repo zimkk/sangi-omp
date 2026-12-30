@@ -1,7 +1,7 @@
 //! Update checks and installs for the engine (the omp CLI) and for Sangi itself.
 
 use crate::omp::{
-    augmented_path, detect_omp, emit_install_log, resolve_omp_binary, run_logged, OmpDetectResult,
+    detect_omp, emit_install_log, resolve_omp_binary, run_logged, OmpDetectResult,
 };
 use serde::Serialize;
 use std::process::Stdio;
@@ -57,11 +57,12 @@ fn hide_console(cmd: &mut Command) {
 }
 
 pub async fn check_omp_update(custom_path: Option<String>) -> Result<OmpUpdateCheck, String> {
+    crate::user_env::ready().await;
     let binary =
         resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "Sangi's engine is not installed".to_string())?;
     let mut cmd = Command::new(&binary);
+    crate::user_env::apply(&mut cmd);
     cmd.args(["update", "--check"])
-        .env("PATH", augmented_path())
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -85,6 +86,7 @@ pub async fn update_omp(
     app: AppHandle,
     custom_path: Option<String>,
 ) -> Result<OmpDetectResult, String> {
+    crate::user_env::ready().await;
     let binary =
         resolve_omp_binary(custom_path.as_deref()).ok_or_else(|| "Sangi's engine is not installed".to_string())?;
     let mut cmd = Command::new(&binary);
@@ -109,10 +111,43 @@ fn windows_installer_kind(
     }
 }
 
+/// The .app folder a macOS executable is in.
+#[cfg(any(target_os = "macos", test))]
+fn mac_bundle(exe: &std::path::Path) -> Option<&std::path::Path> {
+    exe.ancestors().find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
+}
+
+/// macOS runs an app opened straight from a download from a copy of its own, made for that once.
+#[cfg(any(target_os = "macos", test))]
+fn is_translocated(exe: &std::path::Path) -> bool {
+    exe.components().any(|part| part.as_os_str() == "AppTranslocation")
+}
+
+/// Whether this copy of Sangi is one whose path is gone later: such a copy, or the one on the
+/// disk image. An app on an external drive stays, so /Volumes alone says nothing.
+#[cfg(target_os = "macos")]
+pub fn is_passing_copy(exe: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let read_only = std::ffi::CString::new(exe.as_os_str().as_bytes()).is_ok_and(|path| {
+        // SAFETY: the path ends with a zero, and the struct is only read when it was filled in.
+        unsafe {
+            let mut info: libc::statfs = std::mem::zeroed();
+            libc::statfs(path.as_ptr(), &mut info) == 0
+                && info.f_flags & libc::MNT_RDONLY as u32 != 0
+        }
+    });
+    read_only || is_translocated(exe)
+}
+
 /// Downloads the latest Sangi release and installs it with the install script that
 /// ships in this repository.
 pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
+    #[cfg(any(windows, target_os = "macos"))]
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    if is_passing_copy(&exe) {
+        return Err("Move Sangi to your Applications folder, open it from there, then update.".to_string());
+    }
     let dir = std::env::temp_dir().join(format!("sangi-omp-update-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -133,22 +168,18 @@ pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
         let script = dir.join("install.sh");
         std::fs::write(&script, INSTALL_SCRIPT).map_err(|e| e.to_string())?;
         let mut cmd = Command::new("sh");
-        cmd.arg(&script);
-        if cfg!(target_os = "macos") {
-            if !exe.starts_with("/Applications/Sangi-omp.app") {
-                return Err(
-                    "Sangi is not running from the Applications folder. Download the new version from the release page."
-                        .to_string(),
-                );
-            }
-        } else {
-            // Only an AppImage can replace itself; a .deb belongs to the package manager
-            let image = std::env::var_os("APPIMAGE").ok_or_else(|| {
-                "This copy was installed as a package. Download the new .deb or .rpm from the release page."
-                    .to_string()
-            })?;
-            cmd.env("SANGI_OMP_DEST", image);
-        }
+        #[cfg(target_os = "macos")]
+        let installed = mac_bundle(&exe).ok_or_else(|| {
+            "Sangi is not running as an app. Download the new version from the release page."
+                .to_string()
+        })?;
+        // Only an AppImage can replace itself; a .deb belongs to the package manager
+        #[cfg(not(target_os = "macos"))]
+        let installed = std::env::var_os("APPIMAGE").ok_or_else(|| {
+            "This copy was installed as a package. Download the new .deb or .rpm from the release page."
+                .to_string()
+        })?;
+        cmd.arg(&script).env("SANGI_OMP_UPDATE", "1").env("SANGI_OMP_DEST", installed);
         cmd
     };
 
@@ -160,11 +191,14 @@ pub async fn update_app(app: AppHandle) -> Result<AppUpdateResult, String> {
     })
 }
 
+pub fn is_web_link(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Opens a web page in the user's browser.
 pub fn open_external(url: &str) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://"))
-        || url.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    if !is_web_link(url) {
         return Err("Only web links can be opened".to_string());
     }
     let mut cmd = if cfg!(windows) {
@@ -176,6 +210,7 @@ pub fn open_external(url: &str) -> Result<(), String> {
     } else {
         std::process::Command::new("xdg-open")
     };
+    crate::browsers::outside(&mut cmd);
     cmd.arg(url)
         .spawn()
         .map(|_| ())
@@ -225,6 +260,22 @@ mod tests {
             "msi"
         );
         assert_eq!(windows_installer_kind(Path::new("/x/a.exe"), None), "msi");
+    }
+
+    #[test]
+    fn a_mac_app_is_updated_where_it_is() {
+        let bundle = |exe: &'static str| mac_bundle(Path::new(exe));
+        assert_eq!(
+            bundle("/Users/me/Applications/Sangi-omp.app/Contents/MacOS/sangi-omp"),
+            Some(Path::new("/Users/me/Applications/Sangi-omp.app"))
+        );
+        assert_eq!(bundle("/Users/me/sangi-omp/target/debug/sangi-omp"), None);
+        assert!(is_translocated(Path::new(
+            "/private/var/folders/x/T/AppTranslocation/1-2/d/Sangi-omp.app/Contents/MacOS/sangi-omp"
+        )));
+        assert!(!is_translocated(Path::new(
+            "/Volumes/Work/Sangi-omp.app/Contents/MacOS/sangi-omp"
+        )));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { PopoverPanel, useDismiss } from "./Popover";
+import { PopoverPanel, holds, useDismiss } from "./Popover";
 import type { Subagent } from "../types/omp";
 import { visibleAgents, MAX_INLINE } from "../lib/agentStrip";
 import { Square } from "lucide-react";
 import { agentTitle } from "../lib/localAgents";
+import { isImeKey } from "../lib/input";
 import { useApp } from "../store/useAppStore";
 import { agentsBlocked } from "../lib/orchestration";
 import { agentLine, isRunning } from "../lib/subagents";
@@ -83,9 +84,10 @@ function MoreAgents({ agents, now, onOpen }: {
   const matches = open ? agents.filter(a => agentTitle(a).toLowerCase().includes(filter)) : [];
   return (
     <div ref={root} className="relative shrink-0" onBlur={e => {
-      if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      // No target is no other place: WebKit gives none for a click on a button
+      if (e.relatedTarget && !holds(e.currentTarget, e.relatedTarget)) setOpen(false);
     }}>
-      <button type="button" ref={trigger} aria-expanded={open}
+      <button type="button" tabIndex={0} ref={trigger} aria-expanded={open}
         className={moreChip + " hover:bg-[var(--bg-surface-hover)]"}
         onClick={() => { setQuery(""); setOpen(!open); }}>
         +{agents.length} more
@@ -96,16 +98,16 @@ function MoreAgents({ agents, now, onOpen }: {
             <input type="search" aria-label="Find agent" placeholder="Find agent" value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={e => {
-                if (e.key === "Enter" && matches.length && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && matches.length && !isImeKey(e)) {
                   e.preventDefault();
                   onOpen(matches[0].id);
                 }
               }}
-              className="mb-1 w-full rounded-lg bg-[var(--bg-input)] px-3 py-2 text-body" />
+              className="mb-1 w-full appearance-none rounded-lg bg-[var(--bg-input)] px-3 py-2 text-body" />
           )}
           <div role="group" aria-label="More agents" className="max-h-64 overflow-y-auto">
             {matches.map(agent => (
-              <button data-item key={agent.id} type="button" onClick={() => onOpen(agent.id)}
+              <button data-item key={agent.id} type="button" tabIndex={0} onClick={() => onOpen(agent.id)}
                 title={agentTitle(agent) + " · " + agentLine(agent, now)}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-body hover:bg-[var(--bg-surface-hover)]">
                 <StatusCube color={agentColor(agent)} pulse={isRunning(agent)} />

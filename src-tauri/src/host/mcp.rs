@@ -59,6 +59,16 @@ impl Bridge {
     }
 }
 
+/// The copy of Sangi in an Applications folder, for when the one that runs is not there to stay.
+#[cfg(any(target_os = "macos", test))]
+fn installed_mac_app(home: Option<PathBuf>, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    [Some(PathBuf::from("/")), home]
+        .into_iter()
+        .flatten()
+        .map(|root| root.join("Applications/Sangi-omp.app/Contents/MacOS/sangi-omp"))
+        .find(|exe| exists(exe))
+}
+
 #[tauri::command]
 pub fn mcp_setup(app: tauri::AppHandle) -> Reply {
     let mut exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -70,6 +80,11 @@ pub fn mcp_setup(app: tauri::AppHandle) -> Reply {
         {
             exe = image;
         }
+    }
+    #[cfg(target_os = "macos")]
+    if crate::updates::is_passing_copy(&exe) {
+        exe = installed_mac_app(dirs::home_dir(), Path::is_file)
+            .ok_or("Move Sangi to your Applications folder and open it from there. Then copy the setup for your client.")?;
     }
     let installed = |subdir: &str, name: &str| {
         dirs::home_dir()
@@ -381,6 +396,18 @@ mod tests {
         assert!(bridge.claim(0).is_err());
         events.memory.lock().unwrap().detached = true;
         assert!(bridge.call(&events, json!({})).await.is_err());
+    }
+
+    #[test]
+    fn clients_get_the_mac_app_that_stays() {
+        let app = "Applications/Sangi-omp.app/Contents/MacOS/sangi-omp";
+        let (shared, own) = (Path::new("/").join(app), Path::new("/Users/me").join(app));
+        let find = |there: &[&PathBuf]| {
+            installed_mac_app(Some("/Users/me".into()), |exe| there.iter().any(|p| *p == exe))
+        };
+        assert_eq!(find(&[&shared, &own]), Some(shared.clone()));
+        assert_eq!(find(&[&own]), Some(own.clone()));
+        assert_eq!(find(&[]), None);
     }
 
     #[tokio::test]

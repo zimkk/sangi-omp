@@ -3,7 +3,7 @@ import { isTauriRuntime } from "../lib/tauri";
 import React, { useRef, useState } from "react";
 import {
   Bot, ChartNoAxesColumn, ChevronDown, ChevronsUpDown, Command, Ellipsis,
-  FileCode, FolderOpen, GitPullRequest, KeyRound, ListChecks, Moon,
+  FileCode, FolderOpen, GitPullRequest, Info, KeyRound, ListChecks, Moon,
   PanelsTopLeft, Power, RotateCw, Settings, SquarePen, Sun, UserRound, Workflow, Blocks,
 } from "lucide-react";
 import { useApp, type InspectorTab } from "../store/useAppStore";
@@ -12,7 +12,7 @@ import { shortcut } from "../lib/platform";
 import { ThreadList } from "./ThreadList";
 import { UpdateNotice } from "./Updates";
 import { Avatar } from "./ProfileDialog";
-import { MenuItem, PopoverPanel, useDismiss } from "./Popover";
+import { MenuItem, PopoverPanel, holds, useDismiss } from "./Popover";
 
 const row = "flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-body font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] aria-pressed:bg-[var(--bg-surface-active)] aria-pressed:text-[var(--text-primary)]";
 const icon = "size-4 shrink-0";
@@ -31,9 +31,11 @@ function SidebarMenu({ label, trigger, children }: {
   });
   return (
     <div ref={box} className="relative" onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      // No target is no other place: WebKit gives none for a click on a button
+      const to = event.relatedTarget;
+      if (to && !holds(event.currentTarget, to)) setOpen(false);
     }}>
-      <button type="button" ref={button} aria-label={label} aria-haspopup="menu" aria-expanded={open}
+      <button type="button" tabIndex={0} ref={button} aria-label={label} aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
@@ -117,6 +119,7 @@ export function Sidebar({ name, editProfile }: { name: string; editProfile: () =
           <MenuItem label="Accounts & models" icon={KeyRound} onSelect={() => openSettings("accounts")} />
           <MenuItem label={theme === "dark" ? "Light mode" : "Dark mode"} icon={theme === "dark" ? Sun : Moon} onSelect={toggleTheme} />
           <MenuItem label="Settings" icon={Settings} onSelect={() => openSettings("general")} />
+          <MenuItem label="About Sangi" icon={Info} onSelect={() => openSettings("about")} />
           {isTauriRuntime() && <>
             <MenuItem label="Restart Sangi" icon={RotateCw} onSelect={() => void leaveWorkspace(true).catch(e => window.alert(String(e)))} />
             <MenuItem label="Stop all and quit" icon={Power} onSelect={() => void leaveWorkspace(false, true).catch(e => window.alert(String(e)))} />

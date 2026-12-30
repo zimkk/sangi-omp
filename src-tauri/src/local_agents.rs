@@ -1,7 +1,7 @@
 //! Agents that run in a provider's own program (`agy`, `claude`, `codex`) instead of omp.
 //! The program is started as it is and uses its own sign-in, which is never read here. The
 //! frontend speaks each program's protocol; this side only moves lines back and forth.
-use crate::omp::augmented_path;
+use crate::user_env;
 use crate::providers::find_cli_on_path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,8 +16,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
-/// Long enough for a slow network, short enough not to look stuck.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a program that was asked to end may take to clean up.
+#[cfg(unix)]
+const CLEANUP_WAIT: Duration = Duration::from_secs(3);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -46,22 +47,6 @@ impl Program {
             Program::Codex => &[".local/bin", ".codex/bin"],
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ProgramModel {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProgramStatus {
-    pub kind: Program,
-    pub installed: bool,
-    pub signed_in: bool,
-    /// Only `agy` can list them without starting a session.
-    pub models: Vec<ProgramModel>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -123,18 +108,10 @@ pub fn find_program(kind: Program) -> Option<PathBuf> {
     usual
 }
 
-/// The programs installed here. Quick, unlike asking each whether it is signed in.
-pub fn installed() -> Vec<Program> {
-    crate::omp::login_path();
-    [Program::Agy, Program::Claude, Program::Codex]
-        .into_iter()
-        .filter(|kind| find_program(*kind).is_some())
-        .collect()
-}
-
 fn command(binary: &Path) -> Command {
     let mut cmd = Command::new(binary);
-    cmd.env("PATH", augmented_path()).kill_on_drop(true);
+    user_env::apply(&mut cmd);
+    cmd.kill_on_drop(true);
     // The app was started from a Claude Code terminal, which marks everything it starts. Without
     // that mark these are the user's own settings, such as the way to sign in.
     if std::env::var_os("CLAUDECODE").is_some() {
@@ -153,11 +130,17 @@ fn command(binary: &Path) -> Command {
     cmd
 }
 
-/// Everything a process has started, from a list of "pid parent" lines.
+/// The background program that all sessions of omp share, also those outside Sangi. Up to version
+/// 19.5 it is listed under the engine that happened to start it.
+#[cfg(any(unix, test))]
+const SHARED: &str = "__omp_worker_daemon";
+
+/// Everything a process has started, from a list of "pid parent command" lines.
 #[cfg(any(unix, test))]
 fn descendants(listing: &str, root: u32) -> Vec<u32> {
     let pairs: Vec<(u32, u32)> = listing
         .lines()
+        .filter(|line| !line.contains(SHARED))
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
@@ -176,65 +159,54 @@ fn descendants(listing: &str, root: u32) -> Vec<u32> {
     found.split_off(1)
 }
 
-/// Ends a program together with the commands it is running.
-async fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    let mut cmd = Command::new("taskkill");
-    #[cfg(windows)]
-    cmd.args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(CREATE_NO_WINDOW);
-    #[cfg(unix)]
-    let mut cmd = Command::new("kill");
-    #[cfg(unix)]
-    {
-        cmd.args(["-KILL", "--", &format!("-{pid}")]);
-        // Commands can have a group of their own, which the one of the program does not reach
-        let list = Command::new("ps")
-            .args(["-A", "-o", "pid=,ppid="])
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(2), list).await {
-            for child in descendants(&String::from_utf8_lossy(&out.stdout), pid) {
-                cmd.args([child.to_string(), format!("-{child}")]);
-            }
+/// Everything a program has started and that still runs under it.
+#[cfg(unix)]
+async fn started_by(pid: u32) -> Vec<u32> {
+    let list = Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "args="])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(Duration::from_secs(2), list).await {
+        Ok(Ok(out)) => descendants(&String::from_utf8_lossy(&out.stdout), pid),
+        _ => Vec::new(),
+    }
+}
+
+/// Commands can have a group of their own, which the one of the program does not reach.
+#[cfg(unix)]
+fn kill_groups(pids: &[u32]) {
+    for pid in pids.iter().map(|pid| *pid as libc::pid_t).filter(|pid| *pid > 1) {
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+            libc::kill(pid, libc::SIGKILL);
         }
     }
-    let run = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    let _ = tokio::time::timeout(Duration::from_secs(5), run).await;
 }
 
-fn parse_models(listing: &str) -> Vec<ProgramModel> {
-    listing
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .map(|(id, name)| ProgramModel { id: id.trim().into(), name: name.trim().into() })
-        .filter(|m| !m.id.is_empty())
-        .collect()
+/// Ends a program together with the commands it is running.
+#[cfg(unix)]
+async fn kill_tree(pid: u32) {
+    let mut all = started_by(pid).await;
+    all.insert(0, pid);
+    kill_groups(&all);
 }
 
-/// Whether a program is installed and signed in, as it says itself.
-pub async fn status(kind: Program) -> ProgramStatus {
-    let Some(path) = find_program(kind) else {
-        return ProgramStatus { kind, installed: false, signed_in: false, models: Vec::new() };
-    };
-    let args: &[&str] = match kind {
-        Program::Agy => &["models"],
-        Program::Claude => &["auth", "status"],
-        Program::Codex => &["login", "status"],
-    };
-    let run = command(&path).args(args).stdin(Stdio::null()).output();
-    let output = tokio::time::timeout(PROBE_TIMEOUT, run).await.ok().and_then(Result::ok);
-    let ok = output.as_ref().is_some_and(|o| o.status.success());
-    let models = match (&output, kind) {
-        (Some(o), Program::Agy) => parse_models(&String::from_utf8_lossy(&o.stdout)),
-        _ => Vec::new(),
-    };
-    ProgramStatus {
-        kind,
-        installed: true,
-        signed_in: ok && (kind != Program::Agy || !models.is_empty()),
-        models,
-    }
+/// Ends a program together with the commands it is running.
+#[cfg(windows)]
+async fn kill_tree(pid: u32) {
+    crate::end_tree::end_trees([pid]);
+}
+
+/// The same for a program that cleans up when it is asked to end, for which it gets a moment.
+#[cfg(unix)]
+pub(crate) async fn end_tree(child: &Mutex<Child>, pid: u32) {
+    // Whatever outlives the program is no longer listed under it afterwards
+    let started = started_by(pid).await;
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    let _ = tokio::time::timeout(CLEANUP_WAIT, async { child.lock().await.wait().await }).await;
+    kill_groups(&started);
+    kill_tree(pid).await;
 }
 
 fn pair(flag: &str, value: &str) -> [String; 2] {
@@ -490,14 +462,9 @@ mod tests {
         let mut found = descendants(listing, 10);
         found.sort_unstable();
         assert_eq!(found, [11, 12, 13]);
+        let shared = "11 10 /bin/omp __omp_worker_daemon\n12 11 node server.js\n13 10 sh -c x\n";
+        assert_eq!(descendants(shared, 10), [13]);
         assert!(descendants("", 10).is_empty());
-    }
-
-    #[test]
-    fn reads_the_model_list() {
-        let models = parse_models("Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\r\n\n");
-        assert_eq!(models.len(), 1);
-        assert_eq!((models[0].id.as_str(), models[0].name.as_str()), ("gemini-4-neon-high", "Gemini Neon (High)"));
     }
 
     #[tokio::test]
@@ -507,11 +474,11 @@ mod tests {
         // One script starts another, which leaves a second file behind unless it is stopped too
         #[cfg(windows)]
         let (file, outer, inner) =
-            ("outer.cmd", "@cmd /c .\\inner.cmd\r\n", "@echo x> began\r\n@ping -n 4 127.0.0.1 >nul\r\n@echo x> ended\r\n");
+            ("outer.cmd", "@cmd /c .\\inner.cmd\r\n", "@echo x> began\r\n@ping -n 9 127.0.0.1 >nul\r\n@echo x> ended\r\n");
         #[cfg(windows)]
         std::fs::write(dir.join("inner.cmd"), inner).unwrap();
         #[cfg(unix)]
-        let (file, outer) = ("outer.sh", "set -m\nsh -c 'echo x > began; sleep 3; echo x > ended' &\nwait\n");
+        let (file, outer) = ("outer.sh", "set -m\nsh -c 'echo x > began; sleep 8; echo x > ended' &\nwait\n");
         std::fs::write(dir.join(file), outer).unwrap();
         #[cfg(windows)]
         let mut cmd = command(&dir.join(file));
@@ -529,7 +496,7 @@ mod tests {
         assert!(dir.join("began").exists());
         kill_tree(child.id().unwrap()).await;
         child.wait().await.unwrap();
-        tokio::time::sleep(Duration::from_secs(4)).await;
+        tokio::time::sleep(Duration::from_secs(9)).await;
         assert!(!dir.join("ended").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }

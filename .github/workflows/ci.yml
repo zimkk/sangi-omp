@@ -52,5 +52,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/test-windows-update.ps1
+      - name: Check the install script
+        if: runner.os != 'Windows'
+        run: sh scripts/test-install.sh
       - name: Run Rust unit tests
         run: cargo test --lib --locked --manifest-path src-tauri/Cargo.toml -- --test-threads=1

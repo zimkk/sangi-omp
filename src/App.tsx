@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { AppProvider, useApp } from "./store/useAppStore";
+import { LinkMenu } from "./components/LinkMenu";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { MessageStream } from "./components/MessageStream";
@@ -20,6 +21,8 @@ import { VoxelWatermark } from "./components/SangiLogo";
 import { PROFILE_KEY, readProfile } from "./lib/profile";
 import { ProfileDialog } from "./components/ProfileDialog";
 import { OmpSetupGate } from "./components/OmpSetupGate";
+import { ProjectFolderGate } from "./components/ProjectFolderGate";
+import { isMod } from "./lib/input";
 
 function WorkspaceShell() {
   const {
@@ -58,7 +61,7 @@ function WorkspaceShell() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
+      if (isMod(e) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void startFreshSession();
       }
@@ -70,6 +73,7 @@ function WorkspaceShell() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-rail)] text-[var(--text-primary)]">
       <TitleBar />
+      <LinkMenu />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
@@ -87,7 +91,7 @@ function WorkspaceShell() {
                 <AgentChat key={`${activeTab.id}/${agent.id}`} tab={activeTab} agent={agent} />
               ) : mainView === "chat" ? (
                 <div
-                  className={`relative flex min-h-0 flex-1 flex-col ${started ? "" : "justify-center pb-[8vh]"}`}
+                  className={`relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto ${started ? "" : "justify-center-safe pb-[8vh]"}`}
                 >
                   {!started && (
                     <VoxelWatermark
@@ -135,6 +139,7 @@ function WorkspaceShell() {
           setEditing(false);
         }} />
       )}
+      {!editing && !settingsOpen && !commandPaletteOpen && <ProjectFolderGate />}
       {!editing && <OmpSetupGate />}
     </div>
   );

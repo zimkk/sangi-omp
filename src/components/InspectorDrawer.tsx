@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CodePreview } from "./CodePreview";
+import { PopoverPanel, useDismiss } from "./Popover";
 import {
   Archive,
   Bot,
@@ -32,6 +33,7 @@ import {
 } from "lucide-react";
 import { useApp, type InspectorTab } from "../store/useAppStore";
 import { shortcut } from "../lib/platform";
+import { CODE_INPUT } from "../lib/input";
 import {
   getGitDiff,
   gitCheckoutBranch,
@@ -65,6 +67,10 @@ import type {
   WorkspaceFileEntry,
 } from "../types/omp";
 
+/** What is written here and not saved yet, by folder: the drawer is gone from the page while closed. */
+const commitDrafts = new Map<string, string>();
+const planDrafts = new Map<string, { doc: ArtifactDoc; text: string }>();
+
 export function InspectorDrawer() {
   const {
     tabs,
@@ -92,25 +98,36 @@ export function InspectorDrawer() {
   >({ kind: "all" });
   const [diffText, setDiffText] = useState("");
   const [loadingDiff, setLoadingDiff] = useState(false);
-  const [commitMessage, setCommitMessage] = useState("");
+  const [commitMessage, setCommitMessage] = useState(() => commitDrafts.get(activeWorkspace) ?? "");
+  const writeCommitMessage = (text: string) => {
+    commitDrafts.set(activeWorkspace, text);
+    setCommitMessage(text);
+  };
   const [gitFeedback, setGitFeedback] = useState<string | null>(null);
   const [gitBusy, setGitBusy] = useState(false);
+  const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const branchMenuRef = useRef<HTMLDivElement>(null);
+  useDismiss(branchMenuRef, branchMenuOpen, () => setBranchMenuOpen(false));
   const [newBranchInput, setNewBranchInput] = useState("");
   const [commits, setCommits] = useState<GitCommitSummary[]>([]);
   const [commitsOpen, setCommitsOpen] = useState(false);
 
   // Plan & Artifacts state
   const [artifacts, setArtifacts] = useState<ArtifactDoc[]>([]);
-  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactDoc | null>(null);
-  const [editingArtifact, setEditingArtifact] = useState(false);
-  const [artifactDraft, setArtifactDraft] = useState("");
+  const [planDraft] = useState(() => planDrafts.get(activeWorkspace));
+  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactDoc | null>(planDraft?.doc ?? null);
+  const [editingArtifact, setEditingArtifact] = useState(planDraft !== undefined);
+  const [artifactDraft, setArtifactDraft] = useState(planDraft?.text ?? "");
 
   // Files state
   const [fileQuery, setFileQuery] = useState("");
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
   const [previewFile, setPreviewFile] = useState<FileContentResult | null>(null);
+
+  // Another project can have a new folder of the same name
+  useEffect(() => setFolderToDelete(null), [activeWorkspace]);
 
   const loadGitExtras = useCallback(async () => {
     if (!activeWorkspace || !gitStatus.isGitRepo) {
@@ -164,6 +181,8 @@ export function InspectorDrawer() {
       if (prev) {
         const updated = docs.find((d) => d.relativePath === prev.relativePath);
         if (updated) return updated;
+        // Its text must not be saved to another file
+        if (planDrafts.has(activeWorkspace)) return prev;
       }
       return docs[0] ?? null;
     });
@@ -199,6 +218,8 @@ export function InspectorDrawer() {
       setTimeout(() => setGitFeedback(null), 2400);
     } catch (err) {
       setGitFeedback(err instanceof Error ? err.message : String(err));
+      // It can have done a part, or failed because the list was out of date
+      void refreshGitStatus().catch(() => {});
     } finally {
       setGitBusy(false);
     }
@@ -208,7 +229,7 @@ export function InspectorDrawer() {
     if (!commitMessage.trim()) return;
     await runGitAction("Committed", async () => {
       await gitCommit(activeWorkspace, commitMessage.trim());
-      setCommitMessage("");
+      writeCommitMessage("");
     });
   };
 
@@ -334,8 +355,21 @@ export function InspectorDrawer() {
 
       {/* 1. VS CODE-GRADE GIT SOURCE CONTROL */}
       {inspectorTab === "changes" && (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {!gitStatus.isGitRepo ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {gitStatus.error ? (
+            <div role="status" className="m-auto flex flex-col items-center gap-3 p-8 text-center text-body text-[var(--text-muted)]">
+              <GitBranch className="size-7" strokeWidth={1.5} />
+              <h3 className="text-lead font-medium text-[var(--text-primary)]">Changes cannot be shown</h3>
+              <p className="max-w-full select-text whitespace-pre-line break-words">{gitStatus.error}</p>
+              <button
+                type="button"
+                onClick={() => void refreshGitStatus()}
+                className="rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-body text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                Try again
+              </button>
+            </div>
+          ) : !gitStatus.isGitRepo ? (
             <div className="m-auto flex flex-col items-center gap-3 p-8 text-center text-body text-[var(--text-muted)]">
               <GitBranch className="size-7" strokeWidth={1.5} />
               <h3 className="text-lead font-medium text-[var(--text-primary)]">No repository here</h3>
@@ -345,15 +379,76 @@ export function InspectorDrawer() {
             <>
               {/* Branch switcher bar */}
               <div className="relative flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => setBranchMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-caption text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                >
-                  <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
-                  <span className="max-w-[170px] truncate">{gitStatus.branch || "HEAD"}</span>
-                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-                </button>
+                <div ref={branchMenuRef} className="relative min-w-0">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={branchMenuOpen}
+                    onClick={() => setBranchMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-caption text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <GitBranch className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.65} />
+                    <span className="max-w-[170px] truncate">{gitStatus.branch || "HEAD"}</span>
+                    <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                  </button>
+                  {branchMenuOpen && (
+                    <PopoverPanel className="w-64 p-2">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!newBranchInput.trim()) return;
+                          void runGitAction(`Checked out ${newBranchInput}`, () =>
+                            gitCheckoutBranch(activeWorkspace, newBranchInput.trim(), true)
+                          );
+                          setNewBranchInput("");
+                          setBranchMenuOpen(false);
+                        }}
+                        className="mb-2 flex gap-1"
+                      >
+                        <input
+                          data-item
+                          type="text"
+                          {...CODE_INPUT}
+                          value={newBranchInput}
+                          onChange={(e) => setNewBranchInput(e.target.value)}
+                          placeholder="Create branch…"
+                          className="min-w-0 flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2 py-1 font-mono text-caption text-[var(--text-primary)] outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-md bg-[var(--accent-bg)] px-2 py-1 text-caption font-medium text-[var(--accent-fg)]"
+                        >
+                          New
+                        </button>
+                      </form>
+                      <div className="space-y-0.5">
+                        {branches.map((br) => (
+                          <button
+                            key={br.name}
+                            type="button"
+                            data-item
+                            onClick={() => {
+                              setBranchMenuOpen(false);
+                              if (!br.current) {
+                                void runGitAction(`Switched to ${br.name}`, () =>
+                                  gitCheckoutBranch(activeWorkspace, br.name, false)
+                                );
+                              }
+                            }}
+                            className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-caption ${
+                              br.current
+                                ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                            }`}
+                          >
+                            <span className="truncate">{br.name}</span>
+                            {br.current && <Check className="h-3 w-3 text-[var(--status-green)]" />}
+                          </button>
+                        ))}
+                      </div>
+                    </PopoverPanel>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2 font-mono text-caption text-[var(--text-muted)]">
                   {gitStatus.ahead > 0 && <span>↑{gitStatus.ahead}</span>}
@@ -366,64 +461,6 @@ export function InspectorDrawer() {
                     Pop stash
                   </button>
                 </div>
-
-                {branchMenuOpen && (
-                  <div
-                    style={{ boxShadow: "var(--shadow-popover)" }}
-                    className="absolute top-full left-3 z-30 mt-1 w-64 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-2"
-                  >
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!newBranchInput.trim()) return;
-                        void runGitAction(`Checked out ${newBranchInput}`, () =>
-                          gitCheckoutBranch(activeWorkspace, newBranchInput.trim(), true)
-                        );
-                        setNewBranchInput("");
-                        setBranchMenuOpen(false);
-                      }}
-                      className="mb-2 flex gap-1"
-                    >
-                      <input
-                        type="text"
-                        value={newBranchInput}
-                        onChange={(e) => setNewBranchInput(e.target.value)}
-                        placeholder="Create branch…"
-                        className="flex-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-input)] px-2 py-1 font-mono text-caption text-[var(--text-primary)] outline-none"
-                      />
-                      <button
-                        type="submit"
-                        className="rounded-md bg-[var(--accent-bg)] px-2 py-1 text-caption font-medium text-[var(--accent-fg)]"
-                      >
-                        New
-                      </button>
-                    </form>
-                    <div className="max-h-44 space-y-0.5 overflow-y-auto">
-                      {branches.map((br) => (
-                        <button
-                          key={br.name}
-                          type="button"
-                          onClick={() => {
-                            setBranchMenuOpen(false);
-                            if (!br.current) {
-                              void runGitAction(`Switched to ${br.name}`, () =>
-                                gitCheckoutBranch(activeWorkspace, br.name, false)
-                              );
-                            }
-                          }}
-                          className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-caption ${
-                            br.current
-                              ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
-                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                          }`}
-                        >
-                          <span className="truncate">{br.name}</span>
-                          {br.current && <Check className="h-3 w-3 text-[var(--status-green)]" />}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Commit composer */}
@@ -431,7 +468,7 @@ export function InspectorDrawer() {
                 <textarea
                   rows={2}
                   value={commitMessage}
-                  onChange={(e) => setCommitMessage(e.target.value)}
+                  onChange={(e) => writeCommitMessage(e.target.value)}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();
@@ -461,7 +498,7 @@ export function InspectorDrawer() {
                   </button>
                 </div>
                 {gitFeedback && (
-                  <div className="mt-1.5 truncate font-mono text-micro text-[var(--text-secondary)]">
+                  <div className="mt-1.5 max-h-24 overflow-y-auto whitespace-pre-line break-words font-mono text-micro text-[var(--text-secondary)]">
                     {gitFeedback}
                   </div>
                 )}
@@ -575,6 +612,43 @@ export function InspectorDrawer() {
                             : f.status === "deleted"
                               ? "var(--status-red)"
                               : "var(--status-amber)";
+                        const discard = () => {
+                          setFolderToDelete(null);
+                          void runGitAction(`Discarded ${f.path}`, () =>
+                            gitDiscardFile(activeWorkspace, f.path, f.status === "untracked")
+                          );
+                        };
+                        if (folderToDelete === f.path) {
+                          return (
+                            <div
+                              key={`unstaged-${f.path}`}
+                              role="alertdialog"
+                              aria-label="Delete a new folder"
+                              className="rounded-md bg-[var(--bg-surface-hover)] px-2 py-1.5 text-caption text-[var(--text-secondary)]"
+                            >
+                              <p className="break-words">
+                                Delete the new folder <span className="font-mono">{f.path}</span> and
+                                the files in it? This cannot be undone.
+                              </p>
+                              <div className="mt-1.5 flex gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setFolderToDelete(null)}
+                                  className="hover:text-[var(--text-primary)]"
+                                >
+                                  Keep it
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={discard}
+                                  className="text-[var(--status-red)]"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
                         return (
                           <div
                             key={`unstaged-${f.path}`}
@@ -594,14 +668,9 @@ export function InspectorDrawer() {
                             <div className="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
+                                // A new folder is listed as one entry, however much is in it
                                 onClick={() =>
-                                  void runGitAction(`Discarded ${f.path}`, () =>
-                                    gitDiscardFile(
-                                      activeWorkspace,
-                                      f.path,
-                                      f.status === "untracked"
-                                    )
-                                  )
+                                  f.path.endsWith("/") ? setFolderToDelete(f.path) : discard()
                                 }
                                 title="Discard changes"
                                 className="hidden rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--status-red)] group-hover:block"
@@ -684,7 +753,7 @@ export function InspectorDrawer() {
                 )}
               </div>
 
-              <div className="min-h-0 flex-1 overflow-auto p-2.5">
+              <div className="min-h-40 flex-1 overflow-auto p-2.5">
                 <DiffView diff={diffText} maxHeight="100%" />
               </div>
             </>
@@ -694,7 +763,7 @@ export function InspectorDrawer() {
 
       {/* 2. PLAN & ARTIFACTS TAB */}
       {inspectorTab === "plan" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {flatTodos.length > 0 && (
             <div className="max-h-44 shrink-0 overflow-y-auto border-b border-[var(--border-subtle)] p-3">
               <div className="mb-2 flex items-center justify-between text-caption font-medium text-[var(--text-muted)]">
@@ -728,7 +797,7 @@ export function InspectorDrawer() {
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5 py-2">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5 py-2">
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
               {artifacts.map((doc) => {
                 const active = selectedArtifact?.relativePath === doc.relativePath;
@@ -737,6 +806,7 @@ export function InspectorDrawer() {
                     key={doc.relativePath}
                     type="button"
                     onClick={() => {
+                      planDrafts.delete(activeWorkspace);
                       setSelectedArtifact(doc);
                       setEditingArtifact(false);
                     }}
@@ -760,7 +830,7 @@ export function InspectorDrawer() {
             </button>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+          <div className="min-h-40 flex-1 overflow-y-auto p-3.5">
             {selectedArtifact ? (
               <div className="flex h-full flex-col">
                 <div className="mb-2.5 flex items-center justify-between">
@@ -777,6 +847,7 @@ export function InspectorDrawer() {
                             selectedArtifact.relativePath,
                             artifactDraft
                           );
+                          planDrafts.delete(activeWorkspace);
                           setEditingArtifact(false);
                           await loadArtifacts();
                         }}
@@ -817,7 +888,10 @@ export function InspectorDrawer() {
                 {editingArtifact ? (
                   <textarea
                     value={artifactDraft}
-                    onChange={(e) => setArtifactDraft(e.target.value)}
+                    onChange={(e) => {
+                      planDrafts.set(activeWorkspace, { doc: selectedArtifact, text: e.target.value });
+                      setArtifactDraft(e.target.value);
+                    }}
                     className="min-h-0 flex-1 w-full resize-none rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-3 font-mono text-body text-[var(--text-primary)] outline-none"
                   />
                 ) : (
@@ -837,12 +911,13 @@ export function InspectorDrawer() {
 
       {/* 3. FILES TAB */}
       {inspectorTab === "files" && (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div className="border-b border-[var(--border-subtle)] p-2.5">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="text"
+                {...CODE_INPUT}
                 value={fileQuery}
                 onChange={(e) => setFileQuery(e.target.value)}
                 aria-label="Search workspace files"
@@ -852,7 +927,7 @@ export function InspectorDrawer() {
             </div>
           </div>
 
-          <div className="max-h-[38%] shrink-0 space-y-0.5 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
+          <div className="max-h-[max(38%,8rem)] shrink-0 space-y-0.5 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
             {files.map((file) => {
               const active = previewFile?.relativePath === file.relativePath;
               return (
@@ -885,7 +960,7 @@ export function InspectorDrawer() {
             })}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto p-2.5">
+          <div className="min-h-40 flex-1 overflow-auto p-2.5">
             {previewFile ? (
               <div className="flex h-full flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)]">
                 <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-muted)]">

@@ -61,10 +61,7 @@ pub struct ArtifactDoc {
 }
 
 pub fn omp_agent_dir() -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("PI_CODING_AGENT_DIR") {
-        return Some(PathBuf::from(custom));
-    }
-    Some(dirs::home_dir()?.join(".omp").join("agent"))
+    crate::omp_dirs::agent(None)
 }
 
 fn read_mcp_file(path: &Path, scope: &str) -> Vec<McpServerEntry> {

@@ -45,7 +45,16 @@ function cleanNode(node: Node, out: Node, doc: Document): void {
       out.appendChild(yesNoCard(el, doc));
       continue;
     }
-    // Unknown wrappers, `<form>` and `<a>` among them, go; what they hold stays
+    const href = tag === "a" ? (el.getAttribute("href") ?? "") : "";
+    if (/^https?:\/\//i.test(href)) {
+      const link = doc.createElement("a");
+      link.setAttribute("href", href);
+      link.setAttribute("title", href);
+      cleanNode(el, link, doc);
+      out.appendChild(link);
+      continue;
+    }
+    // Unknown wrappers, `<form>` and other links among them, go; what they hold stays
     if (!ALLOWED_TAGS.has(tag)) {
       cleanNode(el, out, doc);
       continue;

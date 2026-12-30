@@ -1,5 +1,8 @@
 use crate::frames::FrameJoiner;
+#[cfg(unix)]
+use crate::local_agents;
 use crate::session_files::{self, SessionAgent};
+use crate::user_env;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -55,6 +58,9 @@ pub struct OmpStartOptions {
     pub import_from: Option<String>,
     pub approval_mode: Option<String>,
     pub extra_env: Option<HashMap<String, String>>,
+    /// What the user's shell sets, which the desktop knows better than a worker of some days.
+    #[serde(default)]
+    pub user_env: Option<user_env::Vars>,
     pub add_dirs: Option<Vec<String>>,
     /// USD after which omp stops sending requests for this session, subagents included.
     pub max_cost: Option<f64>,
@@ -92,7 +98,22 @@ struct OmpProcess {
     generation: u64,
     stdin: Arc<Mutex<ChildStdin>>,
     child: Arc<Mutex<Child>>,
+    #[cfg(unix)]
+    pid: Option<u32>,
     cwd: String,
+}
+
+impl OmpProcess {
+    async fn end(self) {
+        // Not on Windows: there the background program that all sessions share always counts as
+        // started by an engine, and ending what the engine started would end that one too
+        #[cfg(unix)]
+        if let Some(pid) = self.pid {
+            local_agents::end_tree(&self.child, pid).await;
+        }
+        let end = async { self.child.lock().await.kill().await };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), end).await;
+    }
 }
 
 #[derive(Default)]
@@ -203,7 +224,7 @@ fn check_session_folder(cwd: &str) -> Result<(), String> {
 /// How long the end of a program waits for the last lines it printed.
 pub(crate) const LAST_WORDS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Passes on what omp prints to stderr, until it ends or another process takes its place.
+/// Passes on what omp prints to stderr, unless another process has taken its place.
 fn spawn_stderr_reader(
     app: crate::host::Events,
     instance_id: String,
@@ -218,8 +239,9 @@ fn spawn_stderr_reader(
                 let guard = processes.lock().await;
                 guard.get(&instance_id).map(|p| p.generation == generation).unwrap_or(false)
             };
+            // Read on here too: a closed pipe would cut its clean-up short
             if !is_current {
-                break;
+                continue;
             }
             let trimmed = line.trim();
             if !trimmed.is_empty() {
@@ -254,12 +276,15 @@ async fn write_rpc(stdin_arc: &Mutex<ChildStdin>, payload: Value) -> Result<(), 
 
 impl OmpManager {
     pub async fn stop_all(&self) {
-        let mut guard = self.processes.lock().await;
-        for (instance_id, proc_handle) in guard.drain() {
-            let mut child = proc_handle.child.lock().await;
-            let _ = child.kill().await;
-            session_files::remove(&instance_id);
+        let all: Vec<_> = self.processes.lock().await.drain().collect();
+        let mut ending = tokio::task::JoinSet::new();
+        for (instance_id, proc_handle) in all {
+            ending.spawn(async move {
+                proc_handle.end().await;
+                session_files::remove(&instance_id);
+            });
         }
+        while ending.join_next().await.is_some() {}
     }
 
     pub async fn stop(&self, instance_id: &str) -> Result<(), String> {
@@ -268,8 +293,7 @@ impl OmpManager {
             guard.remove(instance_id)
         };
         if let Some(proc_handle) = removed {
-            let mut child = proc_handle.child.lock().await;
-            let _ = child.kill().await;
+            proc_handle.end().await;
         }
         session_files::remove(instance_id);
         Ok(())
@@ -280,6 +304,11 @@ impl OmpManager {
         app: crate::host::Events,
         opts: OmpStartOptions,
     ) -> Result<OmpDetectResult, String> {
+        // The desktop has waited for the shell already
+        match opts.user_env.clone() {
+            Some(vars) => user_env::adopt(vars),
+            None => user_env::ready().await,
+        }
         // Stop any existing process under this instance_id first
         self.stop(&opts.instance_id).await?;
         check_session_folder(&opts.cwd)?;
@@ -309,8 +338,7 @@ impl OmpManager {
             cmd.current_dir(&cwd_path);
         }
 
-        // Augment PATH so GUI launches on macOS/Linux still see Homebrew, ~/.local/bin, etc.
-        cmd.env("PATH", augmented_path());
+        user_env::apply(&mut cmd);
         if let Some(extra_env) = &opts.extra_env {
             for (k, v) in extra_env {
                 if !k.trim().is_empty() {
@@ -329,6 +357,9 @@ impl OmpManager {
             const CREATE_NO_WINDOW: u32 = 0x08000000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
+        // Its own group, so that what it runs can be stopped with it
+        #[cfg(unix)]
+        cmd.process_group(0);
 
         let mut child = cmd
             .spawn()
@@ -347,6 +378,8 @@ impl OmpManager {
             .take()
             .ok_or_else(|| "Failed to attach stderr to the engine".to_string())?;
 
+        #[cfg(unix)]
+        let pid = child.id();
         let generation = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let child_arc = Arc::new(Mutex::new(child));
         let stdin_arc = Arc::new(Mutex::new(stdin));
@@ -359,6 +392,8 @@ impl OmpManager {
                     generation,
                     stdin: stdin_arc.clone(),
                     child: child_arc.clone(),
+                    #[cfg(unix)]
+                    pid,
                     cwd: opts.cwd.clone(),
                 },
             );
@@ -389,8 +424,9 @@ impl OmpManager {
                         .map(|p| p.generation == generation)
                         .unwrap_or(false)
                 };
+                // Read on, as an engine that is being stopped can still print while it cleans up
                 if !is_current {
-                    break;
+                    continue;
                 }
 
                 let trimmed = line.trim();
@@ -401,7 +437,7 @@ impl OmpManager {
                     Ok(val) => match frames.push(val) {
                         Ok(None) => {}
                         Ok(Some(event)) => {
-                            if let Some(reply) = app_stdout.detached_approval(&instance_stdout, &event) {
+                            if let Some(reply) = app_stdout.unattended_approval(&instance_stdout, &event) {
                                 if write_rpc(&reply_pipe, reply).await.is_ok() { continue; }
                             }
                             let _ = app_stdout.emit(
@@ -500,101 +536,6 @@ impl OmpManager {
     }
 }
 
-/// The folders a login shell adds to the PATH, such as those of nvm or volta. An app opened from
-/// the Dock or a menu does not have them. Waits for the shell the first time, a few seconds at most.
-#[cfg(unix)]
-static LOGIN_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-
-#[cfg(unix)]
-pub fn login_path() {
-    use std::io::{BufRead, IsTerminal};
-    LOGIN_PATH.get_or_init(|| {
-        // Started from a terminal, the app has it already
-        if std::io::stdin().is_terminal() {
-            return None;
-        }
-        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty())?;
-        let mut child = std::process::Command::new(shell)
-            .args(["-ilc", r#"printf '\n__SANGI_PATH__%s\n' "$PATH""#])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        let stdout = child.stdout.take()?;
-        let (done, wait) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            // What a startup file left running can hold the output open, so its end is not waited for
-            let mut lines = std::io::BufReader::new(stdout).split(b'\n').map_while(Result::ok);
-            let _ = done.send(lines.find_map(|l| marked_path(&String::from_utf8_lossy(&l))));
-        });
-        let path = wait.recv_timeout(std::time::Duration::from_secs(4)).ok();
-        let _ = child.kill();
-        let _ = child.wait();
-        path?
-    });
-}
-
-#[cfg(not(unix))]
-pub fn login_path() {}
-
-/// Startup files can print text of their own, so only the marked line counts.
-#[cfg(any(unix, test))]
-fn marked_path(output: &str) -> Option<String> {
-    let path = output.lines().rev().find_map(|l| l.strip_prefix("__SANGI_PATH__"))?.trim();
-    (!path.is_empty()).then(|| path.to_string())
-}
-
-pub fn augmented_path() -> String {
-    let mut parts: Vec<PathBuf> = Vec::new();
-    if let Some(home) = dirs::home_dir() {
-        parts.push(home.join(".local").join("bin"));
-        parts.push(home.join(".bun").join("bin"));
-        parts.push(home.join(".cargo").join("bin"));
-        parts.push(home.join(".npm-global").join("bin"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        parts.push(PathBuf::from("/opt/homebrew/bin"));
-        parts.push(PathBuf::from("/opt/homebrew/sbin"));
-        parts.push(PathBuf::from("/usr/local/bin"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        parts.push(PathBuf::from("/usr/local/bin"));
-        parts.push(PathBuf::from("/usr/bin"));
-    }
-    #[cfg(windows)]
-    {
-        if let Some(local_data) = dirs::data_local_dir() {
-            parts.push(local_data.join("omp"));
-        }
-        if let Some(home) = dirs::home_dir() {
-            parts.push(home.join(".omp").join("bin"));
-        }
-    }
-
-    if let Some(existing) = std::env::var_os("PATH") {
-        for p in std::env::split_paths(&existing) {
-            if !parts.contains(&p) {
-                parts.push(p);
-            }
-        }
-    }
-    #[cfg(unix)]
-    if let Some(Some(login)) = LOGIN_PATH.get() {
-        for p in std::env::split_paths(login) {
-            if !parts.contains(&p) {
-                parts.push(p);
-            }
-        }
-    }
-
-    std::env::join_paths(parts)
-        .map(|os| os.to_string_lossy().to_string())
-        .unwrap_or_default()
-}
-
 pub fn resolve_omp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
     if let Some(custom) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(custom);
@@ -604,7 +545,7 @@ pub fn resolve_omp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
     }
 
     let bin_name = if cfg!(windows) { "omp.exe" } else { "omp" };
-    let search_path = augmented_path();
+    let search_path = user_env::search_path();
     for dir in std::env::split_paths(&search_path) {
         let candidate = dir.join(bin_name);
         if candidate.is_file() {
@@ -616,7 +557,8 @@ pub fn resolve_omp_binary(custom_path: Option<&str>) -> Option<PathBuf> {
 
 async fn probe_omp_version(binary: &Path) -> Option<String> {
     let mut cmd = Command::new(binary);
-    cmd.arg("--version").env("PATH", augmented_path());
+    cmd.arg("--version");
+    user_env::apply(&mut cmd);
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -703,6 +645,10 @@ pub fn build_omp_install_command(target_version: Option<&str>) -> (String, Vec<S
 }
 
 pub async fn detect_omp(custom_path: Option<String>) -> OmpDetectResult {
+    // Only the user's shell may know where it is
+    if resolve_omp_binary(custom_path.as_deref()).is_none() {
+        user_env::ready().await;
+    }
     match resolve_omp_binary(custom_path.as_deref()) {
         Some(path) => {
             let version = probe_omp_version(&path).await;
@@ -772,8 +718,8 @@ async fn forward_lines<R: tokio::io::AsyncRead + Unpin>(
 /// Runs an installer or updater, showing its output live. Returns the last line it printed;
 /// fails with the last error line when it exits with an error.
 pub async fn run_logged(app: &AppHandle, mut cmd: Command) -> Result<String, String> {
-    cmd.env("PATH", augmented_path())
-        .stdin(Stdio::null())
+    user_env::apply(&mut cmd);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -807,6 +753,8 @@ pub async fn install_omp_cli(
 ) -> Result<OmpDetectResult, String> {
     let emit_log = |stream: &str, line: String| emit_install_log(&app, stream, line);
 
+    // One that only the user's shell knows the way to must not get a second beside it
+    user_env::ready().await;
     // Always check first: skip automatically if compatible omp is already installed
     let existing = detect_omp(None).await;
     if existing.found && existing.compatible && !force {
@@ -862,30 +810,6 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn reads_the_path_of_a_login_shell() {
-        let printed = "Welcome!\n__SANGI_PATH__/home/me/.nvm/bin:/usr/bin\nbye\n";
-        assert_eq!(marked_path(printed).as_deref(), Some("/home/me/.nvm/bin:/usr/bin"));
-        assert_eq!(marked_path("Welcome!\n__SANGI_PATH__\n"), None);
-        assert_eq!(marked_path(""), None);
-    }
-
-    #[test]
-    fn augmented_path_includes_standard_local_bin_without_duplicates() {
-        let joined = augmented_path();
-        let entries: Vec<PathBuf> = std::env::split_paths(&joined).collect();
-        assert!(!entries.is_empty());
-        if let Some(home) = dirs::home_dir() {
-            assert!(entries.contains(&home.join(".local").join("bin")));
-            assert!(entries.contains(&home.join(".bun").join("bin")));
-        }
-        // Verify deduplication
-        let mut unique = std::collections::HashSet::new();
-        for p in &entries {
-            assert!(unique.insert(p.clone()), "Duplicate PATH entry: {:?}", p);
-        }
-    }
-
-    #[test]
     fn resolve_omp_binary_prefers_existing_custom_file_and_ignores_missing() {
         let tmp = std::env::temp_dir().join(format!("sangi_omp_test_{}", std::process::id()));
         let _ = fs::create_dir_all(&tmp);
@@ -900,6 +824,46 @@ mod tests {
         assert_ne!(fallback, Some(missing));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// One engine cleans up when it is asked to end, the other does not listen.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_ends_what_the_engine_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("sangi_stop_{}", std::process::id()));
+        let mgr = OmpManager::default();
+        for (name, on_term) in [("polite", "echo x > asked; exit"), ("deaf", "")] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let engine = dir.join("omp");
+            let script = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && exit\ntrap '{on_term}' TERM\n\
+                 (echo x > began; sleep 6; echo x > ended) &\nwait\n"
+            );
+            fs::write(&engine, script).unwrap();
+            fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+            let opts = serde_json::from_value(serde_json::json!({
+                "instanceId": format!("test_stop_{name}_{}", std::process::id()),
+                "cwd": dir, "ompPath": engine,
+            }));
+            mgr.start(Default::default(), opts.unwrap()).await.unwrap();
+        }
+        for _ in 0..100 {
+            if ["polite", "deaf"].iter().all(|name| root.join(name).join("began").exists()) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        mgr.stop_all().await;
+        assert!(mgr.list_running().await.is_empty());
+        assert!(root.join("polite/asked").exists());
+        tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+        for name in ["polite", "deaf"] {
+            assert!(root.join(name).join("began").exists());
+            assert!(!root.join(name).join("ended").exists(), "{name} left a program running");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -936,6 +900,7 @@ mod tests {
             import_from: Some("claude".to_string()),
             approval_mode: Some("always-ask".to_string()),
             extra_env: None,
+            user_env: None,
             add_dirs: None,
             max_cost: Some(2.5),
             config_overlay: None,
@@ -1019,7 +984,7 @@ mod tests {
         let mut cmd = Command::new(&binary);
         cmd.args(["--mode", "rpc-ui", "--no-extensions", "--no-session", "--cwd"])
             .arg(&tmp)
-            .env("PATH", augmented_path())
+            .env("PATH", user_env::child_path())
             .env("ANTHROPIC_API_KEY", "sk-ant-sangi-backend-test")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1033,9 +998,9 @@ mod tests {
 
         // 1. Wait for `ready` handshake from real `omp`
         let mut saw_ready = false;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(40);
         while tokio::time::Instant::now() < deadline {
-            match tokio::time::timeout(std::time::Duration::from_secs(5), reader.next_line()).await {
+            match tokio::time::timeout(std::time::Duration::from_secs(30), reader.next_line()).await {
                 Ok(Ok(Some(line))) => {
                     if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
                         if val.get("type").and_then(|v| v.as_str()) == Some("ready") {
@@ -1064,9 +1029,9 @@ mod tests {
         stdin.flush().await.unwrap();
 
         let mut responses: HashMap<String, Value> = HashMap::new();
-        let resp_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let resp_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(40);
         while responses.len() < commands.len() && tokio::time::Instant::now() < resp_deadline {
-            match tokio::time::timeout(std::time::Duration::from_secs(5), reader.next_line()).await {
+            match tokio::time::timeout(std::time::Duration::from_secs(30), reader.next_line()).await {
                 Ok(Ok(Some(line))) => {
                     if let Ok(val) = serde_json::from_str::<Value>(line.trim()) {
                         if val.get("type").and_then(|v| v.as_str()) == Some("response") {

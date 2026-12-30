@@ -156,9 +156,10 @@ describe("attempts and limits", () => {
     const parts = splitDiff(
       "diff --git a/a b.txt b/a b.txt\n--- a/a b.txt\n+++ b/a b.txt\n@@ -1 +1 @@\n-x\n+diff --git y\n" +
         "diff --git a/old.ts b/old.ts\ndeleted file mode 100644\n--- a/old.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n" +
-        "diff --git a/i.png b/i.png\nBinary files differ\n"
+        "diff --git a/i.png b/i.png\nBinary files differ\n" +
+        'diff --git "a/a \\"b\\".ts" "b/a \\"b\\".ts"\n--- "a/a \\"b\\".ts"\n+++ "b/a \\"b\\".ts"\n@@ -1 +1 @@\n-x\n+y\n'
     );
-    expect(parts.map((p) => p.path)).toEqual(["a b.txt", "old.ts", "i.png"]);
+    expect(parts.map((p) => p.path)).toEqual(["a b.txt", "old.ts", "i.png", 'a "b".ts']);
     expect(splitDiff("")).toEqual([]);
   });
   it("passes the agent limit to omp with or without a team", () => {

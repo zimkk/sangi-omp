@@ -1,4 +1,5 @@
 import type { ModelInfo, ModelPickerRow } from "../types/omp";
+import { providerName } from "./providers";
 
 export interface PickerModel {
   selector: string;
@@ -18,24 +19,7 @@ export interface PickerGroup {
   models: PickerModel[];
 }
 
-const PROVIDER_LABELS: Record<string, string> = {
-  anthropic: "Claude (Anthropic)",
-  "openai-codex": "ChatGPT / Codex",
-  openai: "OpenAI",
-  "google-ai-ultra": "Google AI Ultra",
-  google: "Google Gemini",
-  "antigravity-cli": "Antigravity CLI",
-  "github-copilot": "GitHub Copilot",
-  openrouter: "OpenRouter",
-  "ollama-local": "Ollama",
-  "lmstudio-local": "LM Studio",
-  "llamacpp-local": "llama.cpp",
-  "vllm-local": "vLLM / LocalAI",
-};
-
-export function providerLabel(provider: string): string {
-  return PROVIDER_LABELS[provider] ?? provider;
-}
+export { providerName as providerLabel };
 
 export function modelSelector(model: { provider: string; id: string }): string {
   return `${model.provider}/${model.id}`;
@@ -56,7 +40,7 @@ export function matchesModelQuery(
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const haystack =
-    `${model.name ?? ""} ${modelSelector(model)} ${providerLabel(model.provider)}`.toLowerCase();
+    `${model.name ?? ""} ${modelSelector(model)} ${providerName(model.provider)}`.toLowerCase();
   return words.every((w) => haystack.includes(w));
 }
 
@@ -94,7 +78,7 @@ export function buildPickerGroups(
     const ambiguous = (nameCounts.get(`${m.provider}\n${name}`) ?? 0) > 1;
     const group = groups.get(key) ?? {
       key,
-      label: recent ? "Recent" : providerLabel(m.provider),
+      label: recent ? "Recent" : providerName(m.provider),
       models: [],
     };
     group.models.push({

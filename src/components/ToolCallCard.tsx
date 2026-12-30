@@ -9,6 +9,7 @@ import { agentTitle } from "../lib/localAgents";
 import { agentLine, assignments, isRunning } from "../lib/subagents";
 import { StatusCube, agentColor, useNow } from "./AgentsPanel";
 import type { ToolCallItem } from "../types/omp";
+import { LinkedText } from "./WebLink";
 
 /** omp's patches name each file on an "@@:open path" line. */
 function editedFiles(input: string): string {
@@ -216,7 +217,7 @@ export function ToolCallCard({ tool }: { tool: ToolCallItem }) {
 
           {tool.output && !hasDiff && (!isTask || tool.status === "error") && (
             <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-code)] p-3 font-mono text-caption leading-relaxed text-[var(--text-secondary)]">
-              {tool.output}
+              <LinkedText text={tool.output} />
             </pre>
           )}
 

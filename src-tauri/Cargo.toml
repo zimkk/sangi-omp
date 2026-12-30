@@ -9,6 +9,15 @@ edition = "2021"
 name = "sangi_omp_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Lets tests/mac_browser.rs reach the browser
+browser-check = []
+
+[[test]]
+name = "mac_browser"
+harness = false
+required-features = ["browser-check"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -24,6 +33,7 @@ portable-pty = "0.9"
 ignore = "0.4"
 dirs = "6"
 base64 = "0.23"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -31,4 +41,12 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.58", default-features = false }
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+winreg = "0.56"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+objc2-web-kit = "0.3"

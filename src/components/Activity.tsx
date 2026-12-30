@@ -37,11 +37,11 @@ export function ActivityLine({
         </span>
       </span>
       {since !== undefined && (
-        <span className="shrink-0 font-mono text-micro tabular-nums opacity-80">
+        <span className="shrink-0 font-mono text-micro tabular-nums">
           {clock(now - since)}
         </span>
       )}
-      {hint && <span className="shrink-0 text-micro opacity-70">{hint}</span>}
+      {hint && <span className="shrink-0 text-micro">{hint}</span>}
     </div>
   );
 }

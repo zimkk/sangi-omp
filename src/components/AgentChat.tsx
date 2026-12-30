@@ -9,6 +9,7 @@ import {
   transcriptMessages,
 } from "../lib/subagents";
 import { agentTitle } from "../lib/localAgents";
+import { isImeKey } from "../lib/input";
 import type { ChatEntry, SessionTab, Subagent } from "../types/omp";
 import { StatusCube, agentColor, agentDuration, agentUsed, useNow } from "./AgentsPanel";
 import { entryActivity } from "../lib/activity";
@@ -115,7 +116,7 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
       <header className="flex shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-5 py-3">
         <button
           type="button"
@@ -209,7 +210,7 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (
-                  !e.nativeEvent.isComposing &&
+                  !isImeKey(e) &&
                   shouldSubmitComposerKey(e.key, e.shiftKey, e.metaKey, e.ctrlKey, settings.sendWithCmdEnter)
                 ) {
                   e.preventDefault();

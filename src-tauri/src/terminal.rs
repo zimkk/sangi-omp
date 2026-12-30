@@ -1,4 +1,4 @@
-use crate::omp::augmented_path;
+use crate::user_env;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -6,7 +6,6 @@ use std::io::{Read, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,15 +27,58 @@ struct PtyInstance {
 }
 
 struct Terminal {
-    /// Of the shell, which leads the session that everything started in the terminal belongs to.
-    #[cfg(unix)]
-    pid: Option<libc::pid_t>,
-    /// Only the program itself is ended, not what it started.
-    #[cfg(unix)]
-    alone: bool,
+    /// Of the shell. On Unix it leads the session that everything started in the terminal belongs to.
+    pid: Option<u32>,
     /// Closed once the shell has ended.
     ended: Mutex<Option<Receiver<()>>>,
     pty: Mutex<PtyInstance>,
+}
+
+/// Text from a program that is read in pieces, which can end in the middle of a character.
+#[derive(Default)]
+pub struct Utf8Stream {
+    rest: Vec<u8>,
+}
+
+impl Utf8Stream {
+    /// What can be read so far. The start of a character waits for the rest of it.
+    pub fn push(&mut self, bytes: &[u8]) -> String {
+        self.rest.extend_from_slice(bytes);
+        let mut text = String::new();
+        let mut read = 0;
+        for chunk in self.rest.utf8_chunks() {
+            text.push_str(chunk.valid());
+            read += chunk.valid().len();
+            let invalid = chunk.invalid();
+            let unfinished = read + invalid.len() == self.rest.len()
+                && std::str::from_utf8(invalid).is_err_and(|e| e.error_len().is_none());
+            if !invalid.is_empty() && !unfinished {
+                text.push(char::REPLACEMENT_CHARACTER);
+                read += invalid.len();
+            }
+        }
+        self.rest.drain(..read);
+        text
+    }
+
+    fn finish(self) -> String {
+        String::from_utf8_lossy(&self.rest).to_string()
+    }
+}
+
+/// Lets Backspace in a plain prompt take away a whole character, not one byte of it. Linux
+/// terminals start that way, those of macOS do not.
+#[cfg(unix)]
+fn edit_as_utf8(master: &dyn MasterPty) {
+    let Some(fd) = master.as_raw_fd() else { return };
+    // SAFETY: the terminal is open, and its settings are only written once they have been read.
+    unsafe {
+        let mut settings: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut settings) == 0 {
+            settings.c_iflag |= libc::IUTF8;
+            libc::tcsetattr(fd, libc::TCSANOW, &settings);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -67,7 +109,7 @@ impl TerminalManager {
         };
         let data = app.clone();
         let id = pty_id.clone();
-        self.start(pty_id.clone(), cwd, shell, args, cols, rows, false,
+        self.start(pty_id.clone(), cwd, shell, args, cols, rows,
             move |chunk| {
                 let _ = data.emit("pty-data", PtyDataPayload { pty_id: id.clone(), data: chunk });
             },
@@ -75,38 +117,6 @@ impl TerminalManager {
                 let _ = app.emit("pty-exit", PtyExitPayload { pty_id: pty_id.clone(), exit_code });
             })
 
-    }
-
-    /// `alone` for a sign-in: the browser it opens may be started by it, and stays open.
-    #[allow(clippy::too_many_arguments)]
-    pub fn spawn_command(
-        &self,
-        app: AppHandle,
-        pty_id: String,
-        cwd: String,
-        program: String,
-        args: Vec<String>,
-        cols: u16,
-        rows: u16,
-        alone: bool,
-    ) -> Result<(), String> {
-        let (data_app, data_id) = (app.clone(), pty_id.clone());
-        let exit_id = pty_id.clone();
-        self.start(
-            pty_id,
-            cwd,
-            program,
-            args,
-            cols,
-            rows,
-            alone,
-            move |data| {
-                let _ = data_app.emit("pty-data", PtyDataPayload { pty_id: data_id.clone(), data });
-            },
-            move |exit_code| {
-                let _ = app.emit("pty-exit", PtyExitPayload { pty_id: exit_id, exit_code });
-            },
-        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -118,7 +128,6 @@ impl TerminalManager {
         args: Vec<String>,
         cols: u16,
         rows: u16,
-        #[cfg_attr(windows, allow(unused_variables))] alone: bool,
         on_data: impl Fn(String) + Send + 'static,
         on_exit: impl FnOnce(Option<u32>) + Send + 'static,
     ) -> Result<(), String> {
@@ -134,6 +143,8 @@ impl TerminalManager {
                 pixel_height: 0,
             })
             .map_err(|e| format!("Failed to open PTY: {}", e))?;
+        #[cfg(unix)]
+        edit_as_utf8(pair.master.as_ref());
 
         let mut cmd = CommandBuilder::new(&program);
         for arg in &args {
@@ -142,9 +153,11 @@ impl TerminalManager {
         if std::path::Path::new(&cwd).exists() {
             cmd.cwd(&cwd);
         }
+        for (name, value) in user_env::for_child() {
+            cmd.env(name, value);
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        cmd.env("PATH", augmented_path());
 
         let mut child = pair
             .slave
@@ -162,10 +175,7 @@ impl TerminalManager {
 
         let (running, ended) = mpsc::channel::<()>();
         let terminal = Arc::new(Terminal {
-            #[cfg(unix)]
-            pid: child.process_id().map(|pid| pid as libc::pid_t),
-            #[cfg(unix)]
-            alone,
+            pid: child.process_id(),
             ended: Mutex::new(Some(ended)),
             pty: Mutex::new(PtyInstance { master: pair.master, writer }),
         });
@@ -181,15 +191,20 @@ impl TerminalManager {
         std::thread::spawn(move || {
             let _reading = reading;
             let mut buf = [0u8; 4096];
+            let mut text = Utf8Stream::default();
+            let send = |chunk: String| {
+                if !chunk.is_empty() {
+                    on_data(chunk);
+                }
+            };
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
-                    Ok(n) => {
-                        on_data(String::from_utf8_lossy(&buf[..n]).to_string());
-                    }
+                    Ok(n) => send(text.push(&buf[..n])),
                     Err(_) => break,
                 }
             }
+            send(text.finish());
         });
 
         let (instances, ending) = (self.instances.clone(), self.ending.clone());
@@ -276,22 +291,40 @@ impl TerminalManager {
 fn end(terminals: Vec<Arc<Terminal>>) {
     // Before the terminal is closed, which would submit a command that is only half typed
     #[cfg(unix)]
-    end_sessions(&terminals.iter().filter_map(|t| Some((t.pid?, t.alone))).collect::<Vec<_>>());
+    end_sessions(&terminals.iter().filter_map(|t| Some(t.pid? as libc::pid_t)).collect::<Vec<_>>());
     let shells: Vec<_> =
-        terminals.iter().filter_map(|t| t.ended.lock().ok()?.take()).collect();
+        terminals.iter().filter_map(|t| Some((t.pid, t.ended.lock().ok()?.take()?))).collect();
     // On Windows this ends everything attached to it
     drop(terminals);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    for shell in shells {
-        let _ = shell.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let left = still_running(shells, Duration::from_secs(if cfg!(windows) { 2 } else { 3 }));
+    // Except a terminal that is only starting, which does not hear that it was closed
+    #[cfg(windows)]
+    if !left.is_empty() {
+        crate::end_tree::end_trees(left.iter().filter_map(|(pid, _)| *pid));
+        still_running(left, Duration::from_secs(3));
     }
+    #[cfg(unix)]
+    drop(left);
+}
+
+type Shell = (Option<u32>, Receiver<()>);
+
+/// Waits for these shells to end, and returns those that have not.
+fn still_running(shells: Vec<Shell>, patience: Duration) -> Vec<Shell> {
+    let deadline = Instant::now() + patience;
+    shells
+        .into_iter()
+        .filter(|(_, ended)| {
+            let left = deadline.saturating_duration_since(Instant::now());
+            matches!(ended.recv_timeout(left), Err(mpsc::RecvTimeoutError::Timeout))
+        })
+        .collect()
 }
 
 /// Ends all programs of these sessions. Jobs of a shell have process groups of their own, so
-/// neither its group nor a hangup of the terminal reaches them all. Of those marked to end alone,
-/// only the leader is.
+/// neither its group nor a hangup of the terminal reaches them all.
 #[cfg(unix)]
-fn end_sessions(leaders: &[(libc::pid_t, bool)]) {
+fn end_sessions(leaders: &[libc::pid_t]) {
     // A hangup is how terminals close. What takes it as something else is told again, then stopped
     // for good, twice, as it can start another program in between.
     for (signal, patience) in [
@@ -322,18 +355,14 @@ fn end_sessions(leaders: &[(libc::pid_t, bool)]) {
 
 /// The running programs of these sessions that may be ended.
 #[cfg(unix)]
-fn members(leaders: &[(libc::pid_t, bool)]) -> Vec<libc::pid_t> {
+fn members(leaders: &[libc::pid_t]) -> Vec<libc::pid_t> {
     if leaders.is_empty() {
         return Vec::new();
     }
     all_pids()
         .into_iter()
         .filter(|&pid| pid > 1)
-        .filter(|&pid| unsafe {
-            let session = libc::getsid(pid);
-            leaders.iter().any(|&(leader, alone)| session == leader && (!alone || pid == leader))
-                && libc::kill(pid, 0) == 0
-        })
+        .filter(|&pid| unsafe { leaders.contains(&libc::getsid(pid)) && libc::kill(pid, 0) == 0 })
         .collect()
 }
 
@@ -384,22 +413,41 @@ mod tests {
         mgr.kill_all();
     }
 
+    #[test]
+    fn keeps_characters_that_arrive_in_pieces() {
+        let whole = "a\u{e9}\u{5c71}\u{1f600}z";
+        for size in 1..=whole.len() {
+            let mut stream = Utf8Stream::default();
+            let text: String = whole.as_bytes().chunks(size).map(|c| stream.push(c)).collect();
+            assert_eq!(text, whole);
+            assert_eq!(stream.finish(), "");
+        }
+
+        let mut stream = Utf8Stream::default();
+        assert_eq!(stream.push(b"\xf0\x9f"), "");
+        assert_eq!(stream.push(b"\x98\x80"), "\u{1f600}");
+        assert_eq!(stream.push(b"a\xffb\xc3"), "a\u{fffd}b");
+        // Not the rest of it after all
+        assert_eq!(stream.push(b"c\xe5\xb1"), "\u{fffd}c");
+        assert_eq!(stream.finish(), "\u{fffd}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_edits_whole_characters() {
+        let mgr = TerminalManager::default();
+        let (output, exit) = start(&mgr, "t", "stty", &["-a"]);
+        assert!(exit.recv_timeout(Duration::from_secs(20)).is_ok());
+        let output = output.lock().unwrap();
+        assert!(output.contains("iutf8") && !output.contains("-iutf8"), "{output}");
+    }
+
     /// Runs a program in a terminal and collects what it prints and how it ends.
     fn start(
         mgr: &TerminalManager,
         id: &str,
         program: &str,
         args: &[&str],
-    ) -> (Arc<Mutex<String>>, Receiver<Option<u32>>) {
-        start_as(mgr, id, program, args, false)
-    }
-
-    fn start_as(
-        mgr: &TerminalManager,
-        id: &str,
-        program: &str,
-        args: &[&str],
-        alone: bool,
     ) -> (Arc<Mutex<String>>, Receiver<Option<u32>>) {
         let output = Arc::new(Mutex::new(String::new()));
         let (tx, exit) = mpsc::channel();
@@ -411,7 +459,6 @@ mod tests {
             args.iter().map(|a| a.to_string()).collect(),
             80,
             24,
-            alone,
             move |data| seen.lock().unwrap().push_str(&data),
             move |code| tx.send(code).unwrap(),
         )
@@ -496,6 +543,19 @@ mod tests {
     }
 
     #[test]
+    fn ends_a_shell_that_is_only_starting() {
+        let mgr = TerminalManager::default();
+        let program = if cfg!(windows) { "powershell.exe" } else { "sh" };
+        for wait in [0, 100, 400] {
+            start(&mgr, "t", program, &[]);
+            let pid = mgr.instances.lock().unwrap()["t"].pid.unwrap();
+            std::thread::sleep(Duration::from_millis(wait));
+            mgr.kill("t").unwrap();
+            assert!(within(3, || !runs(pid)), "still running after {wait} ms: {pid}");
+        }
+    }
+
+    #[test]
     fn a_shell_that_ends_by_itself_leaves_nothing_behind() {
         let mgr = TerminalManager::default();
         #[cfg(unix)]
@@ -510,19 +570,6 @@ mod tests {
         let left = pids(&output, &["left"]);
         assert!(exit.recv_timeout(Duration::from_secs(20)).is_ok());
         assert!(within(5, || !runs(left[0])), "still running: {left:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_sign_in_leaves_the_browser_it_opened() {
-        let mgr = TerminalManager::default();
-        let script = "sh -c 'trap \"\" HUP; echo \"browser=$$;\"; exec sleep 60' & echo \"login=$$;\"; exec sleep 60";
-        let (output, _exit) = start_as(&mgr, "t", "sh", &["-c", script], true);
-        let found = pids(&output, &["login", "browser"]);
-        mgr.kill("t").unwrap();
-        assert!(within(5, || !runs(found[0])));
-        assert!(runs(found[1]), "ended the browser");
-        unsafe { libc::kill(found[1] as libc::pid_t, libc::SIGKILL) };
     }
 
     #[test]

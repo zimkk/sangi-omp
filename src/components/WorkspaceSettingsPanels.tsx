@@ -20,6 +20,7 @@ import {
   writeWorkspaceFile,
 } from "../lib/tauri";
 import { parseExtraEnv } from "../lib/format";
+import { CODE_INPUT } from "../lib/input";
 import type { InstructionDoc, McpServerEntry, SkillInfo } from "../types/omp";
 
 export function McpSettingsPanel() {
@@ -111,6 +112,7 @@ export function McpSettingsPanel() {
           <input
             type="text"
             required
+            {...CODE_INPUT}
             value={mcpName}
             onChange={(e) => setMcpName(e.target.value)}
             placeholder="Name (e.g. github)"
@@ -138,6 +140,7 @@ export function McpSettingsPanel() {
           <div className="grid grid-cols-3 gap-2">
             <input
               type="text"
+              {...CODE_INPUT}
               value={mcpCommand}
               onChange={(e) => setMcpCommand(e.target.value)}
               placeholder="npx / bunx / uvx"
@@ -145,6 +148,7 @@ export function McpSettingsPanel() {
             />
             <input
               type="text"
+              {...CODE_INPUT}
               value={mcpArgs}
               onChange={(e) => setMcpArgs(e.target.value)}
               placeholder="Arguments separated by spaces"
@@ -154,6 +158,7 @@ export function McpSettingsPanel() {
         ) : (
           <input
             type="url"
+            {...CODE_INPUT}
             value={mcpUrl}
             onChange={(e) => setMcpUrl(e.target.value)}
             placeholder="https://mcp.example.com/sse"
@@ -163,6 +168,7 @@ export function McpSettingsPanel() {
 
         <input
           type="text"
+          {...CODE_INPUT}
           value={mcpEnv}
           onChange={(e) => setMcpEnv(e.target.value)}
           placeholder="Optional ENV (KEY=VALUE)"
@@ -315,7 +321,7 @@ export function SkillsSettingsPanel() {
                 }`}
               >
                 {d.name}
-                {!d.exists && <span className="ml-1 opacity-50">(new)</span>}
+                {!d.exists && <span className="ml-1">(new)</span>}
               </button>
             ))}
           </div>
@@ -349,6 +355,7 @@ export function SkillsSettingsPanel() {
 
         <textarea
           rows={7}
+          {...CODE_INPUT}
           value={docContent}
           onChange={(e) => setDocContent(e.target.value)}
           placeholder={`Write repository instructions for ${selectedDoc}…`}
@@ -388,6 +395,7 @@ export function SkillsSettingsPanel() {
               <input
                 type="text"
                 required
+                {...CODE_INPUT}
                 value={skillName}
                 onChange={(e) => setSkillName(e.target.value)}
                 placeholder="skill-slug"

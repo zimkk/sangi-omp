@@ -1,4 +1,5 @@
-use crate::omp::augmented_path;
+use crate::user_env;
+use icu_normalizer::ComposingNormalizerBorrowed;
 use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -58,6 +59,17 @@ pub struct GitStatusResult {
     pub ahead: usize,
     pub behind: usize,
     pub files: Vec<GitFileChange>,
+    /// Why git could not answer. None when this is simply not a repository.
+    pub error: Option<String>,
+}
+
+/// Every key typed searches again, so a folder without end must not hold it up.
+const MOST_VISITED: usize = 200_000;
+
+/// As people type it: without regard to case, and an accent is part of its letter. The Mac's own
+/// apps store the two apart in file names.
+fn searchable(text: &str) -> String {
+    ComposingNormalizerBorrowed::new_nfc().normalize(text).to_lowercase()
 }
 
 pub fn search_workspace_files(
@@ -65,12 +77,29 @@ pub fn search_workspace_files(
     query: &str,
     limit: usize,
 ) -> Result<Vec<WorkspaceFileEntry>, String> {
+    let home = dirs::home_dir().filter(|_| cfg!(target_os = "macos"));
+    search_files(cwd, query, limit, home.as_deref(), MOST_VISITED)
+}
+
+/// `home` is a Mac's home folder. Looking into some folders there makes macOS ask for permission,
+/// and none of them holds projects.
+fn search_files(
+    cwd: &str,
+    query: &str,
+    limit: usize,
+    home: Option<&Path>,
+    most_visited: usize,
+) -> Result<Vec<WorkspaceFileEntry>, String> {
     let root = PathBuf::from(cwd);
     if !root.exists() {
         return Err(format!("Workspace directory does not exist: {}", cwd));
     }
+    let in_home = home.is_some_and(|home| match (home.canonicalize(), root.canonicalize()) {
+        (Ok(home), Ok(root)) => home == root,
+        _ => false,
+    });
 
-    let q = query.trim().to_lowercase();
+    let q = searchable(query.trim());
     let mut results: Vec<(i32, WorkspaceFileEntry)> = Vec::new();
 
     let walker = WalkBuilder::new(&root)
@@ -78,10 +107,18 @@ pub fn search_workspace_files(
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
-        .max_depth(Some(8))
-        .filter_entry(|e| {
+        .max_depth(Some(if in_home { 4 } else { 8 }))
+        .filter_entry(move |e| {
             let name = e.file_name().to_string_lossy();
+            if in_home
+                && e.depth() == 1
+                && ["Library", "Applications", ".Trash", "Pictures", "Movies", "Music"]
+                    .contains(&name.as_ref())
+            {
+                return false;
+            }
             name != ".git"
+                && name != ".DS_Store"
                 && name != "node_modules"
                 && name != "target"
                 && name != ".next"
@@ -90,7 +127,7 @@ pub fn search_workspace_files(
         })
         .build();
 
-    for entry in walker.flatten() {
+    for entry in walker.take(most_visited).flatten() {
         let path = entry.path();
         if path == root {
             continue;
@@ -111,7 +148,7 @@ pub fn search_workspace_files(
         let score = if q.is_empty() {
             0
         } else {
-            fuzzy_score(&rel_str.to_lowercase(), &name.to_lowercase(), &q)
+            fuzzy_score(&searchable(&rel_str), &searchable(&name), &q)
         };
 
         if !q.is_empty() && score < 0 {
@@ -199,20 +236,89 @@ pub fn read_workspace_file(cwd: &str, relative_path: &str) -> Result<FileContent
     })
 }
 
-async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
-    cmd.args(args)
-        .current_dir(cwd)
-        .env("PATH", augmented_path());
+/// Apple's `/usr/bin/git` is only a stand-in until its command line tools are there. Starting it
+/// then opens a dialog that offers to install them, so it is asked first whether they are.
+#[cfg(target_os = "macos")]
+async fn git_program() -> Option<PathBuf> {
+    static FOUND: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let known = FOUND.lock().ok().and_then(|found| found.clone());
+    if known.is_some() {
+        return known;
+    }
+    let mut found = first_git().await;
+    if found.is_none() {
+        // It may be in a folder that only the user's shell knows
+        user_env::ready().await;
+        found = first_git().await;
+    }
+    if let (Some(git), Ok(mut known)) = (&found, FOUND.lock()) {
+        *known = Some(git.clone());
+    }
+    found
+}
+
+#[cfg(target_os = "macos")]
+async fn first_git() -> Option<PathBuf> {
+    for dir in std::env::split_paths(&user_env::child_path()) {
+        let git = dir.join("git");
+        if git.is_file() && (git != Path::new("/usr/bin/git") || apple_tools_have_git().await) {
+            return Some(git);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+async fn apple_tools_have_git() -> bool {
+    let Ok(out) = Command::new("/usr/bin/xcode-select").arg("-p").output().await else {
+        return false;
+    };
+    let folder = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    out.status.success() && Path::new(&folder).join("usr/bin/git").is_file()
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn git_program() -> Option<PathBuf> {
+    Some("git".into())
+}
+
+fn no_git() -> String {
+    if cfg!(target_os = "macos") {
+        "Git is not installed. Open Terminal and run \"xcode-select --install\", or install Git with \
+         Homebrew. Then try again."
+    } else {
+        "Git is not installed. Install it, then close Sangi and open it again."
+    }
+    .to_string()
+}
+
+async fn git_command(cwd: &Path) -> Result<Command, String> {
+    if !cwd.is_dir() {
+        return Err(format!("The folder {} does not exist.", cwd.display()));
+    }
+    let mut cmd = Command::new(git_program().await.ok_or_else(no_git)?);
+    // Names in a diff as they are, not as octal numbers, and always as `git status` gives them
+    for setting in ["core.quotePath", "diff.relative", "diff.noprefix", "diff.mnemonicPrefix"] {
+        cmd.args(["-c", &format!("{setting}=false")]);
+    }
+    cmd.current_dir(cwd);
+    user_env::apply(&mut cmd);
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("Failed to invoke git: {}", e))?;
+    Ok(cmd)
+}
+
+async fn git_output(cmd: &mut Command) -> Result<String, String> {
+    let output = cmd.output().await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            no_git()
+        } else {
+            format!("Failed to invoke git: {}", e)
+        }
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(stderr);
@@ -220,26 +326,50 @@ async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    git_output(git_command(cwd).await?.args(args)).await
+}
+
+/// Names a file as `git status` does: from the top of the repository, which can be above the
+/// project, and with [ ] and * as plain characters.
+fn at_top(path: &str) -> String {
+    format!(":(top,literal){path}")
+}
+
+/// The folder that the paths of `git status` start from.
+async fn top_level(cwd: &Path) -> Result<PathBuf, String> {
+    let top = run_git(cwd, &["rev-parse", "--show-toplevel"]).await?;
+    Ok(PathBuf::from(top.trim_end_matches(['\r', '\n'])))
+}
+
 pub async fn get_git_status(cwd: &str) -> GitStatusResult {
+    let none = |error| GitStatusResult {
+        is_git_repo: false,
+        branch: None,
+        ahead: 0,
+        behind: 0,
+        files: Vec::new(),
+        error,
+    };
     let root = PathBuf::from(cwd);
     if !root.exists() {
-        return GitStatusResult {
-            is_git_repo: false,
-            branch: None,
-            ahead: 0,
-            behind: 0,
-            files: Vec::new(),
-        };
+        return none(None);
     }
 
-    let Ok(porcelain) = run_git(&root, &["status", "--porcelain=v1", "-b"]).await else {
-        return GitStatusResult {
-            is_git_repo: false,
-            branch: None,
-            ahead: 0,
-            behind: 0,
-            files: Vec::new(),
-        };
+    let status = async {
+        let mut cmd = git_command(&root).await?;
+        // In English, as some of its words are looked for below
+        cmd.env("LC_ALL", "C").args(["status", "--porcelain=v1", "-b", "-z"]);
+        git_output(&mut cmd).await
+    };
+    let porcelain = match status.await {
+        Ok(text) => text,
+        Err(err) => {
+            let plain_folder = ["not a git repository", "must be run in a work tree"]
+                .iter()
+                .any(|reason| err.contains(reason));
+            return none((!plain_folder).then_some(err));
+        }
     };
 
     let mut branch: Option<String> = None;
@@ -247,7 +377,8 @@ pub async fn get_git_status(cwd: &str) -> GitStatusResult {
     let mut behind = 0usize;
     let mut files = Vec::new();
 
-    for line in porcelain.lines() {
+    let mut fields = porcelain.split('\0');
+    while let Some(line) = fields.next() {
         if let Some(rest) = line.strip_prefix("## ") {
             let branch_part = rest.split("...").next().unwrap_or(rest).trim();
             if !branch_part.is_empty() && branch_part != "HEAD (no branch)" {
@@ -275,13 +406,11 @@ pub async fn get_git_status(cwd: &str) -> GitStatusResult {
         }
         let x = line.chars().next().unwrap_or(' ');
         let y = line.chars().nth(1).unwrap_or(' ');
-        let raw_path = line[3..].trim();
-        let path = raw_path
-            .split(" -> ")
-            .last()
-            .unwrap_or(raw_path)
-            .trim_matches('"')
-            .to_string();
+        let path = line[3..].to_string();
+        if [x, y].iter().any(|c| matches!(c, 'R' | 'C')) {
+            // Its old name follows
+            fields.next();
+        }
 
         let (status, staged, unstaged) = if x == '?' && y == '?' {
             ("untracked".to_string(), false, true)
@@ -306,17 +435,11 @@ pub async fn get_git_status(cwd: &str) -> GitStatusResult {
     }
 
     // Populate diff numstat for tracked files
-    if let Ok(numstat) = run_git(&root, &["diff", "HEAD", "--numstat"]).await {
-        for line in numstat.lines() {
-            let parts: Vec<&str> = line.split('\t').collect();
-            if parts.len() >= 3 {
-                let add = parts[0].parse::<usize>().unwrap_or(0);
-                let del = parts[1].parse::<usize>().unwrap_or(0);
-                let fp = parts[2];
-                if let Some(entry) = files.iter_mut().find(|f| f.path == fp) {
-                    entry.additions = add;
-                    entry.deletions = del;
-                }
+    if let Ok(numstat) = run_git(&root, &["diff", "HEAD", "--numstat", "-z"]).await {
+        for (path, additions, deletions) in parse_numstat(&numstat) {
+            if let Some(entry) = files.iter_mut().find(|f| f.path == path) {
+                entry.additions = additions;
+                entry.deletions = deletions;
             }
         }
     }
@@ -327,7 +450,24 @@ pub async fn get_git_status(cwd: &str) -> GitStatusResult {
         ahead,
         behind,
         files,
+        error: None,
     }
+}
+
+/// The path, added and deleted lines of each file in the output of `git diff --numstat -z`.
+fn parse_numstat(text: &str) -> Vec<(String, usize, usize)> {
+    let mut fields = text.split('\0');
+    let mut files = Vec::new();
+    while let Some(field) = fields.next() {
+        let mut parts = field.splitn(3, '\t');
+        let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        // A renamed file has its old and its new name in fields of their own
+        let path = if path.is_empty() { fields.nth(1).unwrap_or_default() } else { path };
+        files.push((path.to_string(), add.parse().unwrap_or(0), del.parse().unwrap_or(0)));
+    }
+    files
 }
 
 fn extract_number_after(haystack: &str, needle: &str) -> Option<usize> {
@@ -359,20 +499,26 @@ pub async fn get_git_diff(cwd: &str, file_path: Option<String>) -> Result<String
     }
 
     if let Some(fp) = file_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        let file = at_top(fp);
         // Try diff against HEAD first
-        if let Ok(diff) = run_git(&root, &["diff", "HEAD", "--", fp]).await {
+        if let Ok(diff) = run_git(&root, &["diff", "HEAD", "--", &file]).await {
             if !diff.trim().is_empty() {
                 return Ok(diff);
             }
         }
         // Fallback: unstaged diff
-        if let Ok(diff) = run_git(&root, &["diff", "--", fp]).await {
+        if let Ok(diff) = run_git(&root, &["diff", "--", &file]).await {
             if !diff.trim().is_empty() {
                 return Ok(diff);
             }
         }
-        // Fallback: untracked new file
-        return Ok(new_file_diff(&root, fp).unwrap_or_default());
+        // Fallback: untracked new file, or a folder of them
+        let top = top_level(&root).await?;
+        if !fp.ends_with('/') {
+            return Ok(new_file_diff(&top, fp).unwrap_or_default());
+        }
+        let new_files = untracked_files(&top, &file).await?;
+        return Ok(new_files.iter().take(100).filter_map(|path| new_file_diff(&top, path)).collect());
     }
 
     // Full repo diff
@@ -411,16 +557,24 @@ pub fn write_workspace_file(
 }
 
 pub async fn git_stage_file(cwd: &str, file_path: &str) -> Result<(), String> {
-    run_git(Path::new(cwd), &["add", "--", file_path]).await?;
+    run_git(Path::new(cwd), &["add", "--", &at_top(file_path)]).await?;
     Ok(())
 }
 
 pub async fn git_unstage_file(cwd: &str, file_path: &str) -> Result<(), String> {
-    if run_git(Path::new(cwd), &["reset", "HEAD", "--", file_path])
-        .await
-        .is_err()
-    {
-        run_git(Path::new(cwd), &["rm", "--cached", "--", file_path]).await?;
+    let root = Path::new(cwd);
+    let mut names = vec![at_top(file_path)];
+    // A renamed file is two changes, and its old name is not to stay behind as deleted
+    let renamed = ["diff", "--cached", "--name-status", "--diff-filter=R", "-z", "HEAD"];
+    if let Ok(out) = run_git(root, &renamed).await {
+        let fields: Vec<&str> = out.split('\0').collect();
+        names.extend(fields.chunks_exact(3).filter(|f| f[2] == file_path).map(|f| at_top(f[1])));
+    }
+    let with_names = |args: &[&'static str]| {
+        args.iter().copied().chain(names.iter().map(String::as_str)).collect::<Vec<_>>()
+    };
+    if run_git(root, &with_names(&["reset", "HEAD", "--"])).await.is_err() {
+        run_git(root, &with_names(&["rm", "--cached", "--"])).await?;
     }
     Ok(())
 }
@@ -431,15 +585,19 @@ pub async fn git_stage_all(cwd: &str) -> Result<(), String> {
 }
 
 pub async fn git_discard_file(cwd: &str, file_path: &str, untracked: bool) -> Result<(), String> {
-    let root = PathBuf::from(cwd);
+    let root = Path::new(cwd);
+    let file = at_top(file_path);
     if untracked {
-        let target = root.join(file_path);
-        if target.is_file() {
-            fs::remove_file(&target).map_err(|e| format!("Failed removing untracked file: {}", e))?;
+        // Git leaves alone what it ignores and other repositories
+        let removed = run_git(root, &["clean", "-f", "-d", "--", &file]).await?;
+        if removed.is_empty() || !untracked_files(root, &file).await?.is_empty() {
+            return Err(format!(
+                "Not all of {file_path} was deleted. It may be gone already, or hold a repository of its own."
+            ));
         }
         return Ok(());
     }
-    run_git(&root, &["checkout", "--", file_path]).await?;
+    run_git(root, &["checkout", "--", &file]).await?;
     Ok(())
 }
 
@@ -590,8 +748,7 @@ struct WorktreePair {
 
 /// The worktree `cwd` is in and the main checkout, or None when `cwd` is not in a linked worktree.
 async fn worktree_pair(cwd: &str) -> Result<Option<WorktreePair>, String> {
-    let top = run_git(Path::new(cwd), &["rev-parse", "--show-toplevel"]).await?;
-    let root = PathBuf::from(top.trim());
+    let root = top_level(Path::new(cwd)).await?;
     let same = |path: &str| match (PathBuf::from(path).canonicalize(), root.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => Path::new(path) == root,
@@ -634,8 +791,8 @@ async fn worktree_base(pair: &WorktreePair) -> Result<String, String> {
     Ok(base.trim().to_string())
 }
 
-async fn untracked_files(root: &Path) -> Result<Vec<String>, String> {
-    let out = run_git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+async fn untracked_files(root: &Path, within: &str) -> Result<Vec<String>, String> {
+    let out = run_git(root, &["ls-files", "--others", "--exclude-standard", "-z", "--", within]).await?;
     Ok(out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
 }
 
@@ -645,23 +802,18 @@ pub async fn worktree_review(cwd: &str) -> Result<Option<WorktreeReview>, String
     };
     let base = worktree_base(&pair).await?;
     let numstat = run_git(&pair.root, &["diff", "--numstat", "--no-renames", "-z", &base]).await?;
-    let mut files: Vec<GitFileChange> = numstat
-        .split('\0')
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            let additions = parts.next()?.parse().unwrap_or(0);
-            let deletions = parts.next()?.parse().unwrap_or(0);
-            Some(GitFileChange {
-                path: parts.next()?.to_string(),
-                status: "modified".to_string(),
-                staged: false,
-                unstaged: false,
-                additions,
-                deletions,
-            })
+    let mut files: Vec<GitFileChange> = parse_numstat(&numstat)
+        .into_iter()
+        .map(|(path, additions, deletions)| GitFileChange {
+            path,
+            status: "modified".to_string(),
+            staged: false,
+            unstaged: false,
+            additions,
+            deletions,
         })
         .collect();
-    for path in untracked_files(&pair.root).await? {
+    for path in untracked_files(&pair.root, ".").await? {
         let additions = fs::read_to_string(pair.root.join(&path))
             .map(|text| text.lines().count())
             .unwrap_or(0);
@@ -688,7 +840,7 @@ pub async fn worktree_diff(cwd: &str) -> Result<String, String> {
     let pair = worktree_pair(cwd).await?.ok_or("This folder is not a worktree")?;
     let base = worktree_base(&pair).await?;
     let mut diff = run_git(&pair.root, &["diff", &base]).await?;
-    for path in untracked_files(&pair.root).await? {
+    for path in untracked_files(&pair.root, ".").await? {
         diff.push_str(&new_file_diff(&pair.root, &path).unwrap_or_default());
     }
     Ok(diff)
@@ -774,7 +926,8 @@ pub async fn worktree_remove(cwd: &str, force: bool) -> Result<(), String> {
 }
 
 pub async fn git_unstage_all(cwd: &str) -> Result<(), String> {
-    run_git(Path::new(cwd), &["reset", "HEAD"]).await?;
+    // Without HEAD, which a repository with no commits does not have
+    run_git(Path::new(cwd), &["reset"]).await?;
     Ok(())
 }
 
@@ -942,6 +1095,9 @@ mod tests {
 
         git_unstage_file(cwd, "README.md").await.unwrap();
         git_stage_all(cwd).await.unwrap();
+        git_unstage_all(cwd).await.unwrap();
+        assert_eq!(get_git_status(cwd).await.files[0].status, "untracked");
+        git_stage_all(cwd).await.unwrap();
         git_commit(cwd, "initial commit").await.unwrap();
 
         let commits = git_recent_commits(cwd, 5).await.unwrap();
@@ -985,6 +1141,145 @@ mod tests {
         let _ = fs::remove_dir_all(&wt_dir);
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn search_finds_accents_however_they_are_stored() {
+        let tmp = std::env::temp_dir().join(format!("sangi_search_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cwd = tmp.to_str().unwrap();
+        let resume = "re\u{301}sume\u{301}.md";
+        for path in [resume, "Library/notes.txt", "code/Library/notes.txt", ".DS_Store"] {
+            write_workspace_file(cwd, path, "x").unwrap();
+        }
+        let find = |query: &str, home: Option<&Path>, most: usize| -> Vec<String> {
+            let found = search_files(cwd, query, 10, home, most).unwrap();
+            found.into_iter().map(|f| f.relative_path).collect()
+        };
+        // The name is given back as it is on disk
+        assert_eq!(find("R\u{c9}s", None, MOST_VISITED), [resume]);
+        assert_eq!(find("re\u{301}s", None, MOST_VISITED), [resume]);
+
+        // Of the home folder of a Mac, not of a project
+        assert_eq!(find("notes", Some(&tmp), MOST_VISITED), ["code/Library/notes.txt"]);
+        assert_eq!(find("notes", Some(&tmp.join("code")), MOST_VISITED).len(), 2);
+        assert!(find("DS_Store", None, MOST_VISITED).is_empty());
+        assert!(find("notes", None, 1).is_empty());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Names as macOS gives them to screenshots, in a project that is a folder of a repository.
+    #[tokio::test]
+    async fn git_handles_any_name_in_a_part_of_a_repository() {
+        let tmp = std::env::temp_dir().join(format!("sangi_names_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let project = tmp.join("apps/my app");
+        fs::create_dir_all(&project).unwrap();
+        let (top, cwd) = (tmp.to_str().unwrap(), project.to_str().unwrap());
+
+        let plain = get_git_status(cwd).await;
+        assert!(!plain.is_git_repo);
+        assert_eq!(plain.error, None);
+
+        run_git(&tmp, &["init", "-b", "main"]).await.unwrap();
+        run_git(&tmp, &["config", "user.name", "Sangi Tester"]).await.unwrap();
+        run_git(&tmp, &["config", "user.email", "sangi@test.local"]).await.unwrap();
+        run_git(&tmp, &["config", "core.autocrlf", "false"]).await.unwrap();
+        // Settings of the user that change the names in a diff
+        run_git(&tmp, &["config", "diff.relative", "true"]).await.unwrap();
+        run_git(&tmp, &["config", "diff.noprefix", "true"]).await.unwrap();
+
+        let shot = "apps/my app/Screenshot 10.22.33\u{202f}AM.txt";
+        let names = [shot, "apps/my app/caf\u{e9} [1].txt", "outside \u{5c71}.txt"];
+        let status = |want: &'static str| async move {
+            let status = get_git_status(cwd).await;
+            assert_eq!(status.error, None);
+            let mut files: Vec<_> =
+                status.files.into_iter().filter(|f| f.status == want).map(|f| f.path).collect();
+            files.sort();
+            files
+        };
+
+        write_workspace_file(top, "apps/my app/start.txt", "one\ntwo\nthree\n").unwrap();
+        write_workspace_file(top, "apps/my app/caf\u{e9} 1.txt", "not this one\n").unwrap();
+        git_stage_all(cwd).await.unwrap();
+        git_commit(cwd, "start").await.unwrap();
+        for name in names {
+            write_workspace_file(top, name, "a\n").unwrap();
+        }
+        assert_eq!(status("untracked").await, names);
+        for name in names {
+            let diff = get_git_diff(cwd, Some(name.into())).await.unwrap();
+            assert!(diff.contains(&format!("+++ b/{name}\n")) && diff.contains("+a"), "{diff}");
+            git_stage_file(cwd, name).await.unwrap();
+        }
+        assert_eq!(status("added").await, names);
+        git_unstage_file(cwd, shot).await.unwrap();
+        assert_eq!(status("untracked").await, [shot]);
+        git_stage_file(cwd, shot).await.unwrap();
+        git_commit(cwd, "names").await.unwrap();
+
+        // Only the named file changes, not the one its brackets would stand for
+        for name in names.iter().copied().chain(["apps/my app/caf\u{e9} 1.txt"]) {
+            write_workspace_file(top, name, "a\nb\n").unwrap();
+        }
+        let changed = get_git_status(cwd).await.files;
+        assert!(changed.iter().all(|f| f.status == "modified" && f.additions > 0), "{changed:?}");
+        let diff = get_git_diff(cwd, Some(shot.into())).await.unwrap();
+        assert!(diff.contains(&format!("+++ b/{shot}")) && diff.contains("+b"), "{diff}");
+        for name in names {
+            git_discard_file(cwd, name, false).await.unwrap();
+        }
+        assert_eq!(status("modified").await, ["apps/my app/caf\u{e9} 1.txt"]);
+        git_discard_file(cwd, "apps/my app/caf\u{e9} 1.txt", false).await.unwrap();
+
+        // A renamed file has one name, and no longer takes the next file along
+        let renamed = if cfg!(windows) { "apps/my app/\u{e9}nd.txt" } else { "apps/my app/a -> \u{e9}.txt" };
+        run_git(&tmp, &["mv", "apps/my app/start.txt", renamed]).await.unwrap();
+        write_workspace_file(top, renamed, "one\ntwo\nthree\nfour\n").unwrap();
+        write_workspace_file(top, names[2], "z\n").unwrap();
+        let files = get_git_status(cwd).await.files;
+        let seen: Vec<_> =
+            files.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.additions)).collect();
+        assert_eq!(seen, [(renamed, "renamed", 1), (names[2], "modified", 1)]);
+        git_unstage_file(cwd, renamed).await.unwrap();
+        assert!(get_git_status(cwd).await.files.iter().all(|f| !f.staged));
+        git_discard_file(cwd, renamed, true).await.unwrap();
+        git_discard_file(cwd, "apps/my app/start.txt", false).await.unwrap();
+        git_discard_file(cwd, names[2], false).await.unwrap();
+        assert!(get_git_status(cwd).await.files.is_empty());
+
+        // A new folder is one entry, and goes with what is in it
+        write_workspace_file(top, "apps/new \u{e9}/deep/a.txt", "x\n").unwrap();
+        write_workspace_file(top, "apps/new \u{e9}/b.txt", "y\n").unwrap();
+        assert_eq!(status("untracked").await, ["apps/new \u{e9}/"]);
+        let diff = get_git_diff(cwd, Some("apps/new \u{e9}/".into())).await.unwrap();
+        assert!(diff.contains("+x") && diff.contains("+y"), "{diff}");
+        git_discard_file(cwd, "apps/new \u{e9}/", true).await.unwrap();
+        assert!(!tmp.join("apps/new \u{e9}").exists());
+
+        // What was not deleted is said, and a repository of its own is never deleted
+        assert!(git_discard_file(cwd, "apps/gone.txt", true).await.is_err());
+        run_git(&tmp, &["init", "inner"]).await.unwrap();
+        write_workspace_file(top, "inner/a.txt", "x\n").unwrap();
+        assert!(git_discard_file(cwd, "inner/", true).await.is_err());
+        assert!(tmp.join("inner/a.txt").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn a_git_that_fails_says_why() {
+        let tmp = std::env::temp_dir().join(format!("sangi_broken_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        run_git(&tmp, &["init"]).await.unwrap();
+        fs::write(tmp.join(".git/config"), "[core\n").unwrap();
+        let status = get_git_status(tmp.to_str().unwrap()).await;
+        assert!(!status.is_git_repo);
+        assert!(status.error.unwrap().contains("config"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     #[tokio::test]
     async fn worktree_review_merge_conflict_and_removal() {
         let tmp = std::env::temp_dir().join(format!("sangi_review_test_{}", std::process::id()));

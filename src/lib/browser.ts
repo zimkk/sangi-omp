@@ -1,3 +1,4 @@
+import { isMacPlatform } from "./platform";
 import { isInsideWorkspace } from "./ompProtocol";
 
 export interface PageSize {
@@ -40,6 +41,8 @@ export interface BrowserPage {
   dialog: BrowserDialog | null;
   /** What an agent may not download from it. */
   refused: string | null;
+  /** Where the last download of the user went, if the engine does not show it itself. */
+  saved: string | null;
   /** A page it tried to open without a click. */
   blocked: string | null;
   /** The page that opened it, which comes back when it is closed. */
@@ -138,10 +141,11 @@ export function isOwnPage(url: string, cwd: string): boolean {
 const SEARCH = "https://www.google.com/search?q=";
 
 /** What was typed into the address bar as an address, or a search for it. */
-export function toAddress(typed: string): string {
+export function toAddress(typed: string, mac = isMacPlatform()): string {
   const text = typed.trim();
   if (!text) return "about:blank";
-  if (/^[a-z]:[\\/]/i.test(text)) return encodeURI(`file:///${text.replace(/\\/g, "/")}`).replace(/#/g, "%23");
+  const file = /^[a-z]:[\\/]/i.test(text) ? `/${text.replace(/\\/g, "/")}` : mac && /^\/[^/]/.test(text) && text;
+  if (file) return encodeURI(`file://${file}`).replace(/#/g, "%23").replace(/\?/g, "%3F");
   if (/^(https?|file):\/\//i.test(text) || text === "about:blank") return text;
   const host = text.split(/[/?#]/)[0].replace(/:\d+$/, "");
   const named = /^[^\s:@]+$/.test(host) && !/\s/.test(text);

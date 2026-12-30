@@ -17,7 +17,6 @@ import React, {
 import {
   deleteSavedSession,
   exportSessionToDisk,
-  getDefaultWorkspaceDir,
   getGitDiff,
   getGitStatus,
   getProjectRoot,
@@ -35,12 +34,16 @@ import {
   ompStopSession,
   ompUpdateAgents,
   pickWorkspaceFolder,
+  subscribeMenu,
   subscribeOmpEvents,
   writeWorkspaceFile,
 } from "../lib/tauri";
 import { inSangi, parseExtraEnv } from "../lib/format";
 import { clockRun } from "../lib/activity";
 import { isPanelShortcut } from "../lib/terminals";
+import { isImeKey, isMod } from "../lib/input";
+import { holds } from "../components/Popover";
+import { isMacPlatform } from "../lib/platform";
 import { BLOCKED_FLOW, flowPrompt, needsTaskTool } from "../lib/flow";
 import { attemptBranch, isBusy, samePath } from "../lib/orchestration";
 import { parseProjects, patchProject, projectKey, type ProjectSettings } from "../lib/projects";
@@ -325,13 +328,15 @@ export type SettingsSection =
   | "accounts"
   | "tools"
   | "harness"
-  | "updates";
+  | "updates"
+  | "about";
 
 export interface AppContextValue {
   theme: "dark" | "light";
   toggleTheme: () => void;
   sidebarOpen: boolean;
   setSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  sidebarMadeRoom: React.RefObject<boolean>;
   inspectorOpen: boolean;
   setInspectorOpen: React.Dispatch<React.SetStateAction<boolean>>;
   inspectorTab: InspectorTab;
@@ -501,11 +506,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const [sidebarOpen, setSidebarOpen] = useState(savedPanels.sidebar !== false);
+  /** The sidebar made room by itself, and comes back once there is enough of it. */
+  const sidebarMadeRoom = useRef(false);
   const [inspectorOpen, setInspectorOpen] = useState(savedPanels.inspector === true);
   useEffect(() => {
     localStorage.setItem(
       STORAGE_PANELS,
-      JSON.stringify({ sidebar: sidebarOpen, inspector: inspectorOpen })
+      JSON.stringify({ sidebar: sidebarOpen || sidebarMadeRoom.current, inspector: inspectorOpen })
     );
   }, [inspectorOpen, sidebarOpen]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("changes");
@@ -1152,7 +1159,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const bootTabOmp = useCallback(
     async (tabId: string, cwd: string, opts?: BootOptions) => {
-      if (closedTabs.current.has(tabId)) return;
+      if (!cwd || closedTabs.current.has(tabId)) return;
       const boot: Boot = { opts: opts ?? {}, nested: settingsRef.current.nestedAgents };
       boots.current.set(tabId, boot);
       printed.current.delete(tabId);
@@ -1940,19 +1947,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         appendLog(tabId, "stderr", "stderr", stderrEnv.line);
         const line = { text: stderrEnv.line, at: Date.now() };
         printed.current.set(tabId, [...(printed.current.get(tabId) ?? []), line].slice(-50));
-        if (
-          stderrEnv.line.includes("No default model selected") ||
-          stderrEnv.line.includes("ANTHROPIC_API_KEY") ||
-          stderrEnv.line.includes("models.yml")
-        ) {
-          updateTab(tabId, (t) => ({
-            ...t,
-            connectionStatus: "error",
-            connectionError: t.connectionError
-              ? `${t.connectionError}\n${stderrEnv.line}`
-              : stderrEnv.line,
-          }));
-        }
       },
       (exitEnv) => {
         if (!mounted) return;
@@ -2048,40 +2042,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             continue;
           }
           boots.current.set(tab.id, { opts: {}, nested: settingsRef.current.nestedAgents, started: true });
-          void requestSyncState(tab.id);
+          // Left between the engine's start and its answers, a tab would go on waiting for them
+          void requestSyncState(tab.id).then(() => updateTab(tab.id, t =>
+            t.connectionStatus === "connecting" ? { ...t, connectionStatus: "ready" } : t));
           void subscribeToAgents(tab.id).catch(() => {});
           void refreshGitForTab(tab.id, tab.cwd);
           if (!restored) {
             void loadHistory(tab.id).then(entries => updateTab(tab.id, t => ({ ...t, entries }))).catch(() => {});
             void refreshModels(tab.id, true);
+          } else if (!tab.entries.length) {
+            void loadHistory(tab.id).then(entries => updateTab(tab.id, t =>
+              t.entries.length ? t : { ...t, entries })).catch(() => {});
           }
         }
         void refreshSessions();
         return;
       }
-      let cwd = tabsRef.current[0]?.cwd;
-      if (!cwd) {
-        cwd = await getDefaultWorkspaceDir();
-        if (cancelled) return;
-        localStorage.setItem(STORAGE_ACTIVE_WORKSPACE, cwd);
-        setWorkspaces((prev) => {
-          const next = prev.includes(cwd) ? prev : [cwd, ...prev];
-          localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
-          return next;
-        });
-        updateTab(tabsRef.current[0].id, (t) => ({ ...t, cwd }));
-      } else {
-        setWorkspaces((prev) => {
-          const next = prev.includes(cwd) ? prev : [cwd, ...prev];
-          localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
-          return next;
-        });
+      const { id: firstId, cwd } = tabsRef.current[0];
+      // At the very first start the user is asked for a folder, which starts the session
+      if (!cwd || boots.current.has(firstId)) {
+        await refreshSessions();
+        return;
       }
+      setWorkspaces((prev) => {
+        const next = prev.includes(cwd) ? prev : [cwd, ...prev];
+        localStorage.setItem(STORAGE_WORKSPACES, JSON.stringify(next));
+        return next;
+      });
 
       await refreshSessions();
-      if (!cancelled && detected.found && cwd) {
+      if (!cancelled && detected.found) {
         await bootTabOmp(tabsRef.current[0].id, cwd);
-      } else if (!cancelled && cwd) {
+      } else if (!cancelled) {
         await refreshGitForTab(tabsRef.current[0].id, cwd);
       }
     })();
@@ -2147,9 +2139,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     ) => {
       const targetCwd =
-        cwdOverride ||
-        tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.cwd ||
-        ".";
+        cwdOverride || tabsRef.current.find((t) => t.id === activeTabIdRef.current)?.cwd;
+      // No folder has been chosen yet
+      if (!targetCwd) return;
       registerWorkspace(targetCwd);
       const newTab = createEmptyTab(
         targetCwd,
@@ -2223,7 +2215,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (flow && source?.ompState.canStartAgents === false && needsTaskTool(flow, settingsRef.current.team)) {
         throw new Error(BLOCKED_FLOW);
       }
-      const cwd = source?.cwd || ".";
+      if (!source?.cwd) throw new Error("Choose a project folder first.");
+      const { cwd } = source;
       const stamp = Date.now();
       const group = models.length > 1 ? makeId("group") : undefined;
       const title = (flow?.goal.trim() || prompt.trim()).split("\n")[0].slice(0, 64);
@@ -2345,8 +2338,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPermissionMode(next);
   }, [setPermissionMode]);
 
+  /** What both a shortcut and the menu bar of a Mac do. Filled once all of it exists. */
+  const commands = useRef<Record<string, () => void>>({});
+  useEffect(() => {
+    if (!isMacPlatform()) return;
+    const listening = subscribeMenu((item) => {
+      // The profile dialog lies above anything these would open
+      if (!document.querySelector("dialog[open]")) commands.current[item]?.();
+    });
+    return () => void listening.then((unlisten) => unlisten());
+  }, []);
+
   // Global keyboard shortcuts (Claude Code + Antigravity + Vercel)
   useEffect(() => {
+    const mac = isMacPlatform();
     const isComposer = (target: EventTarget | null) =>
       (target as HTMLElement | null)?.dataset?.composer !== undefined;
     const isOtherField = (target: EventTarget | null) =>
@@ -2373,8 +2378,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     const isPageKey = (key: string, shiftKey: boolean) => !shiftKey && /^[wtl]$/.test(key);
     const handler = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      const mod = e.metaKey || e.ctrlKey;
+      if (e.defaultPrevented || isImeKey(e)) return;
+      const mod = isMod(e);
       // Loading the window again would lose what is open in it
       if (e.key === "F5" || (mod && e.key.toLowerCase() === "r")) {
         e.preventDefault();
@@ -2383,7 +2388,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (
         mod &&
         isPageKey(e.key.toLowerCase(), e.shiftKey) &&
-        (e.target as HTMLElement | null)?.closest?.('section[aria-label="Browser"]')
+        holds(document.querySelector<HTMLElement>('section[aria-label="Browser"]'), e.target as Node)
       ) {
         e.preventDefault();
         void pageKey(e.key.toLowerCase()).catch(() => {});
@@ -2399,23 +2404,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCommandPaletteOpen((v) => !v);
-      } else if (mod && e.key.toLowerCase() === "m") {
+        commands.current.palette();
+      } else if (mod && !mac && e.key.toLowerCase() === "m") {
         e.preventDefault();
         setSettingsSection("accounts");
         setSettingsOpen((v) => !v);
       } else if (mod && e.key.toLowerCase() === "t") {
         e.preventDefault();
         void openNewTab();
-      } else if (mod && e.key.toLowerCase() === "w") {
+      } else if (mod && !(mac && e.shiftKey) && e.key.toLowerCase() === "w") {
         e.preventDefault();
-        void closeTab(activeTabIdRef.current);
+        commands.current["close-tab"]();
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
         if (browserSupported.current) setBrowserOpen((v) => !v);
       } else if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        setSidebarOpen((v) => !v);
+        commands.current["toggle-sidebar"]();
       } else if (mod && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setTerminalOpen((v) => !v);
@@ -2427,13 +2432,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setMainView((v) => (v === "chat" ? "board" : "chat"));
       } else if (mod && e.key === ",") {
         e.preventDefault();
-        setSettingsOpen((v) => !v);
+        commands.current.settings();
       } else if (e.shiftKey && e.key === "Tab") {
         if (inLeadChat(e.target)) {
           e.preventDefault();
           cyclePermissionMode();
         }
       } else if (e.key === "Escape") {
+        // One that nobody prevents takes a Mac window out of full screen
+        if (mac) e.preventDefault();
         if (commandPaletteOpen) {
           setCommandPaletteOpen(false);
         } else if (settingsOpen) {
@@ -2464,13 +2471,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (isPageKey(key, shiftKey)) return pageKey(key).catch(() => {});
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: true, cancelable: true })
+        new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: !mac, metaKey: mac, cancelable: true })
       );
     };
     return () => window.removeEventListener("keydown", handler);
   }, [
     browserSupported,
-    closeTab,
     commandPaletteOpen,
     cyclePermissionMode,
     localAgents,
@@ -2512,17 +2518,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setMainView("chat");
       const tabId = activeTabIdRef.current;
       const current = tabsRef.current.find((t) => t.id === tabId);
-      // A session belongs to its workspace: one with messages stays open there
-      if (current && (hasWork(current) || (current.cwd !== path && current.entries.some(isSentToModel)))) {
+      // A session belongs to its workspace: one with messages stays open there. Before the first
+      // folder is chosen there is no session yet, only what may have been typed.
+      if (current?.cwd && (hasWork(current) || (current.cwd !== path && current.entries.some(isSentToModel)))) {
         await openNewTab(path);
         return;
       }
       registerWorkspace(path);
       closeAgentOf(tabId);
       modeBeforePlan.current.delete(tabId);
-      updateTab(tabId, () => ({
+      updateTab(tabId, (t) => ({
         ...createEmptyTab(path, "New session", false, settingsRef.current.defaultPermissionMode),
         id: tabId, mcpId: makeId("session"),
+        composerDraft: t.composerDraft, composerImages: t.composerImages,
       }));
       await bootTabOmp(tabId, path);
     },
@@ -2621,6 +2629,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [bootTabOmp, closeAgentOf, hasWork, openNewTab, updateTab]
   );
+
+  /** Behind a dialog the tab, and what its session is doing, cannot be seen. */
+  const behindDialog = () => Boolean(document.querySelector('dialog[open], [aria-modal="true"]'));
+  commands.current = {
+    settings: () => setSettingsOpen((v) => !v),
+    palette: () => setCommandPaletteOpen((v) => !v),
+    "toggle-sidebar": () => setSidebarOpen((v) => !v),
+    "new-session": () => {
+      if (!behindDialog()) void startFreshSession();
+    },
+    "open-project": () => void addWorkspaceViaDialog(),
+    "close-tab": () => {
+      if (!behindDialog()) void closeTab(activeTabIdRef.current);
+    },
+  };
 
   const resumeSavedSession = useCallback(
     async (session: SavedSessionSummary, inNewTab = false) => {
@@ -2723,7 +2746,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const restartIdleSessions = useCallback(async () => {
     setOmpDetectInfo(await ompDetect(settingsRef.current.ompPath || undefined));
     const open = tabsRef.current.filter((t) => t.connectionStatus === "ready");
-    await Promise.all(open.filter((t) => !isBusy(t)).map((t) => restartTab(t.id)));
+    // What kept a session from starting may be gone now
+    const failed = tabsRef.current.filter((t) => t.connectionStatus === "error");
+    await Promise.all([...failed, ...open.filter((t) => !isBusy(t))].map((t) => restartTab(t.id)));
     return open.filter(isBusy).length;
   }, [restartTab]);
 
@@ -3303,6 +3328,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toggleTheme,
         sidebarOpen,
         setSidebarOpen,
+        sidebarMadeRoom,
         inspectorOpen,
         setInspectorOpen,
         inspectorTab,

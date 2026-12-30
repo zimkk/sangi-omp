@@ -18,9 +18,10 @@ Run `./scripts/test-windows-update.ps1` on Windows. It checks the application id
 | Fresh profile | OMP setup, provider login, optional profile, model selection and first message work. No unexpected extension appears. |
 | Upgrade | Upgrade the last stable release with the same package type. Projects, settings and old conversations survive. Only one copy of the app remains. |
 | Windows | Test dragging empty title space with a physical mouse, double-click, restore, minimize, snap, close and reopen. Check both normal and high DPI. |
+| macOS | Run the [Mac check](../.github/workflows/mac-check.yml) on the branch and look at its screenshots. On a Mac, download the DMG with a browser and follow the [Mac steps](guide.md#install-on-a-mac). Quit from the menu, the Dock and by logging out, and check that the workspace returns. |
 | Workspace | Search history, switch projects, resume a session and check drafts at minimum window size. |
 | Delegation | Run independent tasks in parallel, inspect the results, cancel a second run and verify cleanup. Test both approval and refusal. |
-| Tools | Run a local server, hide and reopen the terminal, exercise the Windows browser, then close the shell and confirm the server stops. |
+| Tools | Run a local server, hide and reopen the terminal, exercise the built-in browser on Windows and macOS, then close the shell and confirm the server stops. |
 | Distribution | Exercise Windows setup and MSI separately, both Mac architectures, and Linux packages. Verify package names, CPU, hashes, launch and uninstall. |
 
 ## Stage and publish

@@ -1,5 +1,6 @@
 import { baseName } from "./format";
 import { samePath } from "./orchestration";
+import { isMod } from "./input";
 import { isMacPlatform } from "./platform";
 
 /** One terminal tab. It belongs to the folder it was opened in, whichever session is shown. */
@@ -78,11 +79,20 @@ export function runningUnseen(state: Terminals, open: boolean, folder: string): 
 export const isTerminalToggle = (
   e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
   mac = isMacPlatform()
-) => (mac ? e.metaKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "j";
+) => isMod(e, mac) && e.key.toLowerCase() === "j";
 
 /** Let the app handle panel shortcuts without stealing Ctrl+B or Ctrl+O from the shell. */
 export const isPanelShortcut = (
   e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
   mac = isMacPlatform()
 ) => isTerminalToggle(e, mac) ||
-  ((mac ? e.metaKey : e.ctrlKey) && !e.altKey && e.shiftKey && /^[bo]$/i.test(e.key));
+  (isMod(e, mac) && e.shiftKey && /^[bo]$/i.test(e.key));
+
+/** What a Mac's own Terminal does on these: ⌘K clears the shell and ⌘W closes it. */
+export const macShellKey = (
+  e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+  mac = isMacPlatform()
+): "clear" | "close" | null =>
+  !mac || !isMod(e, mac) || e.shiftKey
+    ? null
+    : ({ k: "clear", w: "close" } as const)[e.key.toLowerCase()] ?? null;

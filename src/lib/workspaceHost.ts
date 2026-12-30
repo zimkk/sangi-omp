@@ -15,6 +15,8 @@ export interface Workspace {
   prompts: [string, { text: string; images?: ImageAttachment[] }][];
 }
 type Saved = Workspace & { cursor: number };
+/** How the error of a request begins that got no answer. */
+export const CONNECTION_LOST = "Workspace connection lost";
 type Attachment = {
   snapshot: Saved | null;
   running: [string, string][];
@@ -78,6 +80,7 @@ async function poll() {
           cursor = seq;
         }
       });
+      saveSoon();
     }
   } catch (err) {
     window.dispatchEvent(new CustomEvent("sangi-host-error", { detail: String(err) }));
@@ -88,7 +91,98 @@ async function poll() {
   }
 }
 
-export function trackWorkspace(get: () => Workspace) { current = get; }
+export function trackWorkspace(get: () => Workspace) {
+  current = get;
+  saveSoon();
+}
+
+// Stay entirely in worker memory. Never persist chat contents, RPCs,
+// credentials or terminal scrollback in localStorage.
+const toSave = (t: SessionTab): SessionTab => ({ ...t, rpcLog: [], liveAgent: undefined });
+
+function sameTab(a: SessionTab | undefined, b: SessionTab) {
+  return !!a && Object.keys({ ...a, ...b }).every(key => key === "rpcLog" || key === "liveAgent" ||
+    Object.is(a[key as keyof SessionTab], b[key as keyof SessionTab]));
+}
+
+/** Finds out what changed since the state the worker has. A tab that did not is sent as its ID. */
+export class Checkpoints {
+  private tabs = new Map<string, SessionTab>();
+  private rest = "";
+
+  /** The next checkpoint, or nothing when the worker has it all. */
+  next(w: Workspace, at: number) {
+    const tabs = w.tabs.map(t => sameTab(this.tabs.get(t.id), t) ? t.id : toSave(t));
+    const rest = JSON.stringify([{ ...w, tabs: w.tabs.map(t => t.id) }, at]);
+    if (rest === this.rest && tabs.every(t => typeof t === "string")) return;
+    const saved = new Map(w.tabs.map(t => [t.id, t]));
+    return {
+      request: { snapshot: { ...w, tabs, cursor: at }, busy: needsHost(w), working: w.tabs.some(isBusy) },
+      /** Called once the worker has it. */
+      done: () => { this.tabs = saved; this.rest = rest; },
+    };
+  }
+
+  /** The worker may not have what was sent, so everything is sent again. */
+  reset() { this.tabs.clear(); this.rest = ""; }
+}
+
+const checkpoints = new Checkpoints();
+const SAVE_EVERY = 1000;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saveDelay = SAVE_EVERY;
+let saving = false;
+let saveAgain = false;
+let failedSaves = 0;
+let lastUrgent = "";
+
+/** What must not wait: whether anything goes on, what is asked or waits to be sent, and what a
+ *  session may do unasked, which the worker acts on. */
+function urgent(w: Workspace) {
+  return JSON.stringify([needsHost(w), w.tabs.some(isBusy), w.prompts.map(p => p[0]),
+    w.tabs.map(t => [t.id, t.permissionMode, t.pendingUiRequests.map(r => r.id)])]);
+}
+
+/** Gives the worker the state of the window from time to time. The system can end Sangi without
+ *  asking the window, and the page can crash or be loaded again. */
+function saveSoon() {
+  // A worker of an older version does not know checkpoints
+  if (!attachment || leaving || !current || failedSaves > 2) return;
+  const now = urgent(current());
+  if (now !== lastUrgent) {
+    lastUrgent = now;
+    void save();
+  } else saveTimer ??= setTimeout(save, saveDelay);
+}
+
+async function save() {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  if (saving) { saveAgain = true; return; }
+  if (leaving || !current || failedSaves > 2) return;
+  const started = performance.now();
+  const checkpoint = checkpoints.next(current(), cursor);
+  if (!checkpoint) return;
+  saving = true;
+  try {
+    const sent = host("checkpoint", checkpoint.request);
+    // Long chats take a while to pass on, which must not slow down the window
+    saveDelay = Math.max(SAVE_EVERY, 20 * (performance.now() - started));
+    await sent;
+    checkpoint.done();
+    failedSaves = 0;
+  } catch {
+    checkpoints.reset();
+    failedSaves += 1;
+    saveTimer ??= setTimeout(save, 5000);
+  } finally {
+    saving = false;
+  }
+  if (saveAgain) {
+    saveAgain = false;
+    void save();
+  }
+}
 
 export function recoverTerminals(saved: Terminals | undefined, folders: Record<string, string>): Terminals {
   const shells = (saved?.shells ?? []).map(shell => ({
@@ -137,10 +231,7 @@ export async function leaveWorkspace(restart = false, stop = false) {
     if (stop || (w && !needsHost(w) && !restart)) {
       await host("stopAll");
     } else if (w) {
-      // Stay entirely in worker memory. Never persist chat contents, RPCs,
-      // credentials or terminal scrollback in localStorage.
-      const tabs = w.tabs.map(t => ({ ...t, rpcLog: [], liveAgent: undefined }));
-      await host("detach", { snapshot: { ...w, tabs, cursor } });
+      await host("detach", { snapshot: { ...w, tabs: w.tabs.map(toSave), cursor } });
     }
     await invoke("app_finish_update", { restart });
   } catch (err) {

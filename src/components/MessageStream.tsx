@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { startProblem } from "../lib/startProblems";
-import { detectInstalledAgents } from "../lib/tauri";
+import { providerSetup, scan } from "../lib/providerScan";
+import { providerRows } from "../lib/providers";
 import { sessionActivity } from "../lib/activity";
 import { ActivityLine, WorkedFor, WorkingMark } from "./Activity";
+import { LinkedText } from "./WebLink";
 import { ChatEntries } from "./ChatEntries";
 import { ExtensionUiCard } from "./ExtensionUiCard";
-import type { DetectedAgentInfo } from "../types/omp";
 
 export function MessageStream({ started }: { started: boolean }) {
   const {
@@ -34,21 +35,23 @@ export function MessageStream({ started }: { started: boolean }) {
   };
   const activity = sessionActivity(activeTab);
   const problem = startProblem(connectionError ?? "");
-  const [detectedLocalAgents, setDetectedLocalAgents] = useState<DetectedAgentInfo[]>([]);
+  const noProvider = connectionStatus === "error" && problem === "provider";
+  const [foundHere, setFoundHere] = useState<string[]>([]);
 
   useEffect(() => {
+    if (!noProvider) return;
     let active = true;
-    detectInstalledAgents(settings.ompPath || undefined)
-      .then((list) => {
-        if (active) {
-          setDetectedLocalAgents(list.filter((a) => a.signedInLocally || a.linkedInOmp));
-        }
+    scan(providerSetup(settings, activeTab.cwd))
+      .then((found) => {
+        if (!active) return;
+        setFoundHere(providerRows(found).filter((p) => p.state === "found").map((p) => p.name));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [settings.ompPath, connectionStatus]);
+    // Only what it asks for counts, not every setting
+  }, [noProvider, settings.ompPath, settings.profile, settings.extraEnvText, activeTab.cwd]);
 
   // Follow new output only while the reader is at the bottom. Their own message, and a
   // request that needs an answer, always scroll into view.
@@ -56,6 +59,8 @@ export function MessageStream({ started }: { started: boolean }) {
   const lastIsUser = entries[entries.length - 1]?.kind === "user";
   useEffect(() => {
     if (lastIsUser || pendingUiRequests.length > 0) latest();
+    // In a low window the chat itself can be out of sight above the composer
+    if (pendingUiRequests.length > 0) scrollRef.current?.scrollIntoView({ block: "nearest" });
   }, [lastEntryId, lastIsUser, pendingUiRequests.length]);
 
   useEffect(() => {
@@ -73,7 +78,7 @@ export function MessageStream({ started }: { started: boolean }) {
 
   return (
     <div
-      className={`relative flex min-h-0 flex-col overflow-hidden ${started ? "flex-1" : "shrink"}`}
+      className={`relative flex flex-col overflow-hidden ${started ? "min-h-40 flex-1" : "shrink-0"}`}
     >
       {/* Subtle inline Todo progress strip */}
       {flatTodos.length > 0 && (
@@ -116,16 +121,17 @@ export function MessageStream({ started }: { started: boolean }) {
               {connectionStatus === "error" && connectionError ? (
                 <div className="mt-7 w-full max-w-[470px] rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/90 p-4 text-left backdrop-blur-sm">
                   <div className="text-body font-medium text-[var(--text-primary)]">
-                    This session could not start
+                    {noProvider ? "Connect a provider to start" : "This session could not start"}
                   </div>
-                  <p className="mt-1 text-body leading-relaxed break-words whitespace-pre-line text-[var(--status-red)]">
-                    {connectionError}
-                  </p>
-                  {problem === "account" && (
-                    <p className="mt-2 text-body leading-relaxed text-[var(--text-secondary)]">
-                      {detectedLocalAgents.length > 0
-                        ? `If no account is connected yet, link one found on this device: ${detectedLocalAgents.map((a) => a.name.split(" ")[0]).join(", ")}.`
-                        : "If no account is connected yet, sign in or connect a local model server."}
+                  {noProvider ? (
+                    <p className="mt-1 text-body leading-relaxed text-[var(--text-secondary)]">
+                      {foundHere.length > 0
+                        ? `Sangi found ${new Intl.ListFormat("en").format(foundHere.slice(0, 4))} on this computer. Connect one of them, or any other provider you have an account or a key for.`
+                        : "Sangi works with over a hundred providers. Sign in to one, paste a key, or connect a model server on this computer."}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-body leading-relaxed break-words whitespace-pre-line text-[var(--status-red)]">
+                      <LinkedText text={connectionError} />
                     </p>
                   )}
                   <div className="mt-3.5 flex items-center gap-2">
@@ -134,7 +140,9 @@ export function MessageStream({ started }: { started: boolean }) {
                       onClick={() => openSettings(problem === "omp" ? "harness" : "accounts")}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-body font-medium text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
                     >
-                      <span>{problem === "account" ? "Open accounts" : "Open settings"}</span>
+                      <span>
+                        {noProvider ? "Connect a provider" : problem === "account" ? "Open accounts" : "Open settings"}
+                      </span>
                       <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                     <button
@@ -166,7 +174,7 @@ export function MessageStream({ started }: { started: boolean }) {
               {connectionStatus === "error" && connectionError && (
                 <div role="alert" className="flex items-center gap-3 text-body">
                   <span className="min-w-0 break-words whitespace-pre-line text-[var(--status-red)]">
-                    {connectionError}
+                    <LinkedText text={connectionError} />
                   </span>
                   <button
                     type="button"

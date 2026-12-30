@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   extraEnvText: "",
   browserTools: true,
   browserSites: [],
+  signInBrowser: "",
+  linkBrowser: "",
   themePreference: "dark",
   brandAccent: "ember",
   watermarkEnabled: false,
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminalCursorBlink: true,
   terminalFontSize: 12.5,
   terminalShowBanner: false,
+  terminalOptionAsMeta: false,
 };
 
 export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
@@ -50,6 +53,8 @@ export function mergeAppSettings(raw: Partial<AppSettings> | null | undefined): 
     browserSites: Array.isArray(raw.browserSites)
       ? raw.browserSites.filter((site) => typeof site === "string" && site)
       : [],
+    signInBrowser: typeof raw.signInBrowser === "string" ? raw.signInBrowser : "",
+    linkBrowser: typeof raw.linkBrowser === "string" ? raw.linkBrowser : "",
     maxAgents:
       typeof raw.maxAgents === "number" && Number.isFinite(raw.maxAgents)
         ? Math.min(32, Math.max(0, Math.round(raw.maxAgents)))
@@ -98,10 +103,10 @@ export const SANGI_TERM_THEME_DARK = {
 } as const;
 
 export const SANGI_TERM_THEME_LIGHT = {
-  background: "#f4f4f2",
+  background: "#e3e0d9",
   foreground: "#1c1917",
   cursor: "#d95b34",
-  cursorAccent: "#f4f4f2",
+  cursorAccent: "#e3e0d9",
   selectionBackground: "rgba(217, 91, 52, 0.18)",
   selectionForeground: "#1c1917",
   black: "#1c1917",

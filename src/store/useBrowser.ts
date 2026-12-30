@@ -58,6 +58,7 @@ const newPage = (id: string, tabId: string, url: string, opener?: BrowserPage): 
   zoom: 1,
   dialog: null,
   refused: null,
+  saved: null,
   blocked: null,
   opener: opener?.id ?? null,
   stray: false,
@@ -334,7 +335,7 @@ export function useBrowser(store: Store) {
   }, []);
 
   const dismissNote = useCallback(
-    (pageId: string) => patch(pageId, () => ({ refused: null, blocked: null })),
+    (pageId: string) => patch(pageId, () => ({ refused: null, saved: null, blocked: null })),
     [patch]
   );
 
@@ -371,7 +372,7 @@ export function useBrowser(store: Store) {
 
   const runTool = useCallback(
     async (tabId: string, name: string, args: Record<string, unknown>, wanted: () => boolean): Promise<ToolContent[]> => {
-      if (!supportedRef.current) throw new Error("The browser is only available on Windows so far.");
+      if (!supportedRef.current) throw new Error("The browser of Sangi is not available on this system. It needs Windows or macOS.");
       const free = () => {
         if (heldRef.current[tabId]) {
           throw new Error("The user has taken over the browser. Go on without it, or end your turn and let them tell you when it is free.");
@@ -437,6 +438,8 @@ export function useBrowser(store: Store) {
     ({ page: id, kind, data }: BrowserEvent, pressed: (key: string, shift: boolean) => void) => {
       const d = (data ?? {}) as Record<string, unknown>;
       if (kind === "popup") {
+        // It belongs to a sign-in, which takes care of its own pages
+        if (d.private === true) return;
         const opener = page(String(d.opener));
         if (!opener) return void browserClose(id).catch(() => {});
         change((cur) => {
@@ -496,6 +499,9 @@ export function useBrowser(store: Store) {
         case "download-refused":
           patch(id, () => ({ refused: String(data) }));
           break;
+        case "downloaded":
+          patch(id, () => ({ saved: String(data) }));
+          break;
         case "popup-blocked":
           patch(id, () => ({ blocked: String(data) || null }));
           break;
@@ -527,7 +533,6 @@ export function useBrowser(store: Store) {
   /** Set by the app: what to do with its shortcuts pressed in a page, and to show the pane. */
   const onKey = useRef<(key: string, shift: boolean) => unknown>(() => {});
   useEffect(() => {
-    // Once: this also closes what is left from before the window was reloaded
     void browserSupported().then((yes) => {
       supportedRef.current = yes;
       setSupported(yes);

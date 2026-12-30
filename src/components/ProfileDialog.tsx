@@ -3,6 +3,7 @@ import { UserRound } from "lucide-react";
 import { displayName, initials, PROFILE_KEY } from "../lib/profile";
 import { useApp } from "../store/useAppStore";
 import { useCover } from "../lib/covers";
+import { isImeKey, isMod } from "../lib/input";
 
 export function Avatar({ name }: { name: string }) {
   return (
@@ -50,7 +51,14 @@ export function ProfileDialog({ initial, close }: {
   return (
     <dialog ref={dialog} aria-labelledby="profile-title"
       onCancel={(event) => { event.preventDefault(); cancel(); }}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        // Left to the system, ⌘W closes the window and Esc takes it out of full screen
+        const closes = event.key === "Escape" || (isMod(event) && event.key.toLowerCase() === "w");
+        if (!closes || isImeKey(event)) return;
+        event.preventDefault();
+        cancel();
+      }}
       className="m-auto w-[min(400px,92vw)] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 text-[var(--text-primary)] shadow-2xl backdrop:bg-black/50">
       <form onSubmit={(event) => { event.preventDefault(); save(name); }}>
         <h1 id="profile-title" className="text-xl font-semibold tracking-tight">{first ? "Welcome to Sangi" : "Edit profile"}</h1>

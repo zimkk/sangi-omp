@@ -1,230 +1,157 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal as XTerm } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import {
-  Check,
-  CheckCircle2,
-  Cpu,
-  Download,
-  LogIn,
-  Plus,
-  Radar,
-  Radio,
-  RefreshCw,
-  Save,
-  Sparkles,
-  Terminal,
-  X,
-} from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RefreshCw, Search, X } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { CODE_INPUT } from "../lib/input";
+import { preferredModelForProvider, splitSelector } from "../lib/modelPicker";
+import { matchesProvider, providerRows, type ProviderRow, type ProviderState, type SignIns } from "../lib/providers";
+import { providerSetup, scan } from "../lib/providerScan";
 import {
-  detectInstalledAgents,
-  getProvidersStatus,
+  connectServer,
+  disconnectProvider,
   isTauriRuntime,
-  openExternalUrl,
-  probeLocalLlms,
-  ptyKill,
-  ptyResize,
-  ptySpawnOmpLogin,
-  ptyWrite,
   readModelsYml,
-  refreshOmpModelsCatalog,
-  registerLocalProvider,
-  subscribePtyEvents,
+  saveProviderKey,
+  switchProviderOn,
   writeModelsYml,
 } from "../lib/tauri";
-import {
-  SANGI_TERM_THEME_DARK,
-  SANGI_TERM_THEME_LIGHT,
-} from "./TerminalDrawer";
-import { preferredModelForProvider, splitSelector } from "../lib/modelPicker";
-import { addTerminalLinks } from "../lib/terminalLinks";
-import { LoginFlowController, type LoginRunState } from "../lib/authFlow";
-import type {
-  DetectedAgentInfo,
-  LocalLlmServerInfo,
-  ProvidersStatusResult,
-} from "../types/omp";
+import type { ProviderScan, ProviderSetup } from "../types/omp";
+import { ProviderCard, type ProviderActions } from "./ProviderCard";
+import { FIELD, PLAIN_BUTTON, QUIET_BUTTON, SOLID_BUTTON } from "./ProviderButtons";
 
-function EmbeddedLoginTerminal({
-  runId,
-  provider,
-  cwd,
-  ompPath,
-  theme,
-  controller,
-  onCompleted,
-  onClose,
-}: {
-  runId: number;
-  provider: string;
-  cwd: string;
-  ompPath?: string;
-  theme: "dark" | "light";
-  controller: LoginFlowController;
-  onCompleted: (succeeded: boolean, exitCode: number | null) => void;
-  onClose: () => void;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<XTerm | null>(null);
-  const onCompletedRef = useRef(onCompleted);
-  onCompletedRef.current = onCompleted;
+/** How many of the providers that are not connected are listed at first. */
+const FIRST = 12;
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-  const [exited, setExited] = useState(false);
-  const [exitCode, setExitCode] = useState<number | null>(null);
-  const ptyId = `sangi-omp-login-${runId}`;
-
-  // Update terminal theme in-place without ever respawning the login process
-  useEffect(() => {
-    if (termRef.current) {
-      termRef.current.options.theme =
-        theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT;
-    }
-  }, [theme]);
-
-  // Spawn `omp login` STRICTLY ONCE per explicit `runId`
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-
-    const term = new XTerm({
-      cursorBlink: true,
-      cursorStyle: "bar",
-      cursorWidth: 2,
-      fontSize: 12,
-      lineHeight: 1.45,
-      fontFamily:
-        '"Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-      theme: theme === "dark" ? SANGI_TERM_THEME_DARK : SANGI_TERM_THEME_LIGHT,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(el);
-    fit.fit();
-    term.focus();
-    termRef.current = term;
-    // A sign-in belongs in the browser the user is signed in with
-    const webLinks = addTerminalLinks(term, {
-      open: (url) => void openExternalUrl(url).catch(() => {}),
-      hint: () => "Open in your browser",
-    });
-
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-
-    if (!isTauriRuntime()) {
-      term.writeln("Run inside Tauri desktop app (`bun run tauri:dev`) for interactive sign-in.");
-    } else {
-      subscribePtyEvents(
-        (env) => {
-          if (!disposed && env.ptyId === ptyId) {
-            term.write(env.data);
-          }
-        },
-        (id, code) => {
-          if (!disposed && id === ptyId) {
-            const res = controller.completeRun(runId, code);
-            if (!res.firstCompletion) return;
-            setExited(true);
-            setExitCode(code);
-            if (res.succeeded) {
-              term.writeln(
-                "\r\n\x1b[32m✓ Authentication complete — refreshing Sangi models…\x1b[0m"
-              );
-            } else {
-              term.writeln(
-                `\r\n\x1b[33mLogin exited with code ${code ?? "?"}. Close or try again.\x1b[0m`
-              );
-            }
-            onCompletedRef.current(res.succeeded, code);
-          }
-        }
-      ).then((fn) => {
-        if (disposed) {
-          fn();
-          return;
-        }
-        unlisten = fn;
-        if (!controller.claimSpawn(runId)) {
-          return;
-        }
-        void ptySpawnOmpLogin(
-          ptyId,
-          cwd || ".",
-          provider === "__interactive__" ? undefined : provider,
-          ompPath,
-          term.cols,
-          term.rows
-        ).catch((err) => {
-          term.writeln(`\x1b[31mFailed to start the sign-in: ${String(err)}\x1b[0m`);
-        });
-      });
-
-      term.onData((data) => {
-        void ptyWrite(ptyId, data);
-      });
-    }
-
-    const ro = new ResizeObserver(() => {
-      try {
-        fit.fit();
-        if (isTauriRuntime()) void ptyResize(ptyId, term.cols, term.rows).catch(() => {});
-      } catch {
-        // ignore
-      }
-    });
-    ro.observe(el);
-
-    return () => {
-      disposed = true;
-      termRef.current = null;
-      ro.disconnect();
-      unlisten?.();
-      webLinks.dispose();
-      term.dispose();
-      void ptyKill(ptyId);
-    };
-    // Intentionally scoped ONLY to `runId` (one explicit user click = at most one spawn)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId]);
-
+function Section({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-lg">
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2">
-        <div className="flex items-center gap-2 font-mono text-caption text-[var(--text-primary)]">
-          <Terminal className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} />
-          <span>
-            omp login {provider === "__interactive__" ? "(interactive)" : provider}
-          </span>
-          {exited && (
-            <span
-              className="rounded px-1.5 py-0.2 text-micro"
-              style={{
-                backgroundColor:
-                  exitCode === 0 || exitCode === null
-                    ? "var(--status-green-bg)"
-                    : "var(--status-amber-bg)",
-                color:
-                  exitCode === 0 || exitCode === null
-                    ? "var(--status-green)"
-                    : "var(--status-amber)",
-              }}
-            >
-              {exitCode === 0 || exitCode === null ? "authenticated" : `exit ${exitCode}`}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <X className="h-3.5 w-3.5" />
+    <section aria-label={title}>
+      <h3 className="mb-2 flex items-baseline gap-2 px-1 text-body font-semibold text-[var(--text-primary)]">
+        {title}
+        <span className="text-caption font-normal text-[var(--text-muted)] tabular-nums">{count}</span>
+      </h3>
+      <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/** Adds a server that Sangi does not know by itself. */
+function OwnServer({ onAdd }: { onAdd: (name: string, url: string, key: string) => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [key, setKey] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <form
+      className="space-y-2 px-4 py-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setAdding(true);
+        setProblem(null);
+        try {
+          await onAdd(name, url, key);
+          setName("");
+          setUrl("");
+          setKey("");
+        } catch (err) {
+          setProblem(errorText(err));
+        } finally {
+          setAdding(false);
+        }
+      }}
+    >
+      <div className="flex flex-wrap gap-2">
+        <input
+          aria-label="Name of the server"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Name"
+          {...CODE_INPUT}
+          className={`${FIELD} flex-[1_1_110px]`}
+        />
+        <input
+          aria-label="Address of the server"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="http://localhost:8000/v1"
+          {...CODE_INPUT}
+          className={`${FIELD} flex-[2_1_190px] font-mono`}
+        />
+        <input
+          aria-label="Key of the server"
+          type="password"
+          autoComplete="off"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder="Key (optional)"
+          className={`${FIELD} flex-[1_1_140px]`}
+        />
+        <button type="submit" disabled={adding || !name.trim() || !url.trim()} className={SOLID_BUTTON}>
+          {adding ? "Connecting" : "Add"}
         </button>
       </div>
-      <div ref={hostRef} className="h-56 w-full p-2" />
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-caption text-[var(--text-muted)]">
-        Complete sign-in in your browser (or paste the callback code here). Tokens stay in Sangi's encrypted vault on this computer.
+      {problem && (
+        <p role="alert" className="text-caption leading-relaxed break-words text-[var(--status-red)]">
+          {problem}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function ModelsFile({ setup, onSaved, onClose }: { setup: ProviderSetup; onSaved: () => Promise<void>; onClose: () => void }) {
+  const [path, setPath] = useState("");
+  const [text, setText] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    readModelsYml(setup).then(
+      ([where, content]) => {
+        setPath(where);
+        setText(content);
+      },
+      (err) => setProblem(errorText(err))
+    );
+  }, [setup]);
+  return (
+    <div className="space-y-2 px-4 py-3">
+      <div className="font-mono text-caption break-all text-[var(--text-muted)]">{path}</div>
+      {text !== null && (
+        <textarea
+          aria-label="models.yml"
+          rows={10}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          {...CODE_INPUT}
+          className={`${FIELD} w-full font-mono text-caption`}
+        />
+      )}
+      {problem && (
+        <p role="alert" className="text-caption text-[var(--status-red)]">
+          {problem}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className={QUIET_BUTTON} onClick={onClose}>
+          Close
+        </button>
+        <button
+          type="button"
+          disabled={text === null}
+          className={SOLID_BUTTON}
+          onClick={async () => {
+            try {
+              await writeModelsYml(setup, text ?? "");
+              onClose();
+              await onSaved();
+            } catch (err) {
+              setProblem(errorText(err));
+            }
+          }}
+        >
+          Save
+        </button>
       </div>
     </div>
   );
@@ -233,437 +160,301 @@ function EmbeddedLoginTerminal({
 export function AccountsPanel() {
   const {
     activeWorkspace,
+    activeTabId,
+    connectionStatus,
     settings,
-    theme,
     reconnectOmp,
+    restartIdleSessions,
+    requestRpc,
     selectModel,
     modelRows,
     recentModelCount,
     setSettingsOpen,
+    openSettings,
     importExternalSession,
   } = useApp();
 
-  const [detectedAgents, setDetectedAgents] = useState<DetectedAgentInfo[]>([]);
-  const [status, setStatus] = useState<ProvidersStatusResult | null>(null);
-  const [localServers, setLocalServers] = useState<LocalLlmServerInfo[]>([]);
+  const [found, setFound] = useState<ProviderScan | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [customUrl, setCustomUrl] = useState("");
-  const [customModelId, setCustomModelId] = useState("");
-  const [customProviderName, setCustomProviderName] = useState("local-llm");
-  const loginControllerRef = useRef<LoginFlowController>(new LoginFlowController());
-  const [loginState, setLoginState] = useState<LoginRunState>(() =>
-    loginControllerRef.current.getState()
-  );
-  const [feedback, setFeedback] = useState<string | null>(null);
-
-  // models.yml inline editor
-  const [ymlOpen, setYmlOpen] = useState(false);
-  const [ymlPath, setYmlPath] = useState("~/.omp/agent/models.yml");
-  const [ymlContent, setYmlContent] = useState("");
-  const [ymlSaved, setYmlSaved] = useState(false);
-
-  const customUrlRef = useRef(customUrl);
-  customUrlRef.current = customUrl;
-
-  const refreshAll = useCallback(async () => {
-    setScanning(true);
-    try {
-      const [agents, st, locals] = await Promise.all([
-        detectInstalledAgents(settings.ompPath || undefined),
-        getProvidersStatus(settings.ompPath || undefined),
-        probeLocalLlms(customUrlRef.current || undefined),
-      ]);
-      setDetectedAgents(agents.filter((a) => a.id !== "antigravity"));
-      setStatus(st);
-      setLocalServers(locals);
-    } finally {
-      setScanning(false);
-    }
-  }, [settings.ompPath]);
-
+  const [signIns, setSignIns] = useState<SignIns>([]);
+  const [query, setQuery] = useState("");
+  /** The row the user works on. It stays where it is, whatever a scan finds meanwhile. */
+  const [open, setOpen] = useState<{ id: string; state: ProviderState } | null>(null);
+  const [all, setAll] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [message, setMessage] = useState<{ text: string; failed?: boolean } | null>(null);
+  const runRef = useRef(0);
+  const messageRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    void refreshAll();
-  }, [refreshAll]);
+    messageRef.current?.scrollIntoView({ block: "nearest" });
+  }, [message]);
 
-  const startOmpLogin = useCallback((provider: string) => {
-    setFeedback(null);
-    const next = loginControllerRef.current.startLogin(provider);
-    setLoginState(next);
-  }, []);
+  const setup = useMemo(
+    () => providerSetup(settings, activeWorkspace),
+    [settings.ompPath, settings.profile, settings.extraEnvText, activeWorkspace]
+  );
 
-  const closeOmpLogin = useCallback(() => {
-    const next = loginControllerRef.current.cancel();
-    setLoginState(next);
-  }, []);
-
-  const handleLoginCompleted = useCallback(
-    async (succeeded: boolean, exitCode: number | null) => {
-      if (succeeded) {
-        setFeedback("Signed in successfully — refreshing model catalog and reconnecting…");
-        await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
-        await refreshAll();
-        await reconnectOmp();
-        setLoginState(loginControllerRef.current.reset());
-        setFeedback("✓ Account authenticated and connected to Sangi.");
-      } else {
-        setFeedback(`OAuth login exited (code ${exitCode ?? "?"}). You can retry anytime.`);
+  const look = useCallback(
+    async (how: "recent" | "again" | "thorough") => {
+      const run = ++runRef.current;
+      setScanning(true);
+      try {
+        const result = await scan(setup, how);
+        if (run === runRef.current) setFound(result);
+        return result;
+      } catch (err) {
+        if (run === runRef.current) setMessage({ text: errorText(err), failed: true });
+        return null;
+      } finally {
+        if (run === runRef.current) setScanning(false);
       }
     },
-    [reconnectOmp, refreshAll, settings.ompPath]
+    [setup]
   );
 
-  const handleUseAgent = async (agent: DetectedAgentInfo) => {
-    setFeedback(null);
-    if (agent.linkedInOmp && agent.defaultSelector) {
-      const provider = splitSelector(agent.defaultSelector)?.provider ?? "";
-      // omp ranks each provider's models; the detected selector is only the first one listed
-      const target = splitSelector(
-        preferredModelForProvider(provider, modelRows, recentModelCount) ?? agent.defaultSelector
-      );
-      if (target) await selectModel(target.provider, target.id);
+  useEffect(() => {
+    if (isTauriRuntime()) void look("recent");
+    return () => void runRef.current++;
+  }, [look]);
+
+  // A session also knows of sign-ins that have no models, such as for searching the web
+  useEffect(() => {
+    if (connectionStatus !== "ready") return;
+    let gone = false;
+    requestRpc<{ providers?: SignIns }>(activeTabId, { type: "get_login_providers" }).then(
+      (answer) => {
+        if (!gone) setSignIns(answer?.providers ?? []);
+      },
+      () => {}
+    );
+    return () => {
+      gone = true;
+    };
+  }, [activeTabId, connectionStatus, requestRpc]);
+
+  const rows = useMemo(() => providerRows(found, signIns), [found, signIns]);
+
+  /** Sessions learn of a provider when they start. Those at work are left alone. */
+  const changed = useCallback(
+    async (says: string, connected?: ProviderRow) => {
+      setMessage({ text: says });
+      const missing = (result: ProviderScan | null) =>
+        connected && !connected.use && !result?.models.some((m) => m.provider === connected.id);
+      // Of some, the engine has no models until it has asked them
+      let result = await look("again");
+      if (missing(result)) result = await look("thorough");
+      if (missing(result)) {
+        says = `${connected?.name} is signed in, but ${result?.error ? "its models are not there yet" : "it did not give any models. Your account may not include them"}. You do not need to sign in again.`;
+      }
+      if (result?.error) says = `${says} ${result.error}`;
+      if (missing(result) || result?.error) setMessage({ text: says, failed: true });
+      const busy = await restartIdleSessions();
+      const later =
+        busy === 1 ? "The session that is working now" : `The ${busy} sessions that are working now`;
+      if (busy > 0) setMessage((was) => ({ ...was, text: `${says} ${later} will notice after a restart.` }));
+    },
+    [look, restartIdleSessions]
+  );
+
+  /** Kept in mind even when the engine has no models of it, so that nobody signs in twice. */
+  const connectedNow = async (row: ProviderRow, method: string) => {
+    setSignIns((list) => [...list.filter((p) => p.id !== method), { id: method, authenticated: true }]);
+    if (found?.switchedOff.includes(row.id)) await switchProviderOn(setup, row.id).catch(() => {});
+    await changed(`${row.name} is connected.`, row);
+  };
+
+  const actions: ProviderActions = {
+    setup,
+    use: async (row) => {
+      // The engine ranks the models of each provider. The scan only has the first in its list.
+      const model = preferredModelForProvider(row.id, modelRows, recentModelCount);
+      const target = splitSelector(model ?? "");
       setSettingsOpen(false);
-      return;
-    }
-
-    if (agent.kind === "local_llm" && agent.localBaseUrl) {
-      if (agent.localModels.length === 0) {
-        setFeedback(
-          `${agent.name} is installed, but no models are currently served on ${agent.localBaseUrl}. Start it and pull a model first.`
-        );
-        return;
-      }
+      if (target && connectionStatus === "ready") await selectModel(target.provider, target.id);
+      else await reconnectOmp({ model: model ?? row.selector });
+    },
+    saveKey: async (row, method, key) => {
+      await saveProviderKey(setup, method.id, key);
+      void connectedNow(row, method.id);
+    },
+    signedIn: (row, method) => void connectedNow(row, method.id),
+    // The engine keeps a sign-in before it ends, so one that was closed early may hold all the same
+    signInStopped: (row, method) =>
+      void look("again").then((result) => {
+        const holds = result?.models.some((m) => m.provider === row.id);
+        if (holds && row.models === 0) void connectedNow(row, method.id);
+      }),
+    switchOn: async (row) => {
       try {
-        const path = await registerLocalProvider({
-          providerId: agent.id,
-          baseUrl: agent.localBaseUrl,
-          apiKey: "local",
-          models: agent.localModels,
-          contextWindow: 65536,
-          maxTokens: 8192,
-        });
-        setFeedback(
-          `Registered ${agent.localModels.length} model(s) from ${agent.name} in ${path}. Reconnecting…`
-        );
-        await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
-        await refreshAll();
-        await reconnectOmp({ model: `${agent.id}/${agent.localModels[0]}` });
+        await switchProviderOn(setup, row.id);
+        await changed(`${row.name} is turned on.`);
       } catch (err) {
-        setFeedback(err instanceof Error ? err.message : String(err));
+        setMessage({ text: errorText(err), failed: true });
       }
-      return;
-    }
-
-    if (agent.ompLoginProvider) {
-      startOmpLogin(agent.ompLoginProvider);
-    }
+    },
+    disconnect: async (row) => {
+      await disconnectProvider(setup, row.id);
+      setOpen(null);
+      const ways = new Set(row.methods.map((m) => m.id));
+      setSignIns((list) => list.filter((p) => !ways.has(p.id)));
+      void changed(row.added ? `${row.name} is removed.` : `${row.name} is disconnected.`);
+    },
+    importChats: (from) => {
+      setSettingsOpen(false);
+      void importExternalSession(from);
+    },
+    openEngineSettings: () => openSettings("harness"),
   };
 
-  const handleRegisterCustom = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customUrl.trim() || !customModelId.trim()) return;
-    setFeedback(null);
-    try {
-      const cleanBase = customUrl.trim().endsWith("/v1")
-        ? customUrl.trim()
-        : `${customUrl.trim().replace(/\/+$/, "")}/v1`;
-      const path = await registerLocalProvider({
-        providerId: customProviderName.trim() || "local-llm",
-        baseUrl: cleanBase,
-        apiKey: "local",
-        models: customModelId
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        contextWindow: 65536,
-        maxTokens: 8192,
-      });
-      setFeedback(`Saved custom local provider in ${path}. Reconnecting…`);
-      await refreshAll();
-      await reconnectOmp();
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const searching = query.trim() !== "";
+  // The one the user works on stays, or its sign-in would end
+  const matching = rows.filter((row) => row.id === open?.id || matchesProvider(row, query));
+  const inState = (state: ProviderRow["state"]) => matching.filter((row) => (open?.id === row.id ? open.state : row.state) === state);
+  const connected = inState("connected");
+  const here = inState("found");
+  const others = inState("available");
+  const listed = all || searching ? others : others.filter((row, i) => i < FIRST || row.id === open?.id);
+  const total = rows.filter((row) => row.state === "connected").length;
+  const models = rows.reduce((sum, row) => sum + row.models, 0);
 
-  const openModelsYmlEditor = async () => {
-    try {
-      const [p, content] = await readModelsYml();
-      setYmlPath(p);
-      setYmlContent(content);
-      setYmlOpen(true);
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const saveModelsYmlEditor = async () => {
-    try {
-      await writeModelsYml(ymlContent);
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
-      return;
-    }
-    setYmlSaved(true);
-    setTimeout(() => setYmlSaved(false), 1600);
-    await refreshAll();
-    await reconnectOmp();
-  };
-
-  const readyCount = detectedAgents.filter((a) => a.linkedInOmp || a.signedInLocally).length;
+  const cards = (list: ProviderRow[]) =>
+    list.map((row) => (
+      <ProviderCard
+        key={row.id}
+        row={row}
+        open={open?.id === row.id}
+        setOpen={(is) => {
+          if (is) setMessage(null);
+          setOpen(is ? { id: row.id, state: row.state } : null);
+        }}
+        actions={actions}
+      />
+    ));
 
   return (
-    <div className="space-y-5">
-      {/* Live Auto-Discovery Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
-        <div className="flex items-start gap-3">
-          <div
-            className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-            style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
-          >
-            <Radar className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} strokeWidth={1.75} />
-          </div>
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
           <div>
-            <div className="text-body font-medium text-[var(--text-primary)]">
-              Connected agents and models
-            </div>
-            <p className="mt-0.5 text-caption text-[var(--text-muted)]">
-              {scanning
-                ? "Checking local agents and model connections…"
-                : `${readyCount} signed-in or active agent${readyCount === 1 ? "" : "s"} detected · ${status?.totalModels ?? 0} models ready`}
+            <h3 className="text-body font-semibold text-[var(--text-primary)]">Providers</h3>
+            <p aria-live="polite" className="mt-0.5 text-caption text-[var(--text-muted)]">
+              {!found
+                ? scanning
+                  ? "Looking for what you have…"
+                  : "Connect the accounts, keys and servers you want to use."
+                : `${total} connected · ${models} ${models === 1 ? "model" : "models"} · ${rows.length} supported`}
             </p>
           </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={async () => {
-              setScanning(true);
-              await refreshOmpModelsCatalog(settings.ompPath || undefined).catch(() => {});
-              await refreshAll();
-              await reconnectOmp();
+            disabled={scanning}
+            onClick={() => {
+              setMessage(null);
+              void look("thorough");
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-caption font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+            className={PLAIN_BUTTON}
           >
-            <RefreshCw className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`} />
-            Rescan
-          </button>
-          <button
-            type="button"
-            onClick={() => startOmpLogin("__interactive__")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1.5 text-caption font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-          >
-            <LogIn className="h-3 w-3" />
-            All OAuth
+            <RefreshCw className={`size-3 ${scanning ? "animate-spin" : ""}`} />
+            {scanning ? "Scanning" : "Scan again"}
           </button>
         </div>
-      </div>
-
-      {/* Live interactive OAuth Login PTY Terminal (single-spawn guarded by runId) */}
-      {loginState.status === "running" && loginState.provider && (
-        <EmbeddedLoginTerminal
-          key={loginState.runId}
-          runId={loginState.runId}
-          provider={loginState.provider}
-          cwd={activeWorkspace}
-          ompPath={settings.ompPath || undefined}
-          theme={theme}
-          controller={loginControllerRef.current}
-          onCompleted={(succeeded, code) => void handleLoginCompleted(succeeded, code)}
-          onClose={closeOmpLogin}
-        />
-      )}
-
-      {feedback && (
-        <div className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2 font-mono text-caption text-[var(--text-primary)]">
-          {feedback}
-        </div>
-      )}
-
-      {/* Auto-Detected Agent Cards */}
-      <div className="space-y-2">
-        {detectedAgents.map((agent) => (
-          <div
-            key={agent.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-4 py-3 transition hover:border-[var(--border-default)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-body font-medium text-[var(--text-primary)]">
-                  {agent.name}
-                </span>
-
-                {agent.linkedInOmp ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-green-bg)] px-2 py-0.5 font-mono text-micro text-[var(--status-green)]">
-                    <CheckCircle2 className="h-2.5 w-2.5" />
-                    Active in Sangi ({agent.modelCount})
-                  </span>
-                ) : agent.signedInLocally ? (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-micro"
-                    style={{ backgroundColor: "var(--brand-soft)", color: "var(--brand)" }}
-                  >
-                    <Sparkles className="h-2.5 w-2.5" />
-                    Signed in locally
-                  </span>
-                ) : agent.installed ? (
-                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-micro text-[var(--text-secondary)]">
-                    Installed
-                  </span>
-                ) : (
-                  <span className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-micro text-[var(--text-muted)]">
-                    Available via OAuth
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-0.5 text-caption text-[var(--text-muted)]">
-                {agent.statusSummary}
-              </div>
-
-              {agent.localModels.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {agent.localModels.slice(0, 4).map((m) => (
-                    <span
-                      key={m}
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-micro text-[var(--text-secondary)]"
-                    >
-                      {m}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {agent.importSource && agent.signedInLocally && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    void importExternalSession(agent.importSource!);
-                  }}
-                  title={`Import ${agent.name} chat history`}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <Download className="h-3 w-3" />
-                  Import
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void handleUseAgent(agent)}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-caption font-medium transition ${
-                  agent.linkedInOmp
-                    ? "border border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                    : "bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-                }`}
-              >
-                {agent.linkedInOmp
-                  ? "Use Now"
-                  : agent.signedInLocally
-                    ? "Use with Sangi"
-                    : agent.kind === "local_llm"
-                      ? "Register Local"
-                      : "Sign in"}
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Custom Local OpenAI-Compatible Endpoint */}
-      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-body font-medium text-[var(--text-primary)]">
-            <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span>Custom Local / OpenAI-Compatible Server</span>
-          </div>
-          <div className="flex items-center gap-2 font-mono text-micro text-[var(--text-muted)]">
-            {localServers
-              .filter((s) => s.reachable)
-              .map((s) => (
-                <span key={s.id} className="inline-flex items-center gap-1">
-                  <Radio className="h-2.5 w-2.5" style={{ color: "var(--status-green)" }} />
-                  {s.name}
-                </span>
-              ))}
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+          <input
+            type="text"
+            aria-label="Search providers"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search providers, such as OpenCode, Z.AI or Groq"
+            {...CODE_INPUT}
+            className={`${FIELD} w-full py-2 pr-9 pl-8.5`}
+          />
+          {searching && (
             <button
               type="button"
-              onClick={() => void openModelsYmlEditor()}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-micro text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+              aria-label="Clear the search"
+              onClick={() => setQuery("")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
-              Edit models.yml
+              <X className="size-3.5" />
             </button>
-          </div>
+          )}
         </div>
-        <form onSubmit={handleRegisterCustom} className="grid grid-cols-3 gap-2">
-          <input
-            type="text"
-            value={customProviderName}
-            onChange={(e) => setCustomProviderName(e.target.value)}
-            placeholder="Provider ID (mlx-local)"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
-          />
-          <input
-            type="text"
-            value={customUrl}
-            onChange={(e) => setCustomUrl(e.target.value)}
-            placeholder="http://127.0.0.1:11434/v1"
-            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
-          />
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={customModelId}
-              onChange={(e) => setCustomModelId(e.target.value)}
-              placeholder="qwen2.5-coder:32b"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] px-2.5 py-1.5 font-mono text-caption text-[var(--text-primary)] outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!customUrl.trim() || !customModelId.trim()}
-              title="Add to Sangi"
-              className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-bg)] px-2.5 text-[var(--accent-fg)] disabled:opacity-35"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </form>
+        {(message || found?.error || found?.engineFound === false) && (
+          <p
+            ref={messageRef}
+            role="status"
+            className={`rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2 text-caption leading-relaxed break-words ${
+              message && !message.failed ? "text-[var(--text-primary)]" : "text-[var(--status-red)]"
+            }`}
+          >
+            {message?.text ??
+              found?.error ??
+              "Sangi's engine is not installed yet. Install it in Settings under Engine to connect providers."}
+          </p>
+        )}
       </div>
 
-      {/* Inline ~/.omp/agent/models.yml Editor */}
-      {ymlOpen && (
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-mono text-caption text-[var(--text-primary)]">{ymlPath}</span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void saveModelsYmlEditor()}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-caption font-medium text-[var(--accent-fg)]"
-              >
-                {ymlSaved ? <Check className="h-3 w-3" /> : <Save className="h-3 w-3" />}
-                {ymlSaved ? "Saved" : "Save & Reload"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setYmlOpen(false)}
-                className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-          <textarea
-            rows={8}
-            value={ymlContent}
-            onChange={(e) => setYmlContent(e.target.value)}
-            className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--bg-input)] p-2.5 font-mono text-caption text-[var(--text-primary)] outline-none"
-          />
-        </div>
+      {connected.length > 0 && (
+        <Section title="Connected" count={connected.length}>
+          {cards(connected)}
+        </Section>
       )}
+      {here.length > 0 && (
+        <Section title="Found on this computer" count={here.length}>
+          {cards(here)}
+        </Section>
+      )}
+      {others.length > 0 && (
+        <Section title="More providers" count={others.length}>
+          {cards(listed)}
+          {listed.length < others.length && (
+            <button
+              type="button"
+              onClick={() => setAll(true)}
+              className="w-full px-4 py-2.5 text-caption font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            >
+              Show all {others.length}
+            </button>
+          )}
+        </Section>
+      )}
+      {searching && matching.length === 0 && (
+        <p className="px-1 text-body text-[var(--text-muted)]">
+          No provider goes by “{query.trim()}”. If it offers an API like OpenAI's, add it below as your own server.
+        </p>
+      )}
+
+      <section aria-label="Your own server">
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2 px-1">
+          <div className="min-w-0 flex-[1_1_240px]">
+            <h3 className="text-body font-semibold text-[var(--text-primary)]">Your own server</h3>
+            <p className="mt-0.5 text-caption leading-relaxed text-[var(--text-muted)]">
+              Add any server with an API like OpenAI's. Sangi finds its models by itself.
+            </p>
+          </div>
+          <button type="button" className={QUIET_BUTTON} onClick={() => setEditing(!editing)}>
+            Edit models.yml
+          </button>
+        </div>
+        <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+          <OwnServer
+            onAdd={async (name, url, key) => {
+              const added = await connectServer(setup, name, url, key);
+              void changed(
+                `${added.provider} is connected with ${added.count} ${added.count === 1 ? "model" : "models"}.`
+              );
+            }}
+          />
+          {editing && (
+            <ModelsFile
+              setup={setup}
+              onSaved={() => changed("Your models.yml is saved.")}
+              onClose={() => setEditing(false)}
+            />
+          )}
+        </div>
+      </section>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import type { FlowPlan, FlowStep, Subagent, TeamMember } from "../types/omp";
 import { isRunning } from "./subagents";
 import { agentTitle, needsProgram } from "./localAgents";
 import { agentNames, memberNames, readyMembers } from "./team";
+import { isMacPlatform } from "./platform";
 
 export const NODE_WIDTH = 216;
 export const NODE_HEIGHT = 92;
@@ -90,6 +91,21 @@ export function freeName(plan: FlowPlan, base: string): string {
 export function addStep(plan: FlowPlan, id: string, step: Partial<FlowStep> = {}): FlowPlan {
   const { name = "New step", task = "", ...rest } = step;
   return { ...plan, steps: [...plan.steps, { ...rest, id, task, name: freeName(plan, name) }] };
+}
+
+/**
+ * Whether the wheel zooms the canvas, as a mouse's does, or moves it, as two fingers do. On a Mac
+ * the two cannot be told apart, so there only ⌘ or Ctrl zooms.
+ */
+export function wheelZooms(
+  e: Pick<WheelEvent, "ctrlKey" | "metaKey" | "deltaMode" | "deltaX" | "deltaY"> & { wheelDeltaY?: number },
+  mac = isMacPlatform()
+): boolean {
+  // Chromium reports a pinch as a wheel with Ctrl held
+  if (e.ctrlKey || e.metaKey) return true;
+  if (mac || e.deltaX !== 0 || e.deltaY === 0) return false;
+  // Every notch of a wheel counts 120, at any zoom of the interface
+  return e.deltaMode !== 0 || (!!e.wheelDeltaY && e.wheelDeltaY % 120 === 0);
 }
 
 /** How many steps have to finish before each one, counted along the longest path. */

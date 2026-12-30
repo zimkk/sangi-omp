@@ -17,6 +17,7 @@ import { agentTitle, parseReport } from "../lib/localAgents";
 import { useApp } from "../store/useAppStore";
 import { pickFiles, searchWorkspaceFiles } from "../lib/tauri";
 import { shortcut } from "../lib/platform";
+import { isImeKey } from "../lib/input";
 import { ModelPicker } from "./ModelPicker";
 import { splitPicked, withPicked } from "../lib/browser";
 import { PopoverPanel, useDismiss } from "./Popover";
@@ -193,12 +194,31 @@ export function Composer({ started }: { started: boolean }) {
     };
   }, [atQuery, activeWorkspace]);
 
+  const hint =
+    connectionStatus === "ready"
+      ? isStreaming
+        ? `Message to steer, or ${shortcut("⌥Enter")} to queue…`
+        : "Ask Sangi, @ for files, / for commands"
+      : connectionStatus === "connecting"
+        ? "Starting Sangi…"
+        : "Sangi is not connected";
+
+  // As tall as its text, which also wraps anew when the width changes
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [composerDraft]);
+    let width = -1;
+    const fit = () => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [composerDraft, hint]);
 
   const attachFiles = async (fileList: FileList | File[]) => {
     const loaded: ImageAttachment[] = [];
@@ -280,6 +300,7 @@ export function Composer({ started }: { started: boolean }) {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeKey(e)) return;
     const slashVisible = slashQuery !== null && matchingCommands.length > 0;
     const atVisible = atQuery !== null && atFiles.length > 0;
 
@@ -408,382 +429,370 @@ export function Composer({ started }: { started: boolean }) {
           </div>
         )}
 
-        {/* Slash Command Menu */}
-        {slashQuery !== null && matchingCommands.length > 0 && (
-          <div
-            style={{ boxShadow: "var(--shadow-popover)" }}
-            className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
-          >
-            <div ref={suggestionsRef} className="max-h-60 overflow-y-auto">
-              {matchingCommands.map((cmd, idx) => (
-                <button
-                  key={cmd.name}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applySlashCommand(cmd);
-                  }}
-                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition ${
-                    idx === selectedIndex
-                      ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                  }`}
-                >
-                  <span className="font-mono text-body font-medium text-[var(--text-primary)]">
-                    /{cmd.name}
-                  </span>
-                  <span className="max-w-[58%] truncate text-caption text-[var(--text-muted)]">
-                    {cmd.description}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* @file Mention Menu */}
-        {atQuery !== null && atFiles.length > 0 && (
-          <div
-            style={{ boxShadow: "var(--shadow-popover)" }}
-            className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl bg-[var(--bg-elevated)] p-1"
-          >
-            <div ref={suggestionsRef} className="max-h-56 overflow-y-auto">
-              {atFiles.map((file, idx) => (
-                <button
-                  key={file.relativePath}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applyFileMention(file);
-                  }}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-body transition ${
-                    idx === selectedIndex
-                      ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                  }`}
-                >
-                  <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
-                  <span className="truncate">{file.relativePath}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Crafted Floating Composer Surface */}
-        <div
-          style={{ boxShadow: "var(--shadow-composer)" }}
-          className={`rounded-[22px] border bg-[var(--bg-elevated)] transition-colors ${
-            dragOver
-              ? "border-[var(--status-blue)]"
-              : "border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
-          }`}
-        >
-          {images.length > 0 && (
-            <div className="flex flex-wrap gap-2 px-3.5 pt-3">
-              {images.map((img) => (
-                <div
-                  key={img.id}
-                  className="relative flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 pr-2"
-                >
-                  {img.base64 && (
-                    <img
-                      src={img.dataUrl}
-                      alt={img.name}
-                      className="h-7 w-7 rounded object-cover"
-                    />
-                  )}
-                  {img.element && (
-                    <SquareMousePointer
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]"
-                      strokeWidth={1.7}
-                    />
-                  )}
-                  <span
-                    title={img.element?.selector}
-                    className={`truncate text-micro text-[var(--text-secondary)] ${img.element ? "max-w-[200px]" : "max-w-[110px] font-mono"}`}
-                  >
-                    {img.name}
-                  </span>
+        <div className="relative">
+          {/* Slash Command Menu */}
+          {slashQuery !== null && matchingCommands.length > 0 && (
+            <PopoverPanel ownKeys className="w-full p-1">
+              <div ref={suggestionsRef} className="max-h-[min(15rem,calc(var(--popover-max)-0.5rem))] overflow-y-auto">
+                {matchingCommands.map((cmd, idx) => (
                   <button
+                    key={cmd.name}
                     type="button"
-                    aria-label={`Remove ${img.name}`}
-                    onClick={() => setImages((prev) => prev.filter((x) => x.id !== img.id))}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applySlashCommand(cmd);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition ${
+                      idx === selectedIndex
+                        ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                    }`}
                   >
-                    <X className="h-3 w-3" />
+                    <span className="font-mono text-body font-medium text-[var(--text-primary)]">
+                      /{cmd.name}
+                    </span>
+                    <span className="max-w-[58%] truncate text-caption text-[var(--text-muted)]">
+                      {cmd.description}
+                    </span>
                   </button>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </PopoverPanel>
           )}
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={composerDraft}
-            onChange={(e) => setComposerDraft(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            placeholder={
-              connectionStatus === "ready"
-                ? isStreaming
-                  ? `Message to steer, or ${shortcut("⌥Enter")} to queue…`
-                  : "Ask Sangi, @ for files, / for commands"
-                : connectionStatus === "connecting"
-                  ? "Starting Sangi…"
-                  : "Sangi is not connected"
-            }
-            aria-label="Message"
-            data-composer=""
-            autoFocus
-            className="sangi-quiet-focus w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[15px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
-          />
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) void attachFiles(e.target.files);
-              e.target.value = "";
-            }}
-          />
-
-          {/* Whisper-quiet borderless footer strip */}
-          <div
-            ref={footerRef}
-            className="flex flex-wrap items-center justify-between gap-y-1.5 px-3 pt-1 pb-2"
-          >
-            <div className="flex max-w-full min-w-0 items-center gap-1">
-              <div className="relative min-w-0">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={popover === "model"}
-                  title={
-                    ompState.model
-                      ? `Model: ${ompState.model.provider}/${ompState.model.id}`
-                      : "Select model"
-                  }
-                  onClick={() => togglePopover("model")}
-                  className="flex h-7 max-w-full items-center gap-1 rounded-lg px-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <span className="max-w-[200px] min-w-0 truncate">
-                    {ompState.model?.name || ompState.model?.id || "Select model"}
-                  </span>
-                  {switchingModel ? (
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin opacity-60" strokeWidth={1.7} />
-                  ) : (
-                    <ChevronDown className="h-3 w-3 shrink-0 opacity-60" strokeWidth={1.7} />
-                  )}
-                </button>
-                {popover === "model" && (
-                  <PopoverPanel ownKeys className="w-[380px]">
-                    <ModelPicker onClose={closePopover} />
-                  </PopoverPanel>
-                )}
+          {/* @file Mention Menu */}
+          {atQuery !== null && atFiles.length > 0 && (
+            <PopoverPanel ownKeys className="w-full p-1">
+              <div ref={suggestionsRef} className="max-h-[min(14rem,calc(var(--popover-max)-0.5rem))] overflow-y-auto">
+                {atFiles.map((file, idx) => (
+                  <button
+                    key={file.relativePath}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyFileMention(file);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-body transition ${
+                      idx === selectedIndex
+                        ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                    }`}
+                  >
+                    <FileCode className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.65} />
+                    <span className="truncate">{file.relativePath}</span>
+                  </button>
+                ))}
               </div>
+            </PopoverPanel>
+          )}
 
-              {thinkingLevels.length > 0 && (
-                <div className="relative shrink-0">
+          {/* Crafted Floating Composer Surface */}
+          <div
+            style={{ boxShadow: "var(--shadow-composer)" }}
+            className={`rounded-[22px] border bg-[var(--bg-elevated)] transition-colors ${
+              dragOver
+                ? "border-[var(--status-blue)]"
+                : "border-[var(--border-default)] focus-within:border-[var(--border-strong)]"
+            }`}
+          >
+            {images.length > 0 && (
+              <div className="flex flex-wrap gap-2 px-3.5 pt-3">
+                {images.map((img) => (
+                  <div
+                    key={img.id}
+                    className="relative flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-1 pr-2"
+                  >
+                    {img.base64 && (
+                      <img
+                        src={img.dataUrl}
+                        alt={img.name}
+                        className="h-7 w-7 rounded object-cover"
+                      />
+                    )}
+                    {img.element && (
+                      <SquareMousePointer
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]"
+                        strokeWidth={1.7}
+                      />
+                    )}
+                    <span
+                      title={img.element?.selector}
+                      className={`truncate text-micro text-[var(--text-secondary)] ${img.element ? "max-w-[200px]" : "max-w-[110px] font-mono"}`}
+                    >
+                      {img.name}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${img.name}`}
+                      onClick={() => setImages((prev) => prev.filter((x) => x.id !== img.id))}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={composerDraft}
+              onChange={(e) => setComposerDraft(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={hint}
+              aria-label="Message"
+              data-composer=""
+              autoFocus
+              className="sangi-quiet-focus w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[15px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            />
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void attachFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+
+            {/* Whisper-quiet borderless footer strip */}
+            <div
+              ref={footerRef}
+              className="flex flex-wrap items-center justify-between gap-y-1.5 px-3 pt-1 pb-2"
+            >
+              <div className="flex max-w-full min-w-0 items-center gap-1">
+                <div className="relative min-w-0">
                   <button
                     type="button"
-                    disabled={!isReady}
-                    aria-haspopup="menu"
-                    aria-expanded={popover === "effort"}
-                    onClick={() => togglePopover("effort")}
-                    title="Reasoning effort"
-                    className="inline-flex h-7 items-center rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    aria-haspopup="listbox"
+                    aria-expanded={popover === "model"}
+                    title={
+                      ompState.model
+                        ? `Model: ${ompState.model.provider}/${ompState.model.id}`
+                        : "Select model"
+                    }
+                    onClick={() => togglePopover("model")}
+                    className="flex h-7 max-w-full items-center gap-1 rounded-lg px-2 text-body font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                   >
-                    <span className="inline-block first-letter:uppercase">{effortLabel}</span>
+                    <span className="max-w-[200px] min-w-0 truncate">
+                      {ompState.model?.name || ompState.model?.id || "Select model"}
+                    </span>
+                    {switchingModel ? (
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin opacity-60" strokeWidth={1.7} />
+                    ) : (
+                      <ChevronDown className="h-3 w-3 shrink-0 opacity-60" strokeWidth={1.7} />
+                    )}
                   </button>
-                  {popover === "effort" && (
-                    <PopoverPanel className="w-40 p-1">
-                      {thinkingLevels.map((lvl) => (
-                        <button
-                          key={lvl}
-                          type="button"
-                          data-item
-                          role="menuitemradio"
-                          aria-checked={effort === lvl}
-                          onClick={() => {
-                            void selectThinkingLevel(lvl);
-                            closePopover();
-                          }}
-                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-body transition ${
-                            effort === lvl
-                              ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
-                              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                          }`}
-                        >
-                          <span className="capitalize">{lvl}</span>
-                          {effort === lvl && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-primary)]" />
-                          )}
-                        </button>
-                      ))}
+                  {popover === "model" && (
+                    <PopoverPanel ownKeys className="w-[380px]">
+                      <ModelPicker onClose={closePopover} />
                     </PopoverPanel>
                   )}
                 </div>
-              )}
 
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={popover === "mode"}
-                  onClick={() => togglePopover("mode")}
-                  data-permission={permissionMode}
-                  title={`${modeMeta.desc} (${shortcut("⇧Tab")})`}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: modeMeta.dot }}
-                  />
-                  <span>{modeMeta.label}</span>
-                </button>
-                {popover === "mode" && (
-                  <PopoverPanel className="w-60 p-1">
-                    {(["ask", "plan", "auto_edits", "yolo"] as PermissionMode[]).map((m) => {
-                      const meta = MODE_META[m];
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          data-item
-                          role="menuitemradio"
-                          aria-checked={permissionMode === m}
-                          onClick={() => {
-                            setPermissionMode(m);
-                            closePopover();
-                          }}
-                          className={`flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition ${
-                            permissionMode === m
-                              ? "bg-[var(--bg-surface-active)]"
-                              : "hover:bg-[var(--bg-surface-hover)]"
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 text-body font-medium text-[var(--text-primary)]">
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: meta.dot }}
-                            />
-                            {meta.label}
-                          </span>
-                          <span className="pl-3 text-caption text-[var(--text-muted)]">
-                            {meta.desc}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </PopoverPanel>
+                {thinkingLevels.length > 0 && (
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      disabled={!isReady}
+                      aria-haspopup="menu"
+                      aria-expanded={popover === "effort"}
+                      onClick={() => togglePopover("effort")}
+                      title="Reasoning effort"
+                      className="inline-flex h-7 items-center rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <span className="inline-block first-letter:uppercase">{effortLabel}</span>
+                    </button>
+                    {popover === "effort" && (
+                      <PopoverPanel className="w-40 p-1">
+                        {thinkingLevels.map((lvl) => (
+                          <button
+                            key={lvl}
+                            type="button"
+                            data-item
+                            role="menuitemradio"
+                            aria-checked={effort === lvl}
+                            onClick={() => {
+                              void selectThinkingLevel(lvl);
+                              closePopover();
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-body transition ${
+                              effort === lvl
+                                ? "bg-[var(--bg-surface-active)] font-medium text-[var(--text-primary)]"
+                                : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+                            }`}
+                          >
+                            <span className="capitalize">{lvl}</span>
+                            {effort === lvl && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-primary)]" />
+                            )}
+                          </button>
+                        ))}
+                      </PopoverPanel>
+                    )}
+                  </div>
                 )}
-              </div>
-            </div>
 
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              <div className="relative">
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={popover === "mode"}
+                    onClick={() => togglePopover("mode")}
+                    data-permission={permissionMode}
+                    title={`${modeMeta.desc} (${shortcut("⇧Tab")})`}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-body whitespace-nowrap text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: modeMeta.dot }}
+                    />
+                    <span>{modeMeta.label}</span>
+                  </button>
+                  {popover === "mode" && (
+                    <PopoverPanel className="w-60 p-1">
+                      {(["ask", "plan", "auto_edits", "yolo"] as PermissionMode[]).map((m) => {
+                        const meta = MODE_META[m];
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            data-item
+                            role="menuitemradio"
+                            aria-checked={permissionMode === m}
+                            onClick={() => {
+                              setPermissionMode(m);
+                              closePopover();
+                            }}
+                            className={`flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition ${
+                              permissionMode === m
+                                ? "bg-[var(--bg-surface-active)]"
+                                : "hover:bg-[var(--bg-surface-hover)]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 text-body font-medium text-[var(--text-primary)]">
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: meta.dot }}
+                              />
+                              {meta.label}
+                            </span>
+                            <span className="pl-3 text-caption text-[var(--text-muted)]">
+                              {meta.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </PopoverPanel>
+                  )}
+                </div>
+              </div>
+
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={popover === "workflows"}
+                    onClick={() => togglePopover("workflows")}
+                    title="Workflows"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" strokeWidth={1.65} />
+                  </button>
+                  {popover === "workflows" && (
+                    <PopoverPanel align="right" className="w-72 p-1">
+                      <div className="space-y-0.5">
+                        {workflows.length === 0 && (
+                          <div className="px-2.5 py-4 text-center text-caption text-[var(--text-muted)]">
+                            No workflows yet
+                          </div>
+                        )}
+                        {workflows.map((wf) => (
+                          <button
+                            key={wf.id}
+                            type="button"
+                            data-item
+                            disabled={!isReady}
+                            onClick={() => {
+                              closePopover();
+                              void sendPrompt(wf.prompt);
+                            }}
+                            className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+                          >
+                            <span className="text-body font-medium text-[var(--text-primary)]">
+                              {wf.name}
+                            </span>
+                            <span className="w-full truncate text-caption text-[var(--text-muted)]">
+                              {wf.description}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </PopoverPanel>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={popover === "workflows"}
-                  onClick={() => togglePopover("workflows")}
-                  title="Workflows"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Attach image"
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.65} />
+                  <Paperclip className="h-3.5 w-3.5" strokeWidth={1.65} />
                 </button>
-                {popover === "workflows" && (
-                  <PopoverPanel align="right" className="w-72 p-1">
-                    <div className="max-h-60 space-y-0.5 overflow-y-auto">
-                      {workflows.length === 0 && (
-                        <div className="px-2.5 py-4 text-center text-caption text-[var(--text-muted)]">
-                          No workflows yet
-                        </div>
-                      )}
-                      {workflows.map((wf) => (
-                        <button
-                          key={wf.id}
-                          type="button"
-                          data-item
-                          disabled={!isReady}
-                          onClick={() => {
-                            closePopover();
-                            void sendPrompt(wf.prompt);
-                          }}
-                          className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
-                        >
-                          <span className="text-body font-medium text-[var(--text-primary)]">
-                            {wf.name}
-                          </span>
-                          <span className="w-full truncate text-caption text-[var(--text-muted)]">
-                            {wf.description}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </PopoverPanel>
+                <button
+                  type="button"
+                  onClick={() => void attachVideos()}
+                  title="Attach video. Agents check frames from it"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Film className="h-3.5 w-3.5" strokeWidth={1.65} />
+                </button>
+
+                {isStreaming && hasContent && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSubmit("follow_up")}
+                    title={`Queue follow-up (${shortcut("⌥Enter")})`}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <ListPlus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  </button>
+                )}
+
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      hasContent ? void handleSubmit("steer") : void abortTurn()
+                    }
+                    title={hasContent ? "Steer agent" : "Stop (Esc)"}
+                    className="sangi-ring relative ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
+                  >
+                    {hasContent ? (
+                      <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                    ) : (
+                      <Square className="h-2.5 w-2.5 fill-current" />
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!hasContent || !isReady}
+                    onClick={() => void handleSubmit("prompt")}
+                    title={`Send (${settings.sendWithCmdEnter ? shortcut("⌘Enter") : "Enter"})`}
+                    className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-25"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.1} />
+                  </button>
                 )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach image"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Paperclip className="h-3.5 w-3.5" strokeWidth={1.65} />
-              </button>
-              <button
-                type="button"
-                onClick={() => void attachVideos()}
-                title="Attach video. Agents check frames from it"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Film className="h-3.5 w-3.5" strokeWidth={1.65} />
-              </button>
-
-              {isStreaming && hasContent && (
-                <button
-                  type="button"
-                  onClick={() => void handleSubmit("follow_up")}
-                  title={`Queue follow-up (${shortcut("⌥Enter")})`}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <ListPlus className="h-3.5 w-3.5" strokeWidth={1.7} />
-                </button>
-              )}
-
-              {isStreaming ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    hasContent ? void handleSubmit("steer") : void abortTurn()
-                  }
-                  title={hasContent ? "Steer agent" : "Stop (Esc)"}
-                  className="sangi-ring relative ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)]"
-                >
-                  {hasContent ? (
-                    <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
-                  ) : (
-                    <Square className="h-2.5 w-2.5 fill-current" />
-                  )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!hasContent || !isReady}
-                  onClick={() => void handleSubmit("prompt")}
-                  title={`Send (${settings.sendWithCmdEnter ? shortcut("⌘Enter") : "Enter"})`}
-                  className="ml-1 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-25"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.1} />
-                </button>
-              )}
             </div>
           </div>
         </div>

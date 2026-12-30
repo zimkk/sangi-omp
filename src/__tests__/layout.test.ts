@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { DEFAULT_LAYOUT, clampPanel, fitPanels, parseLayout, stepZoom } from "../lib/layout";
+import { DEFAULT_LAYOUT, clampPanel, fitPanels, fitsSidebar, parseLayout, stepZoom } from "../lib/layout";
 
 const both = { sidebar: true, inspector: true };
 
@@ -24,6 +24,13 @@ describe("layout", () => {
     const layout = { ...DEFAULT_LAYOUT, inspector: 1200 };
     const sizes = fitPanels(layout, { sidebar: false, inspector: true }, { width: 960, height: 640 });
     expect(sizes.inspector).toBe(580);
+  });
+
+  it("knows when the sidebar has to make room", () => {
+    expect(fitsSidebar(960, "inspector")).toBe(true);
+    expect(fitsSidebar(960 / 1.25, "browser")).toBe(false);
+    // The browser has the room of the chat too
+    expect(fitsSidebar(960 / 1.25, "browser", true)).toBe(true);
   });
 
   it("limits how far a panel can be dragged", () => {

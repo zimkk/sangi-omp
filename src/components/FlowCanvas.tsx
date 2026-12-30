@@ -4,6 +4,7 @@ import {
   LEAD_ID,
   NODE_HEIGHT,
   NODE_WIDTH,
+  wheelZooms,
   type FlowLink,
   type FlowNode,
   type FlowStatus,
@@ -122,10 +123,31 @@ export function FlowCanvas({
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+      if (wheelZooms(e)) {
+        // The steps of a pinch are far smaller than those of a wheel
+        const speed = e.ctrlKey && Math.abs(e.deltaY) < 50 ? 0.01 : 0.0015;
+        zoomBy(Math.exp(-e.deltaY * speed), e.clientX, e.clientY);
+        return;
+      }
+      arranged.current = true;
+      setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+    };
+    // WebKit's own events for a pinch
+    let scale = 1;
+    const onPinch = (event: Event) => {
+      const e = event as MouseEvent & { scale: number };
+      e.preventDefault();
+      if (e.type === "gesturechange") zoomBy(e.scale / scale, e.clientX, e.clientY);
+      scale = e.type === "gesturechange" ? e.scale : 1;
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    el.addEventListener("gesturestart", onPinch, { passive: false });
+    el.addEventListener("gesturechange", onPinch, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onPinch);
+      el.removeEventListener("gesturechange", onPinch);
+    };
   }, [zoomBy]);
 
   /** Follows the pointer until it is released, reporting how far it has gone. */
@@ -208,7 +230,7 @@ export function FlowCanvas({
     <div
       ref={frame}
       onPointerDown={startPan}
-      className="relative min-h-0 min-w-0 flex-1 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing"
+      className="relative min-h-40 min-w-0 flex-1 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing"
       style={{
         backgroundImage: "radial-gradient(var(--border-default) 1px, transparent 1px)",
         backgroundSize: `${22 * view.zoom}px ${22 * view.zoom}px`,

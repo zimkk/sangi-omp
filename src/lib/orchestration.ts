@@ -117,9 +117,13 @@ export function splitDiff(diff: string): Array<{ path: string; diff: string }> {
     .split(/^(?=diff --git )/m)
     .filter((part) => part.startsWith("diff --git "))
     .map((part) => {
-      const target = part.match(/^\+\+\+ "?b\/(.+?)"?\s*$/m) ?? part.match(/^--- "?a\/(.+?)"?\s*$/m);
-      const header = part.match(/^diff --git "?a\/.+?"? "?b\/(.+?)"?\s*$/m);
-      return { path: (target ?? header)?.[1] ?? "file", diff: part };
+      const [, quote, path] =
+        part.match(/^\+\+\+ ("?)b\/(.+?)\1\s*$/m) ??
+        part.match(/^--- ("?)a\/(.+?)\1\s*$/m) ??
+        part.match(/^diff --git "?a\/.+?"? ("?)b\/(.+?)\1\s*$/m) ??
+        [];
+      // git puts names with a quote or a backslash in quotes, and a backslash before each
+      return { path: (quote ? path.replace(/\\(["\\])/g, "$1") : path) ?? "file", diff: part };
     });
 }
 
