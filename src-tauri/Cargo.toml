@@ -1,6 +1,6 @@
 [package]
 name = "sangi-omp"
-version = "1.2.0"
+version = "1.3.0"
 description = "Sangi: a desktop workspace for AI coding agents, built with Tauri (Rust) and React"
 authors = ["Hassan \"zimkk\" Nazir"]
 edition = "2021"

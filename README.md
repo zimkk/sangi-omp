@@ -11,8 +11,8 @@ A desktop workspace for coding with [Oh My Pi](https://omp.sh/). Keep conversati
 ## From a question to a reviewed change
 
 1. **Open a project.** Start a chat in a folder or resume a conversation from the sidebar. Search across projects without expanding each one.
-2. **Plan the work.** Mention files with `@` or ask Sangi to trace a feature. Open **Orchestrations** to split a larger task into steps.
-3. **Follow the agents.** Open an agent by name to see its work. Active agents stay visible as the team grows. The overflow menu keeps the conversation in view.
+2. **Plan the work.** Mention files with `@` or ask Sangi to trace a feature. Choose **Orchestrations → New orchestration** to [plan in chat](docs/guide.md#delegate-a-review), build a flow by hand or start right away.
+3. **Follow the agents.** Expand a session in the sidebar and select an agent to see its work. Active agents stay visible as the team grows. The overflow menu keeps the conversation in view.
 4. **Check the result.** Run tests in the terminal, inspect the Git diff in **Changes**, and preview a local site in the built-in browser on Windows and macOS.
 
 ![Agent status cubes and overflow menu](docs/images/cube-row.png)

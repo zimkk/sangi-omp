@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
 ### Added
 
 - **One clear way to start an orchestration.** **New orchestration** asks what should get done and how you want to set it up: plan it in a chat with Sangi, build the steps yourself, or let Sangi start right away.

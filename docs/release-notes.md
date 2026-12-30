@@ -1,20 +1,18 @@
-# Sangi 1.2.0 — MCP session permissions
+# Sangi 1.3.0 — Orchestration planning, provider setup and macOS
 
-Change the permission mode of a single Sangi chat from Codex, Claude Code, agy or another local MCP client. The new `set_permission_mode` tool supports Ask, Plan, Auto-edits and Bypass. It leaves other chats and your new-chat defaults alone.
+**Plan in chat or build the steps yourself.** Open **Orchestrations → New orchestration**. Describe the goal and choose a planning chat, a manual flow or an immediate start. In the planning chat, Sangi draws steps beside the conversation. Edit them, undo changes and review dependencies before pressing **Run**.
 
-## Enable it for a project
+**Follow a session from start to finish.** Expand a session in the sidebar to open an agent’s chat. Use Back and Forward to return to a board, plan or review. From a flow, answer questions, stop a run or retry a failed step. The board can reconnect a session or take you straight to its flow.
 
-1. Open **Settings → Project → MCP Integrations** and set project access to **Development**.
-2. Choose **Standard** under **Permission control** for Ask, Plan and Auto-edits. Choose **Include Bypass** only if you trust all local clients with project access.
-3. Reconnect your MCP client to discover all 19 tools. Use `list_sessions` to find the chat, then check its mode with `get_status` or follow permission events.
+**Find a provider and choose your browser.** Accounts & Models lists 111 providers and can scan for existing accounts and local servers. Choose where to open sign-in pages and links. This update also fixes repeated Claude sign-in prompts.
 
-**Permission control starts off**, including on previously shared projects. Pending approvals still need a response in Sangi. Switch into or out of Plan between turns. Bypass allows tools to run without asking and can persist after access is revoked. Switch the chat back to Ask first if you want approval prompts again.
+**Use the built-in browser on macOS.** Sangi now requires macOS 13.3 or later. This release adds a native menu bar, Mac terminal shortcuts and improved trackpad navigation. Windows and Linux also receive fixes for stopping sessions and the processes they start.
 
-[Read the MCP setup guide and examples](mcp.md)
+[Orchestration guide](guide.md#delegate-a-review) · [Provider setup](guide.md#sign-in-to-a-provider) · [MCP tools and permissions](mcp.md)
 
 ## Upgrading
 
-Keep your existing MCP registration if the executable and workspace paths are unchanged. Keep Sangi open while using MCP. If you are upgrading from 1.0, finish active work first because those processes cannot transfer to the background worker.
+Use the same installer type as before. Finish important work first. If you have already connected an MCP client, keep the existing registration unless the executable or workspace path changes.
 
 ## Choose a download
 
@@ -24,14 +22,12 @@ Keep your existing MCP registration if the executable and workspace paths are un
 | macOS 13.3 or newer | `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel |
 | Linux x64 | AppImage, DEB or RPM |
 
-The packages are not signed by a registered developer. macOS blocks the first launch: open **System Settings → Privacy & Security** and choose **Open Anyway**. If it calls the app damaged, run `xattr -dr com.apple.quarantine /Applications/Sangi-omp.app` in Terminal. [The Mac steps](guide.md#install-on-a-mac) explain both. macOS can ask for permissions again after an update.
-
-Compare your download with the SHA-256 digest in `SHA256SUMS`. When upgrading, finish active work first and use the same installer type as before.
+These packages are not signed by a registered developer. Compare your download with the SHA-256 digest in `SHA256SUMS`. See the [Mac installation guide](guide.md#install-on-a-mac) for first launch.
 
 ## Before you start
 
 Sangi installs Oh My Pi (OMP) if it’s missing. Sangi uses OMP for sessions and delegation and disables automatic OMP extension discovery, including when resuming a session. Review workflows that relied on those extensions. Project instructions, model providers and configured MCP servers are separate.
 
-The built-in browser of 1.2.0 is Windows-only. The next release also has it on macOS. Windows upgrade routing was tested offline. A live installer upgrade and fresh sign-in on every platform remain unverified.
+The built-in browser is available on Windows and macOS. Windows upgrade routing was tested offline. Live upgrades and provider sign-in have not been verified on every platform.
 
 [Quick start](guide.md) · [Security](../SECURITY.md) · [Full changelog](../CHANGELOG.md)
