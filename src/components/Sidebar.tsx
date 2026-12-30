@@ -1,6 +1,6 @@
 import { leaveWorkspace } from "../lib/workspaceHost";
 import { isTauriRuntime } from "../lib/tauri";
-import React, { useRef, useState } from "react";
+import React from "react";
 import {
   Bot, ChartNoAxesColumn, ChevronDown, ChevronsUpDown, Command, Ellipsis,
   FileCode, FolderOpen, GitPullRequest, Info, KeyRound, ListChecks, Moon,
@@ -12,60 +12,22 @@ import { shortcut } from "../lib/platform";
 import { ThreadList } from "./ThreadList";
 import { UpdateNotice } from "./Updates";
 import { Avatar } from "./ProfileDialog";
-import { MenuItem, PopoverPanel, holds, useDismiss } from "./Popover";
+import { Menu, MenuItem } from "./Popover";
 
-const row = "flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-body font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] aria-pressed:bg-[var(--bg-surface-active)] aria-pressed:text-[var(--text-primary)]";
+const row = "flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-left text-body font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] aria-pressed:text-[var(--text-primary)]";
+/** What fills the middle of the window. An open side panel, which can be there as well, is only hinted at. */
+const shown = " aria-pressed:bg-[var(--bg-surface-active)]";
+const opened = " aria-pressed:bg-[var(--bg-surface-hover)]";
 const icon = "size-4 shrink-0";
 
-function SidebarMenu({ label, trigger, children }: {
-  label: string;
-  trigger: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  useDismiss(box, open, (byKey) => {
-    setOpen(false);
-    if (byKey) button.current?.focus();
-  });
-  return (
-    <div ref={box} className="relative" onBlur={(event) => {
-      // No target is no other place: WebKit gives none for a click on a button
-      const to = event.relatedTarget;
-      if (to && !holds(event.currentTarget, to)) setOpen(false);
-    }}>
-      <button type="button" tabIndex={0} ref={button} aria-label={label} aria-haspopup="menu" aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
-        }}
-        className={row + " aria-expanded:bg-[var(--bg-surface-hover)]"}>
-        {trigger}
-      </button>
-      {open && (
-        <PopoverPanel className="w-full p-1">
-          <div role="menu" aria-label={label} onKeyDown={(event) => {
-            if (event.key === "Home" || event.key === "End") {
-              event.preventDefault();
-              const items = event.currentTarget.querySelectorAll<HTMLButtonElement>("button");
-              items[event.key === "Home" ? 0 : items.length - 1]?.focus();
-            }
-          }} onClick={(event) => {
-            if ((event.target as Element).closest("[data-item]")) setOpen(false);
-          }}>
-            {children}
-          </div>
-        </PopoverPanel>
-      )}
-    </div>
-  );
+function SidebarMenu(props: { label: string; trigger: React.ReactNode; children: React.ReactNode }) {
+  return <Menu {...props} className={row + " aria-expanded:bg-[var(--bg-surface-hover)]"} panel="w-full" />;
 }
 
 export function Sidebar({ name, editProfile }: { name: string; editProfile: () => void }) {
   const {
     theme, toggleTheme, openNewTab, openSettings, setInspectorTab, setInspectorOpen,
-    inspectorOpen, inspectorTab, gitStatus, mainView, setMainView, tabs,
+    inspectorOpen, inspectorTab, gitStatus, mainView, toggleOrchestrator, tabs,
     addWorkspaceViaDialog, setCommandPaletteOpen, browser,
   } = useApp();
   const inspect = (tab: InspectorTab) => {
@@ -77,8 +39,8 @@ export function Sidebar({ name, editProfile }: { name: string; editProfile: () =
   const changes = inspectorOpen && inspectorTab === "changes";
   return (
     <aside aria-label="Sidebar" className="flex h-full w-full flex-col bg-[var(--bg-rail)] select-none">
-      <nav aria-label="Workspace" className="shrink-0 px-2 pt-1 pb-3">
-        <div className="mb-2">
+      <nav aria-label="Workspace" className="flex shrink-0 flex-col gap-0.5 px-2 pt-1 pb-3">
+        <div className="mb-1.5">
           <SidebarMenu label="Sangi workspace" trigger={<>
             <span className="text-[17px] font-semibold tracking-[-0.04em] text-[var(--text-primary)]">Sangi</span>
             <ChevronDown className="-ml-1 size-3.5 text-[var(--text-muted)]" />
@@ -91,11 +53,11 @@ export function Sidebar({ name, editProfile }: { name: string; editProfile: () =
         <button type="button" title={shortcut("⌘T")} onClick={() => void openNewTab()} className={row}>
           <SquarePen className={icon} strokeWidth={1.6} /> New chat
         </button>
-        <button type="button" aria-pressed={mainView !== "chat"} onClick={() => setMainView(mainView === "chat" ? "board" : "chat")} className={row}>
+        <button type="button" aria-pressed={mainView !== "chat"} title={shortcut("⌘⇧O")} onClick={toggleOrchestrator} className={row + shown}>
           <Workflow className={icon} strokeWidth={1.6} /> Orchestrations
           {waiting > 0 && <span className="ml-auto text-caption text-[var(--status-amber)]" title="Sessions needing attention">{waiting}</span>}
         </button>
-        <button type="button" aria-pressed={changes} onClick={() => changes ? setInspectorOpen(false) : inspect("changes")} className={row}>
+        <button type="button" aria-pressed={changes} onClick={() => changes ? setInspectorOpen(false) : inspect("changes")} className={row + opened}>
           <GitPullRequest className={icon} strokeWidth={1.6} /> Changes
           {gitStatus.files.length > 0 && <span className="ml-auto text-caption text-[var(--text-muted)]">{gitStatus.files.length}</span>}
         </button>

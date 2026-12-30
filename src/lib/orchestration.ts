@@ -18,9 +18,14 @@ export const isBusy = (tab: SessionTab) =>
   tab.subagents.some(isRunning) ||
   tab.pendingUiRequests.length > 0;
 
+/** Its engine ended or did not start, and goes on only when the user connects it again. */
+export const hasStopped = (tab: SessionTab) =>
+  tab.connectionStatus === "error" ||
+  (tab.connectionStatus === "disconnected" && Boolean(tab.cwd && tab.connectionError));
+
 /** Where a session stands, worked out from what omp reports rather than set by hand. */
 export function sessionStage(tab: SessionTab): Stage {
-  if (tab.pendingUiRequests.length > 0 || tab.connectionStatus === "error") return "needs_you";
+  if (tab.pendingUiRequests.length > 0 || hasStopped(tab)) return "needs_you";
   if (
     tab.ompState.isStreaming ||
     tab.ompState.isCompacting ||
@@ -30,7 +35,7 @@ export function sessionStage(tab: SessionTab): Stage {
   ) {
     return "working";
   }
-  return tab.unread || (tab.review?.files.length ?? 0) > 0 ? "review" : "idle";
+  return tab.unread || tab.merged || (tab.review?.files.length ?? 0) > 0 ? "review" : "idle";
 }
 
 /** The stage to compare the next one with: a session that was only starting has nothing to finish. */
@@ -134,4 +139,12 @@ export function agentsBlocked(tab: SessionTab): boolean {
     tab.ompState.canStartAgents === false &&
     (tab.flow ? needsTaskTool(tab.flow, tab.team ?? []) : readyMembers(tab.team).length > 0)
   );
+}
+
+/** What Git means when files the user has not committed keep it from merging, in plain words. */
+export function unsavedFiles(error: string): string | null {
+  const found = /(?:Your local changes to the following files|The following untracked working tree files) would be overwritten by merge:\s*([^]*?)\s*Please (?:commit|move)/.exec(error);
+  if (!found) return null;
+  const files = found[1].split(/[\r\n\t]+/).map((f) => f.trim()).filter(Boolean).join(", ");
+  return `Not merged: your project has changes to ${files} that are not committed. Commit or stash them, then merge again. Nothing was touched.`;
 }

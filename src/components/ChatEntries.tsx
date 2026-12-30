@@ -1,3 +1,4 @@
+import { splitAnswer, withoutNote } from "../lib/planChat";
 import React, { useState } from "react";
 import { splitPicked } from "../lib/browser";
 import { BookmarkPlus, Check, ChevronRight, Copy, Loader2, RotateCcw, SquareMousePointer, Terminal } from "lucide-react";
@@ -176,7 +177,7 @@ export function ChatEntries({
 
       if (entry.kind === "user") {
         const relay = parseRelay(entry.text);
-        const { text, labels } = splitPicked(relay?.message ?? entry.text);
+        const { text, labels } = splitPicked(relay?.message ?? withoutNote(entry.text));
         return (
           <div key={entry.id} className="group flex flex-col items-end">
             <div className="max-w-[85%] rounded-[20px] rounded-br-md border border-[var(--border-subtle)] bg-[var(--bg-user-msg)] px-4 py-3 text-[length:var(--chat-font-size,15px)] leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
@@ -275,7 +276,8 @@ export function ChatEntries({
         );
       }
 
-      // Assistant turn
+      // Assistant turn. A plan it wrote is drawn in the designer.
+      const answer = splitAnswer(entry.text);
       return (
         <div key={entry.id} className="group pl-0.5">
           {entry.text && (
@@ -300,17 +302,23 @@ export function ChatEntries({
             <ToolRun tools={entry.toolCalls} />
           )}
 
-          {entry.text && (
+          {answer.text && (
             <div className={`mt-1.5 ${entry.isStreaming ? "sangi-writing" : ""}`}>
-              <MarkdownView content={entry.text} />
+              <MarkdownView content={answer.text} />
             </div>
           )}
+          {answer.plan !== "none" && (
+            <p className="mt-1.5 flex items-center gap-1.5 text-caption text-[var(--text-muted)]">
+              {answer.plan === "done" && <Check className="h-3 w-3 text-[var(--status-green)]" strokeWidth={2} />}
+              {answer.plan === "done" ? "Plan updated" : entry.isStreaming ? "Drawing the plan…" : "The plan was cut off"}
+            </p>
+          )}
 
-          {!entry.isStreaming && entry.text && (
+          {!entry.isStreaming && answer.text && (
             <div className="mt-1.5 flex items-center gap-4 text-caption text-[var(--text-muted)] opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
               <button
                 type="button"
-                onClick={() => handleCopy(entry.id, entry.text)}
+                onClick={() => handleCopy(entry.id, answer.text)}
                 className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]"
               >
                 {copiedId === entry.id ? (
@@ -325,7 +333,7 @@ export function ChatEntries({
                 onClick={() =>
                   void saveTextAsArtifact(
                     `artifact-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.md`,
-                    entry.text
+                    answer.text
                   )
                 }
                 className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]"

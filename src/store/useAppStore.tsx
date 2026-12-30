@@ -40,8 +40,9 @@ import {
 } from "../lib/tauri";
 import { inSangi, parseExtraEnv } from "../lib/format";
 import { clockRun } from "../lib/activity";
+import { arrive, nextPlace, visit, withoutGone, type Place, type Trail } from "../lib/places";
 import { isPanelShortcut } from "../lib/terminals";
-import { isImeKey, isMod } from "../lib/input";
+import { isImeKey, isMod, travelKey } from "../lib/input";
 import { holds } from "../components/Popover";
 import { isMacPlatform } from "../lib/platform";
 import { BLOCKED_FLOW, flowPrompt, needsTaskTool } from "../lib/flow";
@@ -56,7 +57,9 @@ import {
   restoreAgents,
   type AgentTranscript,
 } from "../lib/subagents";
-import { flowModels, sessionOverlay, teamFiles } from "../lib/team";
+import { noteOf, withoutNote } from "../lib/planChat";
+import { withPlan } from "../lib/plans";
+import { flowModels, readyMembers, sessionOverlay, teamFiles } from "../lib/team";
 import { DEFAULT_SETTINGS, mergeAppSettings } from "../lib/brandThemes";
 import { lastWords, refusesPreset, type PrintedLine } from "../lib/startProblems";
 import { needsProgram, parseReport } from "../lib/localAgents";
@@ -179,6 +182,9 @@ function makeId(prefix = "id"): string {
 
 type AssistantEntry = Extract<ChatEntry, { kind: "assistant" }>;
 type UserEntry = Extract<ChatEntry, { kind: "user" }>;
+
+/** The conversation a tab holds now. */
+const sessionOf = (tab: SessionTab) => tab.mcpId ?? tab.id;
 
 export const isSentToModel = (e: ChatEntry): e is UserEntry => e.kind === "user" && !e.local;
 
@@ -308,7 +314,7 @@ function createEmptyTab(
 }
 
 export type InspectorTab = "changes" | "plan" | "files" | "agents" | "session";
-export type MainView = "chat" | "board" | "flow";
+export type MainView = "chat" | "board" | "flow" | "new";
 
 export interface NewTask {
   permissionMode?: PermissionMode;
@@ -317,7 +323,13 @@ export interface NewTask {
   models: string[];
   /** Gives each attempt its own copy of the repository. */
   isolated: boolean;
+  /** Where to start it; the folder of the active session by default. */
+  cwd?: string;
   flow?: FlowPlan;
+  /** What to call it, instead of its first words. */
+  title?: string;
+  /** The key of the project whose plan it helps the user to write. */
+  planFor?: string;
 }
 
 export type SettingsSection =
@@ -346,6 +358,23 @@ export interface AppContextValue {
   /** What fills the space between the sidebar and the inspector. */
   mainView: MainView;
   setMainView: React.Dispatch<React.SetStateAction<MainView>>;
+  /** The session whose changes the board shows. */
+  reviewing: string | null;
+  openBoard: (review?: string | null) => void;
+  /** The session whose flow is shown; null for the designer. */
+  flowTab: string | null;
+  /** Shows the flow of a session, the designer for null, or without either what fits best. */
+  openFlow: (tabId?: string | null) => void;
+  /** The chat that wrote the plan of a project no longer does, as it has another one now. */
+  detachPlanner: (project: string) => void;
+  /** Shows how to start an orchestration, or goes back to where the user was. */
+  openNew: (open?: boolean) => void;
+  /** Goes from the chat to the board or flow that was open last, and back. */
+  toggleOrchestrator: () => void;
+  /** Through the screens the user has been to. */
+  travel: (step: -1 | 1) => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   settingsSection: SettingsSection;
@@ -457,7 +486,7 @@ export interface AppContextValue {
   resumeSavedSession: (session: SavedSessionSummary, inNewTab?: boolean) => Promise<void>;
   importExternalSession: (source: "claude" | "codex" | "agy") => Promise<void>;
   /** Restarts omp on the same conversation, optionally on another "provider/model". */
-  reconnectOmp: (opts?: { model?: string }) => Promise<void>;
+  reconnectOmp: (opts?: { model?: string; tabId?: string }) => Promise<void>;
   /** Moves idle sessions to a newly installed omp. Resolves to how many are still running. */
   restartIdleSessions: () => Promise<number>;
   /** Resolves to false when the message could not be handed to omp. */
@@ -608,6 +637,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const openAgentRef = useRef(openAgent);
   const mainViewRef = useRef(mainView);
   mainViewRef.current = mainView;
+  const [reviewing, setReviewing] = useState<string | null>(restored?.reviewing ?? null);
+  const [flowTab, setFlowTab] = useState<string | null | undefined>(restored?.flowTab);
+  const flowTabRef = useRef(flowTab);
+  flowTabRef.current = flowTab;
+  const lastOrchestrator = useRef<"board" | "flow">("board");
+  /** When Escape last left an agent's chat. */
+  const leftAgent = useRef(0);
+  if (mainView === "board" || mainView === "flow") lastOrchestrator.current = mainView;
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -640,7 +677,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const { setOpen: setTerminalOpen, closeFolder: closeTerminalsIn } = terminals;
   React.useLayoutEffect(() => {
     trackWorkspace(() => ({
-      tabs, active: activeTabId, view: mainView, terminals: terminals.state,
+      tabs, active: activeTabId, view: mainView, reviewing, flowTab, terminals: terminals.state,
       terminalOpen: terminals.open, prompts: [...firstPrompts.current],
     }));
   });
@@ -654,7 +691,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         .map((e, i) => ({
           id: e.checkpointId!,
           turnIndex: i + 1,
-          label: e.text.slice(0, 72) || "(image)",
+          label: withoutNote(e.text).slice(0, 72) || "(image)",
           timestamp: e.timestamp,
         })),
     [activeTab.entries]
@@ -898,7 +935,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const review = status.isGitRepo ? await getWorktreeReview(target).catch(() => null) : null;
       updateTab(tabId, (t) =>
         // The tab may have moved to another folder meanwhile
-        t.cwd === target ? { ...t, gitStatus: status, review, isWorktree: review !== null } : t
+        t.cwd === target
+          ? {
+              ...t,
+              gitStatus: status,
+              review,
+              isWorktree: review !== null,
+              // Until it has something new to merge
+              merged: t.merged && review !== null && review.files.length === 0,
+            }
+          : t
       );
     },
     [updateTab]
@@ -929,8 +975,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           dumpTools?: Array<{ name?: string }>;
           systemPrompt?: unknown;
         };
+        // A prompt on its way counts as work before omp has begun with it
+        const sending = t.ompState.isStreaming && t.entries.some((e) => e.kind === "user" && e.awaitingEcho);
         next.ompState = {
           ...s,
+          isStreaming: s.isStreaming || sending,
           canStartAgents: Array.isArray(dumpTools)
             ? dumpTools.some((tool) => tool.name === "task")
             : undefined,
@@ -1007,7 +1056,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         })),
       ];
       if (back.length === 0) return;
-      const texts = back.map((m) => m.text).filter((text) => text.trim());
+      const texts = back.map((m) => withoutNote(m.text)).filter((text) => text.trim());
+      const note = back.map((m) => noteOf(m.text)).find(Boolean);
+      if (note) updateTab(tabId, (t) => ({ ...t, noteBack: note }));
       if (tabId !== activeTabIdRef.current) {
         addNotice(tabId, `Stopped before this was read:\n${texts.join("\n\n") || "an image"}`, "info");
         return;
@@ -2126,6 +2177,139 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [showAgent]
   );
 
+  const openBoard = useCallback((review: string | null = null) => {
+    setReviewing(review);
+    setMainView("board");
+  }, [setMainView]);
+
+  const openFlow = useCallback((tabId?: string | null) => {
+    const open = tabsRef.current;
+    const active = open.find((t) => t.id === activeTabIdRef.current);
+    const has = (t?: SessionTab) => Boolean(t && (t.flow || t.subagents.length > 0));
+    const fits = () => {
+      // From a chat its own flow is meant, from the board the one that was shown before
+      if (mainViewRef.current === "chat" && has(active)) return active!.id;
+      if (flowTabRef.current !== undefined) return flowTabRef.current;
+      return (has(active) ? active : open.find((t) => t.subagents.some(isRunning)))?.id ?? null;
+    };
+    setFlowTab(tabId === undefined ? fits() : tabId);
+    setMainView("flow");
+  }, [setMainView]);
+
+  const beforeNew = useRef<MainView | null>(null);
+  const openNew = useCallback((open = true) => {
+    if (open && mainViewRef.current !== "new") beforeNew.current = mainViewRef.current;
+    setMainView(open ? "new" : beforeNew.current ?? lastOrchestrator.current);
+  }, [setMainView]);
+
+  const detachPlanner = useCallback((project: string) => {
+    const key = projectKey(project);
+    setTabs((prev) => prev.map((t) => (t.planFor === key ? { ...t, planFor: undefined } : t)));
+  }, []);
+
+  const toggleOrchestrator = useCallback(() => {
+    if (mainViewRef.current !== "chat") setMainView("chat");
+    else if (lastOrchestrator.current === "flow" && flowTabRef.current === undefined) openFlow();
+    else setMainView(lastOrchestrator.current);
+  }, [openFlow, setMainView]);
+
+  /** What it takes to open the sessions again that a tab held before its present one. */
+  const past = useRef(new Map<string, SavedSessionSummary>());
+  React.useLayoutEffect(() => {
+    const { sessionFile, sessionId } = activeTab.ompState;
+    if (!sessionFile || past.current.get(sessionOf(activeTab))?.title === activeTab.title) return;
+    if (!activeTab.entries.some(isSentToModel)) return;
+    past.current.set(sessionOf(activeTab), {
+      id: sessionId ?? "",
+      path: sessionFile,
+      title: activeTab.title,
+      cwd: activeTab.cwd,
+      updatedAt: 0,
+      messageCount: 0,
+      model: null,
+    });
+  });
+  const canReopen = (session: string) => {
+    const saved = past.current.get(session);
+    return !!saved && !deletedSessions.current.has(projectKey(saved.path));
+  };
+  const placeExists = (p: Place) => {
+    if (p.view === "chat") {
+      const tab = tabsRef.current.find((t) => t.id === p.tab);
+      if (!tab) return false;
+      if (sessionOf(tab) !== p.session) return !p.agent && canReopen(p.session);
+      return !p.agent || tab.subagents.some((a) => a.id === p.agent);
+    }
+    if (p.view === "new") return true;
+    if (p.view === "board") return !p.review || !!tabsRef.current.find((t) => t.id === p.review)?.review;
+    return !p.shown || tabsRef.current.some((t) => t.id === p.shown);
+  };
+  /** What is on screen, also when what was asked for is gone. */
+  const place = ((): Place => {
+    const { tabId, agentId } = openAgent ?? {};
+    const wanted: Place =
+      mainView === "chat"
+        ? {
+            view: "chat",
+            tab: activeTab.id,
+            session: sessionOf(activeTab),
+            agent: tabId === activeTab.id ? agentId : undefined,
+          }
+        : mainView === "board"
+          ? { view: "board", review: reviewing ?? undefined }
+          : mainView === "new"
+            ? { view: "new" }
+            : { view: "flow", shown: flowTab ?? undefined };
+    if (placeExists(wanted)) return wanted;
+    return wanted.view === "chat" ? { ...wanted, agent: undefined } : { view: wanted.view };
+  })();
+  const [trail, setTrail] = useState<Trail>(() => ({ places: [place], at: 0 }));
+  const openTabs = tabs.map((t) => `${t.id} ${sessionOf(t)}`).join("\n");
+  /** Going back opens a session again, which then has a name of its own. */
+  const reopening = useRef(false);
+  // Read from the screen rather than told by whoever changes it, so no way to move is missed
+  useEffect(() => {
+    const record = reopening.current ? arrive : visit;
+    reopening.current = false;
+    setTrail((cur) => {
+      const open = new Map(openTabs.split("\n").map((t) => t.split(" ") as [string, string]));
+      const known = (p: Place) => {
+        if (p.view === "chat") {
+          return open.has(p.tab) && (open.get(p.tab) === p.session || canReopen(p.session));
+        }
+        const id = p.view === "board" ? p.review : p.view === "flow" ? p.shown : undefined;
+        return !id || open.has(id);
+      };
+      const next = record(cur, place);
+      return withoutGone(next, known);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(place), openTabs]);
+
+  const back = nextPlace(trail, -1, placeExists);
+  const forward = nextPlace(trail, 1, placeExists);
+  const resumeSaved = useRef<AppContextValue["resumeSavedSession"]>(async () => {});
+  const travel = useRef((_step: -1 | 1) => {});
+  travel.current = (step) => {
+    const at = step < 0 ? back : forward;
+    if (at < 0) return;
+    const to = trail.places[at];
+    setTrail({ ...trail, at });
+    if (to.view === "board") openBoard(to.review);
+    else if (to.view === "new") openNew();
+    else if (to.view === "flow") openFlow(to.shown ?? null);
+    else if (to.agent) showAgent(to.tab, to.agent);
+    else if (tabsRef.current.some((t) => t.id === to.tab && sessionOf(t) === to.session)) switchTab(to.tab);
+    else {
+      // In the tab that held it, or in one of its own while that one has work to do
+      activeTabIdRef.current = to.tab;
+      setActiveTabId(to.tab);
+      reopening.current = true;
+      void resumeSaved.current(past.current.get(to.session)!);
+    }
+  };
+  const go = useCallback((step: -1 | 1) => travel.current(step), []);
+
   const openNewTab = useCallback(
     async (
       cwdOverride?: string,
@@ -2210,16 +2394,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startTask = useCallback(
-    async ({ prompt, models, isolated, flow, permissionMode }: NewTask, origin?: SessionTab) => {
+    async ({ prompt, models, isolated, flow, permissionMode, cwd: folder, title: name, planFor }: NewTask, origin?: SessionTab) => {
       const source = origin ?? tabsRef.current.find((t) => t.id === activeTabIdRef.current);
       if (flow && source?.ompState.canStartAgents === false && needsTaskTool(flow, settingsRef.current.team)) {
         throw new Error(BLOCKED_FLOW);
       }
       if (!source?.cwd) throw new Error("Choose a project folder first.");
-      const { cwd } = source;
+      const cwd = folder || source.cwd;
       const stamp = Date.now();
       const group = models.length > 1 ? makeId("group") : undefined;
-      const title = (flow?.goal.trim() || prompt.trim()).split("\n")[0].slice(0, 64);
+      const title = (name ? name : flow ? flow.goal.trim() || flow.steps.map((s) => s.name.trim()).join(", ") : prompt.trim())
+        .split("\n")[0]
+        .slice(0, 64);
       const extraModels = flow ? flowModels(flow) : undefined;
 
       // One at a time: git locks the repository while it adds a worktree
@@ -2231,14 +2417,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             : cwd;
           const mode = permissionMode ?? settingsRef.current.defaultPermissionMode;
           const tab = createEmptyTab(target, title, isolated, mode);
-          attempts.push({ model, tab: { ...tab, group, flow, extraModels } });
+          attempts.push({ model, tab: { ...tab, group, flow, extraModels, planFor } });
         }
       } catch (err) {
         // None or all: what was created holds no work yet
         await Promise.allSettled(attempts.map(({ tab }) => removeWorktree(tab.cwd, true)));
         throw err;
       }
-      setTabs((prev) => [...prev, ...attempts.map(({ tab }) => tab)]);
+      setTabs((prev) => [
+        // One chat at a time writes a plan; an earlier one goes on as any other
+        ...prev.map((t) => (planFor && t.planFor === planFor ? { ...t, planFor: undefined } : t)),
+        ...attempts.map(({ tab }) => tab),
+      ]);
       for (const { tab, model } of attempts) {
         void bootTabOmp(tab.id, tab.cwd, {
           model: model || undefined,
@@ -2262,9 +2452,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!tab) throw new Error("This session is closed");
       const result = await mergeWorktree(tab.cwd, tab.title);
       await Promise.all(tabsRef.current.map((t) => refreshGitForTab(t.id)));
+      if (result.merged) updateTab(tabId, (t) => ({ ...t, merged: true }));
       return result;
     },
-    [refreshGitForTab]
+    [refreshGitForTab, updateTab]
   );
 
   const removeSessionWorktree = useCallback(
@@ -2357,7 +2548,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const isOtherField = (target: EventTarget | null) =>
       /^(TEXTAREA|INPUT|SELECT)$/.test((target as HTMLElement | null)?.tagName ?? "") &&
       !isComposer(target);
-    const agentShown = () => openAgentRef.current?.tabId === activeTabIdRef.current;
+    const agentShown = () => {
+      const { tabId, agentId } = openAgentRef.current ?? {};
+      return (
+        tabId === activeTabIdRef.current &&
+        !!tabsRef.current.find((t) => t.id === tabId)?.subagents.some((a) => a.id === agentId)
+      );
+    };
     const inLeadChat = (target: EventTarget | null) =>
       mainViewRef.current === "chat" &&
       !agentShown() &&
@@ -2377,6 +2574,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
     };
     const isPageKey = (key: string, shiftKey: boolean) => !shiftKey && /^[wtl]$/.test(key);
+    const inBrowser = (target: EventTarget | null) =>
+      holds(document.querySelector<HTMLElement>('section[aria-label="Browser"]'), target as Node);
+    const goBackOr = (step: -1 | 1, target: EventTarget | null) => {
+      const shownPage = browserRef.current.shown[activeTabIdRef.current];
+      if (inBrowser(target)) {
+        if (shownPage) void browserRef.current.step(shownPage, step < 0 ? "back" : "forward").catch(() => {});
+      } else if (!document.querySelector('dialog[open], [aria-modal="true"]')) go(step);
+    };
+    // The side buttons of a mouse
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (e.type === "mouseup") goBackOr(e.button === 3 ? -1 : 1, e.target);
+    };
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isImeKey(e)) return;
       const mod = isMod(e);
@@ -2402,7 +2613,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
-      if (mod && e.key.toLowerCase() === "k") {
+      const step = travelKey(e, mac);
+      if (step) {
+        e.preventDefault();
+        goBackOr(step, e.target);
+      } else if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
         commands.current.palette();
       } else if (mod && !mac && e.key.toLowerCase() === "m") {
@@ -2429,7 +2644,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setInspectorOpen((v) => !v);
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        setMainView((v) => (v === "chat" ? "board" : "chat"));
+        toggleOrchestrator();
       } else if (mod && e.key === ",") {
         e.preventDefault();
         commands.current.settings();
@@ -2451,7 +2666,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } else if (mainViewRef.current === "chat" && agentShown()) {
           e.preventDefault();
           showAgent(activeTabIdRef.current, null);
-        } else if (mainViewRef.current === "chat" && !isOtherField(e.target)) {
+          leftAgent.current = Date.now();
+        } else if (
+          mainViewRef.current === "chat" &&
+          !isOtherField(e.target) &&
+          // A second press right after leaving an agent's chat is not meant for the lead
+          !e.repeat &&
+          Date.now() - leftAgent.current > 1000
+        ) {
           const cur = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
           if (cur?.ompState.isStreaming) {
             e.preventDefault();
@@ -2461,6 +2683,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
     window.addEventListener("keydown", handler);
+    window.addEventListener("mousedown", onMouse);
+    window.addEventListener("mouseup", onMouse);
     // The same shortcuts, pressed while a page of the browser has the keyboard
     onPageKey.current = async (key, shiftKey) => {
       if (key === "n") return;
@@ -2474,7 +2698,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: !mac, metaKey: mac, cancelable: true })
       );
     };
-    return () => window.removeEventListener("keydown", handler);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("mousedown", onMouse);
+      window.removeEventListener("mouseup", onMouse);
+    };
   }, [
     browserSupported,
     commandPaletteOpen,
@@ -2486,6 +2714,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBrowserOpen,
     settingsOpen,
     showAgent,
+    toggleOrchestrator,
   ]);
 
   wantsPane.current = (tabId) => {
@@ -2641,7 +2870,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     "open-project": () => void addWorkspaceViaDialog(),
     "close-tab": () => {
-      if (!behindDialog()) void closeTab(activeTabIdRef.current);
+      if (behindDialog()) return;
+      // On the board and in the flow no tab is on screen, so none may close
+      if (mainView === "board" && place.view === "board" && place.review) openBoard();
+      else if (mainView === "new") openNew(false);
+      else if (mainView !== "chat") setMainView("chat");
+      else void closeTab(activeTabIdRef.current);
     },
   };
 
@@ -2692,6 +2926,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateTab,
     ]
   );
+  resumeSaved.current = resumeSavedSession;
 
   const importExternalSession = useCallback(
     async (source: "claude" | "codex" | "agy") => {
@@ -2735,8 +2970,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const reconnectOmp = useCallback(
-    async (opts?: { model?: string }) => {
-      const tabId = activeTabIdRef.current;
+    async (opts?: { model?: string; tabId?: string }) => {
+      const tabId = opts?.tabId ?? activeTabIdRef.current;
       setOmpDetectInfo(await ompDetect(settingsRef.current.ompPath || undefined));
       await restartTab(tabId, opts);
     },
@@ -2759,10 +2994,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mode: "prompt" | "steer" | "follow_up" = "prompt",
       images?: ImageAttachment[]
     ) => {
-      const trimmed = message.trim();
-      if (!trimmed && (!images || images.length === 0)) return false;
+      const typed = message.trim();
+      if (!typed && (!images || images.length === 0)) return false;
       const cur = tabsRef.current.find((t) => t.id === tabId);
       if (!cur || cur.connectionStatus !== "ready") return false;
+      const trimmed =
+        cur.planFor && typed && !/^[!/]/.test(typed)
+          ? withPlan(cur, typed, readyMembers(settingsRef.current.team))
+          : // Its instructions go with the first message, however often that is taken back
+            cur.noteBack && typed && !/^[!/]/.test(typed) && !cur.entries.some(isSentToModel)
+            ? typed + cur.noteBack
+            : typed;
+      if (cur.noteBack && trimmed !== typed) updateTab(tabId, (t) => ({ ...t, noteBack: undefined }));
 
       const entryId = makeId("u");
       const show = (extra: Partial<UserEntry>) =>
@@ -2833,7 +3076,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateTab(tabId, (t) => ({
         ...t,
         title: !isCommand && t.title === "New session"
-            ? splitPicked(trimmed).text.slice(0, 64) || t.title
+            ? splitPicked(typed).text.slice(0, 64) || t.title
             : t.title,
         ompState: { ...t.ompState, isStreaming: isCommand ? t.ompState.isStreaming : true },
       }));
@@ -3019,7 +3262,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const stopEverything = useCallback(
     async (tabId: string) => {
-      const running = (tabsRef.current.find((t) => t.id === tabId)?.subagents ?? []).filter(isRunning);
+      const running = () =>
+        (tabsRef.current.find((t) => t.id === tabId)?.subagents ?? []).filter(
+          (a) => isRunning(a) && !localAgents.has(tabId, a.id)
+        );
       // The lead hears of these with the next prompt
       const stopLocal = () => localAgents.list(tabId).forEach((a) => localAgents.stop(tabId, a.id));
       localAgents.hold(tabId);
@@ -3027,8 +3273,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // The lead before omp's agents, or it would start replacements for those that stop
       const results = [await stopLead(tabId).catch((err) => err)];
       stopLocal();
-      const own = running.filter((a) => !localAgents.has(tabId, a.id));
-      results.push(...(await Promise.all(own.map((a) => stopAgent(tabId, a.id).catch((err) => err)))));
+      // omp cannot stop an agent it is still setting up, and one may show up only now
+      for (let i = 0; i < 12; i++) {
+        const own = running();
+        // Stopped agents are reported a moment later
+        if (own.length === 0 && i > 1) break;
+        const stopped = await Promise.all(own.map((a) => stopAgent(tabId, a.id).catch((err) => err)));
+        if (i === 0) results.push(...stopped);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (running().length > 0) results.push(new Error("An agent is still working. Try again in a moment."));
       const failed = results.find((r) => r instanceof Error);
       if (failed) addNotice(tabId, `Could not stop everything: ${errorText(failed)}`, "error");
     },
@@ -3199,10 +3453,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }));
         // How long the run took that is no longer there
         updateTab(tabId, (t) => ({ ...t, workedFor: undefined }));
-        const text = sent[index].text;
+        const text = withoutNote(sent[index].text);
+        const note = noteOf(sent[index].text);
         updateTab(tabId, (t) => ({
           ...t,
           lastRewind: text,
+          noteBack: note || t.noteBack,
           composerDraft: joinDraft(text, t.composerDraft === t.lastRewind ? "" : t.composerDraft ?? ""),
         }));
         void requestSyncState(tabId).then((file) => restorePastAgents(tabId, file));
@@ -3249,7 +3505,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     for (const e of cur.entries) {
       if (e.kind === "user") {
         const report = parseReport(e.text);
-        lines.push(report ? `## ${report.agentId}\n\n${report.report}\n` : `## User\n\n${e.text}\n`);
+        lines.push(report ? `## ${report.agentId}\n\n${report.report}\n` : `## User\n\n${withoutNote(e.text)}\n`);
       } else if (e.kind === "assistant") {
         lines.push(`## Sangi\n`);
         if (e.thinking) {
@@ -3363,6 +3619,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         removeSessionWorktree,
         mainView,
         setMainView,
+        reviewing,
+        openBoard,
+        flowTab: flowTab ?? null,
+        openFlow,
+        toggleOrchestrator,
+        openNew,
+        detachPlanner,
+        travel: go,
+        canGoBack: back >= 0,
+        canGoForward: forward >= 0,
         workspaces,
         activeWorkspace: activeTab.cwd,
         project: projects[projectKey(activeTab.projectRoot ?? activeTab.cwd)] ?? {},

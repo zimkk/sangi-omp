@@ -11,6 +11,7 @@ import { agentLine, isRunning } from "../lib/subagents";
 import { StatusCube, agentColor, useNow } from "./AgentsPanel";
 
 const chip = "inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-caption font-medium";
+const link = "shrink-0 rounded-lg px-2 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]";
 const moreChip = "shrink-0 rounded-full px-2.5 py-1 text-caption tabular-nums text-[var(--text-secondary)]";
 
 function AgentLinks({ agents, now, onOpen }: {
@@ -125,12 +126,13 @@ function MoreAgents({ agents, now, onOpen }: {
 
 /** Above the message box: the agents of this session, one click away from their chats. */
 export function AgentStrip() {
-  const { activeTab, showAgent, stopEverything } = useApp();
+  const { activeTab, showAgent, stopEverything, openFlow, openBoard } = useApp();
+  const changed = activeTab.review?.files.length ?? 0;
   const { subagents } = activeTab;
   const running = subagents.filter(isRunning);
   const now = useNow(running.length > 0);
   const blocked = agentsBlocked(activeTab);
-  if (subagents.length === 0 && !blocked) return null;
+  if (subagents.length === 0 && !blocked && !activeTab.flow && changed === 0) return null;
   const shown = [...subagents].sort(
     (a, b) => Number(isRunning(b)) - Number(isRunning(a)) || b.startedAt - a.startedAt
   );
@@ -145,10 +147,24 @@ export function AgentStrip() {
             </span>
           </div>
         )}
-        {subagents.length > 0 && (
+        {(subagents.length > 0 || activeTab.flow || changed > 0) && (
           <div className="flex items-center gap-1.5">
-            <AgentLinks key={activeTab.id} agents={shown} now={now}
-              onOpen={(id) => showAgent(activeTab.id, id)} />
+            {subagents.length > 0 ? (
+              <AgentLinks key={activeTab.id} agents={shown} now={now}
+                onOpen={(id) => showAgent(activeTab.id, id)} />
+            ) : (
+              <span className="flex-1" />
+            )}
+            {(subagents.length > 0 || activeTab.flow) && (
+              <button type="button" title="See its agents and steps as a picture" onClick={() => openFlow(activeTab.id)} className={link}>
+                Flow
+              </button>
+            )}
+            {changed > 0 && (
+              <button type="button" title="See and merge what this session changed in its separate copy" onClick={() => openBoard(activeTab.id)} className={link}>
+                Review {changed} {changed === 1 ? "file" : "files"}
+              </button>
+            )}
             {running.length > 0 && (
               <button
                 type="button"

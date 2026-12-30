@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
   Download,
   FileCode,
   FolderOpen,
@@ -25,7 +27,7 @@ import { searchWorkspaceFiles } from "../lib/tauri";
 import { baseName } from "../lib/format";
 import { projectFolder } from "../lib/projects";
 import { modelSelector, providerLabel } from "../lib/modelPicker";
-import { isImeKey } from "../lib/input";
+import { isImeKey, travelLabel } from "../lib/input";
 import { isMacPlatform, shortcut } from "../lib/platform";
 import type { WorkspaceFileEntry } from "../types/omp";
 
@@ -52,7 +54,12 @@ export function CommandPalette() {
     browser,
     setInspectorOpen,
     setInspectorTab,
-    setMainView,
+    openBoard,
+    openFlow,
+    openNew,
+    travel,
+    canGoBack,
+    canGoForward,
     openSettings,
     cyclePermissionMode,
     permissionMode,
@@ -192,19 +199,36 @@ export function CommandPalette() {
           setInspectorOpen(true);
         },
       },
+      ...([[-1, "Go back", ArrowLeft, canGoBack], [1, "Go forward", ArrowRight, canGoForward]] as const)
+        .filter(([, , , can]) => can)
+        .map(([step, label, icon]) => ({
+          id: `act-travel${step}`,
+          group: "Panels",
+          label,
+          hint: travelLabel(step),
+          icon,
+          run: () => travel(step),
+        })),
+      {
+        id: "act-new-orchestration",
+        group: "Actions",
+        label: "New orchestration",
+        icon: Workflow,
+        run: () => openNew(),
+      },
       {
         id: "act-board",
         group: "Panels",
         label: "Open Board (sessions by status, compare models)",
         icon: Workflow,
-        run: () => setMainView("board"),
+        run: () => openBoard(),
       },
       {
         id: "act-flow",
         group: "Panels",
-        label: "Open Flow Designer (live view of agents)",
+        label: "Open Flow (design a workflow, watch its agents)",
         icon: Workflow,
-        run: () => setMainView("flow"),
+        run: () => openFlow(),
       },
       {
         id: "act-terminal",
@@ -313,11 +337,16 @@ export function CommandPalette() {
     addWorkspaceViaDialog,
     availableCommands,
     availableModels,
+    canGoBack,
+    canGoForward,
     cyclePermissionMode,
     exportActiveSessionMarkdown,
     files,
     hasBrowser,
     insertIntoComposer,
+    openBoard,
+    openFlow,
+    openNew,
     openSettings,
     openNewTab,
     permissionMode,
@@ -333,6 +362,7 @@ export function CommandPalette() {
     startFreshSession,
     theme,
     toggleTheme,
+    travel,
     workflows,
   ]);
 
@@ -423,7 +453,7 @@ export function CommandPalette() {
                     data-index={idx}
                     onMouseMove={() => idx !== selected && setSelected(idx)}
                     onClick={() => execute(item)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-body transition ${
+                    className={`mb-0.5 flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-body transition ${
                       idx === selected
                         ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)]"

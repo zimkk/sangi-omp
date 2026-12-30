@@ -6,7 +6,7 @@ import { isMacPlatform } from "./platform";
 
 export const NODE_WIDTH = 216;
 export const NODE_HEIGHT = 92;
-const COLUMN = NODE_WIDTH + 84;
+const COLUMN = NODE_WIDTH + 64;
 const ROW = NODE_HEIGHT + 28;
 
 export const EMPTY_FLOW: FlowPlan = { goal: "", steps: [], edges: [] };
@@ -126,22 +126,136 @@ export function stepDepths(plan: FlowPlan): Map<string, number> {
 }
 
 /** What stops a plan from running, in words for the user. */
-export function flowProblem(plan: FlowPlan, team: TeamMember[] = []): string | null {
-  if (plan.steps.length === 0) return "Add a step first.";
+export const flowProblem = (plan: FlowPlan, team: TeamMember[] = []): string | null =>
+  findProblem(plan, team)?.text ?? null;
+
+/** The same with where it is: in a step, or in the goal. */
+export function findProblem(
+  plan: FlowPlan,
+  team: TeamMember[] = []
+): { text: string; step?: string; goal?: boolean } | null {
+  if (plan.steps.length === 0) return { text: "Add a step first." };
   // Templates leave the end of the goal to the user
-  if (plan.goal.trim().endsWith(":")) return `Finish the goal: “${plan.goal.trim()}” …`;
+  if (plan.goal.trim().endsWith(":")) return { text: `Finish the goal: “${plan.goal.trim()}” …`, goal: true };
   const blank = plan.steps.find((s) => !s.name.trim() || !s.task.trim());
-  if (blank) return `Say what “${blank.name.trim() || "the unnamed step"}” should do.`;
+  if (blank) {
+    return { step: blank.id, text: `Say what “${blank.name.trim() || "the unnamed step"}” should do.` };
+  }
   const ready = readyMembers(team);
   const orphan = plan.steps.find((s) => s.member && !ready.some((m) => m.id === s.member));
-  if (orphan) return `The agent of “${orphan.name.trim()}” is no longer ready in your team. Pick another.`;
-  if (plan.steps.some((s) => needsProgram(ready.find((m) => m.id === s.member)?.model ?? s.model ?? ""))) {
-    return "Choose an OMP model for each step.";
+  if (orphan) {
+    return {
+      step: orphan.id,
+      text: `The agent of “${orphan.name.trim()}” is no longer ready in your team. Pick another.`,
+    };
   }
+  const outside = plan.steps.find((s) =>
+    needsProgram(ready.find((m) => m.id === s.member)?.model ?? s.model ?? "")
+  );
+  if (outside) return { step: outside.id, text: `The model of “${outside.name.trim()}” cannot run in a flow. Pick another one.` };
   const names = plan.steps.map((s) => nameKey(s.name));
   const twice = plan.steps.find((s, i) => names.indexOf(nameKey(s.name)) !== i);
-  return twice ? `Two steps are called “${twice.name}”. Give each its own name.` : null;
+  return twice
+    ? { step: twice.id, text: `Two steps are called “${twice.name}”. Give each its own name.` }
+    : null;
 }
+
+/** Earlier versions of a plan, and those that were undone. */
+export interface PlanHistory {
+  past: FlowPlan[];
+  future: FlowPlan[];
+  /** What was changed last, such as one field, and when. */
+  last?: { what: string; at: number };
+}
+
+export const NO_HISTORY: PlanHistory = { past: [], future: [] };
+const SAME_CHANGE = 1500;
+
+/** Notes `plan` before it changes. What goes on without a pause, such as typing in a field, counts once. */
+export function noteChange(history: PlanHistory, plan: FlowPlan, what: string, now: number): PlanHistory {
+  // One drag reports the same plan again and again, also after a pause
+  const goesOn =
+    history.last?.what === what && (history.past.at(-1) === plan || now - history.last.at < SAME_CHANGE);
+  return {
+    past: goesOn ? history.past : [...history.past, plan].slice(-50),
+    future: [],
+    last: { what, at: now },
+  };
+}
+
+/** Swaps `plan` for the version before it, or after it. */
+export function stepHistory(
+  history: PlanHistory,
+  plan: FlowPlan,
+  step: -1 | 1
+): { history: PlanHistory; plan: FlowPlan } | null {
+  const from = step < 0 ? history.past : history.future;
+  if (from.length === 0) return null;
+  const next = from[from.length - 1];
+  const rest = from.slice(0, -1);
+  return {
+    plan: next,
+    history:
+      step < 0
+        ? { past: rest, future: [...history.future, plan] }
+        : { past: [...history.past, plan], future: rest },
+  };
+}
+
+/** A template without losing the goal the user already typed. */
+export function applyTemplate(template: FlowPlan, plan: FlowPlan): FlowPlan {
+  const typed = plan.goal.trim();
+  const open = template.goal.trim().endsWith(":");
+  // One left open by another template says nothing yet
+  const goal = !typed || typed.endsWith(":") ? template.goal : open ? `${template.goal.trim()} ${typed}` : typed;
+  return { ...template, goal, lead: plan.lead };
+}
+
+/** What a step without an agent waits for, or why it did not run. */
+export function whyWaiting(plan: FlowPlan, nodes: FlowNode[], id: string, busy: boolean): string {
+  const before = (at: string) =>
+    plan.edges.filter((e) => e.to === at).flatMap((e) => nodes.filter((n) => n.id === e.from));
+  // What failed can lie further back
+  const seen = new Set<string>();
+  const queue = before(id);
+  for (let n = queue.shift(); n; n = queue.shift()) {
+    if (seen.has(n.id)) continue;
+    seen.add(n.id);
+    if (n.status === "failed" || n.status === "stopped") {
+      return `Held back: ${n.title} ${n.status === "failed" ? "failed" : "was stopped"}`;
+    }
+    queue.push(...before(n.id));
+  }
+  if (!busy) return "Did not run";
+  const open = before(id).filter((n) => n.status !== "completed");
+  return open.length ? `After ${open.map((n) => n.title).join(", ")}` : "Starts soon";
+}
+
+/** How far a run is: "3 of 8 steps done, 2 working, 1 failed". */
+export function flowProgress(nodes: FlowNode[]): string | null {
+  const steps = nodes.filter((n) => n.step);
+  if (steps.length === 0) return null;
+  const count = (status: FlowStatus) => steps.filter((n) => n.status === status).length;
+  const parts = [`${count("completed")} of ${steps.length} ${steps.length === 1 ? "step" : "steps"} done`];
+  if (count("running")) parts.push(`${count("running")} working`);
+  if (count("failed")) parts.push(`${count("failed")} failed`);
+  if (count("stopped")) parts.push(`${count("stopped")} stopped`);
+  return parts.join(", ");
+}
+
+/** Whether a run that ended got through its plan, or its agents were all stopped where there is no plan. */
+export function runOutcome(plan: FlowPlan | null | undefined, agents: Subagent[]): "done" | "failed" | "stopped" {
+  const { nodes } = flowGraph("", plan ?? null, agents);
+  const parts = plan ? nodes.filter((n) => n.step) : nodes.filter((n) => n.agent);
+  if (plan && parts.some((n) => n.status === "failed")) return "failed";
+  const stopped = parts.filter((n) => n.status === "stopped").length;
+  return stopped > 0 && (plan || stopped === parts.length) ? "stopped" : "done";
+}
+
+/** Asks the lead to run a step once more. */
+export const retryPrompt = (name: string) =>
+  `The step “${name.trim()}” did not finish. Run it once more with a new subagent, set up as in the plan. ` +
+  "When it is done, go on with the steps that run after it.";
 
 /** A local-only plan does not use the engine's task tool. */
 export function needsTaskTool(plan: FlowPlan, team: TeamMember[]): boolean {
@@ -152,7 +266,7 @@ export function needsTaskTool(plan: FlowPlan, team: TeamMember[]): boolean {
   });
 }
 
-export const BLOCKED_FLOW = "Subagents are unavailable in this session. Use New task on the board for a single agent.";
+export const BLOCKED_FLOW = "This session cannot start agents. For a single agent, use New chat.";
 
 /** The agent name of each step, which is how its agent is found again. */
 const stepNames = (plan: FlowPlan) => agentNames(plan.steps, "Step");
@@ -220,6 +334,31 @@ function agentStatus(agent: Subagent): FlowStatus {
 function parentOf(agent: Subagent, all: Subagent[]): Subagent | undefined {
   const dot = agent.id.lastIndexOf(".");
   return dot > 0 ? all.find((a) => a.id === agent.id.slice(0, dot)) : undefined;
+}
+
+/** The same picture from top to bottom, for a window that is narrow. */
+export const downwards = (nodes: FlowNode[]): FlowNode[] =>
+  nodes.map((n) => ({
+    ...n,
+    x: Math.round((n.y / ROW) * (NODE_WIDTH + 24)),
+    y: Math.round((n.x / COLUMN) * (NODE_HEIGHT + 48)),
+  }));
+
+/** Whether a picture fits a window clearly better from top to bottom. */
+export function fitsDown(nodes: FlowNode[], width: number, height: number): boolean {
+  const zoom = (all: FlowNode[]) => {
+    const w = Math.max(...all.map((n) => n.x)) - Math.min(...all.map((n) => n.x)) + NODE_WIDTH;
+    const h = Math.max(...all.map((n) => n.y)) - Math.min(...all.map((n) => n.y)) + NODE_HEIGHT;
+    return Math.min(1, width / w, height / h);
+  };
+  return nodes.length > 1 && zoom(downwards(nodes)) > zoom(nodes) * 1.2;
+}
+
+/** A free place for a step that runs after the one at `at`. */
+export function placeAfter(at: { x: number; y: number }, taken: Array<{ x: number; y: number }>): { x: number; y: number } {
+  const spot = { x: at.x + COLUMN, y: at.y };
+  while (taken.some((t) => Math.abs(t.x - spot.x) < NODE_WIDTH && Math.abs(t.y - spot.y) < NODE_HEIGHT)) spot.y += ROW;
+  return spot;
 }
 
 /** The picture of a session: its lead agent, the steps of its plan, and every agent it started. */
@@ -300,14 +439,24 @@ export function flowGraph(
     });
 
   // The lead sits level with the middle of the first column
-  const first = [...stepNodes, ...agentNodes].filter((n) => columns.get(n.id) === 1).map((n) => n.y);
-  const middle = first.length ? (Math.min(...first) + Math.max(...first)) / 2 : 0;
+  const all = [...stepNodes, ...agentNodes];
+  const first = all.filter((n) => columns.get(n.id) === 1);
+  const middle = (at: number[]) => (at.length ? (Math.min(...at) + Math.max(...at)) / 2 : 0);
+  const start = { x: 0, y: middle(first.map((n) => n.y)) };
+  const covered = () =>
+    all.some((n) => Math.abs(n.x - start.x) < NODE_WIDTH && Math.abs(n.y - start.y) < NODE_HEIGHT);
+  if (covered()) {
+    // In a picture that was arranged from top to bottom it goes above them
+    start.x = middle(first.map((n) => n.x));
+    start.y = Math.min(...first.map((n) => n.y)) - NODE_HEIGHT - 48;
+    while (covered()) start.y -= ROW;
+  }
   const lead: FlowNode = {
     id: LEAD_ID,
     title,
     status: "lead",
-    x: moved[LEAD_ID]?.x ?? 0,
-    y: moved[LEAD_ID]?.y ?? middle,
+    x: moved[LEAD_ID]?.x ?? start.x,
+    y: moved[LEAD_ID]?.y ?? start.y,
   };
   return { nodes: [lead, ...stepNodes, ...agentNodes], links };
 }

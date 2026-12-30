@@ -135,7 +135,8 @@ function Panel({ box, align = "left", ownKeys = false, className, children }: Pa
       const start =
         panel.querySelector<HTMLElement>('input:not([type="checkbox"])') ??
         panel.querySelector<HTMLElement>('[aria-checked="true"]') ??
-        items(panel)[0];
+        items(panel)[0] ??
+        panel.querySelector<HTMLElement>("select");
       start?.focus({ preventScroll: true });
     }
   }, [ownKeys]);
@@ -167,7 +168,7 @@ function Panel({ box, align = "left", ownKeys = false, className, children }: Pa
         onKeyDown={(e) => {
           if (e.key === "Tab" && !isImeKey(e)) {
             // Out of the menu the way goes on from its button, not from the end of the page
-            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input")].filter(
+            const all = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input, select")].filter(
               (el) => el.tabIndex >= 0 && !el.matches(":disabled")
             );
             if (document.activeElement !== (e.shiftKey ? all[0] : all[all.length - 1])) return;
@@ -175,7 +176,7 @@ function Panel({ box, align = "left", ownKeys = false, className, children }: Pa
             box.querySelector("button")?.focus();
             return;
           }
-          if (ownKeys || isImeKey(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+          if (ownKeys || (e.target as Element).matches("select") || isImeKey(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
           e.preventDefault();
           const all = items(e.currentTarget);
           const at = all.indexOf(document.activeElement as HTMLElement);
@@ -250,4 +251,58 @@ export function MenuItem({
 
 export function MenuHeading({ children }: { children: React.ReactNode }) {
   return <div className="px-2 pt-1.5 pb-1 text-caption text-[var(--text-muted)]">{children}</div>;
+}
+
+/** A button with a menu of `MenuItem`s. */
+export function Menu({ label, title, trigger, className, panel, align, box: outer = "", children }: {
+  label: string;
+  title?: string;
+  /** Of the button. */
+  className: string;
+  /** Of the menu, such as its width. */
+  panel: string;
+  align?: "left" | "right";
+  /** Of the box around both. */
+  box?: string;
+  trigger: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useDismiss(box, open, (byKey) => {
+    setOpen(false);
+    if (byKey) button.current?.focus();
+  });
+  return (
+    <div ref={box} className={"relative " + outer} onBlur={(event) => {
+      // No target is no other place: WebKit gives none for a click on a button
+      const to = event.relatedTarget;
+      if (to && !holds(event.currentTarget, to)) setOpen(false);
+    }}>
+      <button type="button" tabIndex={0} ref={button} aria-label={label} title={title} aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); }
+        }}
+        className={className}>
+        {trigger}
+      </button>
+      {open && (
+        <PopoverPanel align={align} className={panel + " p-1"}>
+          <div role="menu" aria-label={label} onKeyDown={(event) => {
+            if (event.key === "Home" || event.key === "End") {
+              event.preventDefault();
+              const items = event.currentTarget.querySelectorAll<HTMLButtonElement>("button");
+              items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+            }
+          }} onClick={(event) => {
+            if ((event.target as Element).closest("[data-item]")) setOpen(false);
+          }}>
+            {children}
+          </div>
+        </PopoverPanel>
+      )}
+    </div>
+  );
 }

@@ -173,13 +173,15 @@ const SHORTCUTS = [
   { keys: [MOD_KEY, "I"], desc: "Toggle inspector (Git / Plan / Files / Agents)" },
   { keys: [MOD_KEY, "J"], desc: "Toggle terminal" },
   { keys: [MOD_KEY, SHIFT_KEY, "B"], desc: "Toggle browser" },
-  { keys: [MOD_KEY, SHIFT_KEY, "O"], desc: "Board of all sessions" },
+  { keys: [MOD_KEY, SHIFT_KEY, "O"], desc: "Orchestrations, and back to the chat" },
+  { keys: isMacPlatform() ? [MOD_KEY, "["] : ["Alt", "←"], desc: "Back to the screen before" },
+  { keys: isMacPlatform() ? [MOD_KEY, "]"] : ["Alt", "→"], desc: "Forward again" },
   { keys: [MOD_KEY, "T"], desc: "New tab" },
   { keys: [MOD_KEY, "+"], desc: "Zoom in" },
   { keys: [MOD_KEY, "-"], desc: "Zoom out" },
   { keys: [MOD_KEY, "0"], desc: "Reset zoom" },
   { keys: [SHIFT_KEY, "Tab"], desc: "Cycle permission mode" },
-  { keys: ["Esc"], desc: "Stop generation" },
+  { keys: ["Esc"], desc: "Close what is open, or stop the answer" },
 ];
 
 interface SettingEntry {
@@ -832,7 +834,7 @@ export function SettingsModal() {
               const inGroup = results.filter((r) => r.item.group === group);
               if (inGroup.length === 0) return null;
               return (
-                <div key={group} role="group" aria-label={group} className="space-y-px">
+                <div key={group} role="group" aria-label={group} className="space-y-0.5">
                   <div className="px-2 py-1 text-micro font-medium text-[var(--text-muted)]">
                     {group}
                   </div>

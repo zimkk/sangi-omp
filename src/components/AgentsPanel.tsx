@@ -1,26 +1,41 @@
-import { groupOpenTabs } from "../lib/openProjects";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { SangiVoxelLogo } from "./SangiLogo";
-import { Bot, Square } from "lucide-react";
+import { Square } from "lucide-react";
 import { useApp } from "../store/useAppStore";
-import { baseName, formatCost, formatTokens } from "../lib/format";
+import { formatCost, formatTokens } from "../lib/format";
 import { modelSelector, providerLabel, splitSelector } from "../lib/modelPicker";
-import { sessionStage } from "../lib/orchestration";
+import { runOutcome } from "../lib/flow";
+import { hasStopped, sessionStage } from "../lib/orchestration";
 import { agentCost, agentLine, agentTokens, isRunning, summarize } from "../lib/subagents";
 import { agentTitle } from "../lib/localAgents";
 import type { SessionTab, Subagent, TeamMember } from "../types/omp";
-import { TeamEditor } from "./TeamEditor";
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function StatusCube({ color, pulse }: { color: string; pulse?: boolean }) {
+const pulses = new Map<string, boolean>();
+
+/**
+ * The brand's cube in the color of a status. Its blocks hop while there is work going on, it breathes
+ * while something is waited for, and it settles once when the work is done. With an `id` it also does
+ * so where it is drawn anew at that moment, like a card that moves to another column.
+ */
+export function StatusCube({ color, pulse, id }: { color: string; pulse?: boolean; id?: string }) {
+  const on = Boolean(pulse);
+  const was = useRef(id === undefined ? on : (pulses.get(id) ?? on));
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    if (was.current !== on) setEnded(!on);
+    was.current = on;
+    if (id !== undefined) pulses.set(id, on);
+  }, [id, on]);
+  const works = pulse && color !== "--status-amber";
   return (
     <span
       aria-hidden="true"
-      className={pulse ? "agent-cube agent-cube-active" : "agent-cube"}
+      className={`agent-cube ${pulse && !works ? "agent-cube-waiting" : ended ? "agent-cube-ended" : ""}`}
       style={{ color: 'var(' + color + ')' }}
     >
-      <SangiVoxelLogo className="size-full" />
+      <SangiVoxelLogo working={works} className="size-full overflow-visible" />
     </span>
   );
 }
@@ -54,11 +69,24 @@ export function modelBadge(model: string): { name: string; provider: string | nu
     : { name: model, provider: null };
 }
 
+/** The state of an agent in one or two words. */
+function agentState(agent: Subagent): string {
+  if (agent.retry) return "Retrying";
+  return { pending: "Starting", running: "Working", completed: "Done", failed: "Failed" }[agent.status as string] ?? "Stopped";
+}
+
 /** One agent at a glance. Opens its chat. */
-export function AgentRow({ tabId, agent, now }: { tabId: string; agent: Subagent; now: number }) {
-  const { showAgent, stopAgent } = useApp();
+export function AgentRow({ tabId, agent, now, title }: {
+  tabId: string;
+  agent: Subagent;
+  now: number;
+  /** The name of its step, where it has one. */
+  title?: string;
+}) {
+  const { showAgent, stopAgent, tabs } = useApp();
   const [note, setNote] = useState<string | null>(null);
   const running = isRunning(agent);
+  const asks = tabs.find((t) => t.id === tabId)?.pendingUiRequests.some((q) => q.raw.localAgent === agent.id);
 
   useEffect(() => setNote(null), [agent.status]);
 
@@ -71,34 +99,41 @@ export function AgentRow({ tabId, agent, now }: { tabId: string; agent: Subagent
     }
   };
 
+  const line = note ?? (asks ? "Needs your answer" : running ? agentLine(agent, now) : agentState(agent));
   return (
-    <div className="flex items-start gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 hover:border-[var(--border-strong)]">
+    <div className="group/agent flex items-center gap-1 rounded-lg pr-1 transition-colors hover:bg-[var(--bg-surface-hover)]">
       <button
         type="button"
-        title="Open its chat"
+        title={`Open its chat\n${agentLine(agent, now)}\n${agent.toolCount} ${agent.toolCount === 1 ? "tool" : "tools"} · ${agentUsed(agent)}`}
         onClick={() => showAgent(tabId, agent.id)}
-        className="min-w-0 flex-1 space-y-1 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1.5 pl-2 text-left"
       >
-        <span className="flex items-center gap-1.5">
-          <StatusCube color={agentColor(agent)} pulse={running} />
-          <span className="truncate text-body font-medium text-[var(--text-primary)]">{agentTitle(agent)}</span>
+        <StatusCube color={asks ? "--status-amber" : agentColor(agent)} pulse={running} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body leading-5 text-[var(--text-primary)]">{title ?? agentTitle(agent)}</span>
+          <span
+            className={`block truncate text-caption ${
+              asks
+                ? "text-[var(--status-amber)]"
+                : agent.status === "failed"
+                  ? "text-[var(--status-red)]"
+                  : "text-[var(--text-muted)]"
+            }`}
+          >
+            {line}
+          </span>
         </span>
-        <span
-          className={`line-clamp-2 text-caption break-words ${agent.status === "failed" ? "text-[var(--status-red)]" : "text-[var(--text-secondary)]"}`}
-        >
-          {note ?? agentLine(agent, now)}
-        </span>
-        <span className="block font-mono text-micro text-[var(--text-muted)] tabular-nums">
-          {agentDuration(agent, now)} · {agent.toolCount} {agent.toolCount === 1 ? "tool" : "tools"} ·{" "}
-          {agentUsed(agent)}
+        <span className={`shrink-0 pr-1 text-caption text-[var(--text-muted)] tabular-nums ${running ? "group-hover/agent:hidden group-has-[:focus-visible]/agent:hidden" : ""}`}>
+          {agentDuration(agent, now)}
         </span>
       </button>
       {running && (
         <button
           type="button"
           title="Stop this agent"
+          aria-label={`Stop ${agentTitle(agent)}`}
           onClick={() => void stop()}
-          className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-red)]"
+          className="hidden shrink-0 rounded-md p-1.5 text-[var(--text-muted)] group-hover/agent:block group-has-[:focus-visible]/agent:block hover:text-[var(--status-red)]"
         >
           <Square className="h-3 w-3" />
         </button>
@@ -110,85 +145,23 @@ export function AgentRow({ tabId, agent, now }: { tabId: string; agent: Subagent
 export function sessionStatus(tab: SessionTab): { label: string; color: string; pulse?: boolean } {
   if (tab.pendingUiRequests.length > 0) return { label: "Needs you", color: "--status-amber" };
   if (tab.connectionStatus === "error") return { label: "Error", color: "--status-red" };
+  if (hasStopped(tab)) return { label: "Stopped", color: "--status-red" };
   if (tab.connectionStatus === "disconnected" && tab.cwd) {
     return { label: "Not connected", color: "--text-muted" };
   }
   if (tab.connectionStatus !== "ready") return { label: "Starting", color: "--text-muted" };
   if (tab.ompState.isStreaming) return { label: "Working", color: "--status-blue", pulse: true };
   if (tab.awaitingAgents || summarize(tab.subagents).running > 0) {
-    return { label: "Waiting for agents", color: "--status-amber", pulse: true };
+    // Amber is for what waits for the user
+    return { label: "Waiting for agents", color: "--status-blue", pulse: true };
   }
-  return sessionStage(tab) === "review"
-    ? { label: "Done", color: "--status-green" }
-    : { label: "Idle", color: "--text-muted" };
-}
-
-/** Working agents first, then the latest, each followed by the agents it started. */
-function agentTree(all: Subagent[]): Subagent[] {
-  const isChild = (a: Subagent, parent: string) =>
-    a.id.startsWith(`${parent}.`) && !a.id.slice(parent.length + 1).includes(".");
-  const sorted = [...all].sort(
-    (a, b) => Number(isRunning(b)) - Number(isRunning(a)) || b.startedAt - a.startedAt
-  );
-  const withChildren = (a: Subagent): Subagent[] => [
-    a,
-    ...sorted.filter((c) => isChild(c, a.id)).flatMap(withChildren),
-  ];
-  return sorted.filter((a) => !all.some((p) => isChild(a, p.id))).flatMap(withChildren);
-}
-
-function SessionCard({ tab, now }: { tab: SessionTab; now: number }) {
-  const { activeTabId, switchTab } = useApp();
-  const status = sessionStatus(tab);
-  const totals = summarize(tab.subagents);
-  const agents = agentTree(tab.subagents);
-
-  return (
-    <section
-      className={`rounded-2xl border bg-[var(--bg-surface)] p-3 ${
-        tab.id === activeTabId ? "border-[var(--border-strong)]" : "border-[var(--border-subtle)]"
-      }`}
-    >
-      <button
-        type="button"
-        onClick={() => switchTab(tab.id)}
-        title="Go to this session"
-        className="block w-full px-1 text-left"
-      >
-        <span className="flex items-center gap-1.5">
-          <StatusCube color={status.color} pulse={status.pulse} />
-          <span className="min-w-0 flex-1 truncate text-body font-medium text-[var(--text-primary)]">
-            {tab.title}
-          </span>
-          <span className="shrink-0 text-micro text-[var(--text-muted)]">{status.label}</span>
-        </span>
-        <span className="mt-0.5 flex items-center gap-1.5 text-micro text-[var(--text-muted)]">
-          <span className="truncate" title={[tab.cwd, ...tab.extraDirs].join("\n")}>
-            {baseName(tab.projectRoot ?? tab.cwd)}
-            {tab.extraDirs.length > 0 && ` +${tab.extraDirs.length}`}
-          </span>
-        </span>
-      </button>
-
-      {agents.length > 0 && (
-        <>
-          <div className="mt-2 mb-1 px-1 font-mono text-micro text-[var(--text-muted)] tabular-nums">
-            {agents.length} {agents.length === 1 ? "agent" : "agents"} · {totals.running} working
-            {totals.failed > 0 && ` · ${totals.failed} failed`} · {formatTokens(totals.tokens)} tok ·{" "}
-            {formatCost(totals.cost)}
-          </div>
-          <div className="ml-1.5 space-y-1 border-l border-[var(--border-default)] pl-2">
-            {agents.map((agent) => (
-              // omp names the agents of an agent "Parent.Child"
-              <div key={agent.id} style={{ marginLeft: `${(agent.id.split(".").length - 1) * 12}px` }}>
-                <AgentRow tabId={tab.id} agent={agent} now={now} />
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-    </section>
-  );
+  if (tab.merged) return { label: "Merged", color: "--status-green" };
+  if (sessionStage(tab) !== "review") return { label: "Idle", color: "--text-muted" };
+  const outcome = runOutcome(tab.flow, tab.subagents);
+  if (outcome === "failed") return { label: "A step failed", color: "--status-red" };
+  return outcome === "stopped"
+    ? { label: "Stopped", color: "--text-muted" }
+    : { label: "Done", color: "--status-green" };
 }
 
 /** Picks one model of any connected provider. */
@@ -273,46 +246,4 @@ export function useNow(active: boolean): number {
     return () => clearInterval(timer);
   }, [active]);
   return now;
-}
-
-/** Every open session, and the agents each one has started. */
-export function AgentsPanel() {
-  const { tabs, setMainView } = useApp();
-  const now = useNow(tabs.some((t) => t.subagents.some(isRunning)));
-
-  return (
-    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-      <div className="flex gap-1.5">
-        {(["board", "flow"] as const).map((view) => (
-          <button
-            key={view}
-            type="button"
-            onClick={() => setMainView(view)}
-            className="flex-1 rounded-xl border border-[var(--border-default)] py-2 text-body text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-          >
-            {view === "board" ? "Open board" : "Open flow"}
-          </button>
-        ))}
-      </div>
-      {groupOpenTabs(tabs).map(({ path, sessions }) => (
-        <section key={path} className="space-y-2 pt-2">
-          <h3 className="flex min-w-0 items-center gap-2 px-1 text-caption font-medium text-[var(--text-muted)]">
-            <span className="truncate" title={path}>{baseName(path) || path}</span>
-            <span className="ml-auto">{sessions.length} {sessions.length === 1 ? "session" : "sessions"}</span>
-          </h3>
-          {sessions.map((tab) => <SessionCard key={tab.id} tab={tab} now={now} />)}
-        </section>
-      ))}
-      {tabs.every((t) => t.subagents.length === 0) && (
-        <div className="flex items-start gap-2 px-1 py-2 text-caption leading-relaxed text-[var(--text-muted)]">
-          <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>
-            No agents yet. Set up a team below, then ask for work as usual: the lead hands jobs to
-            the team, and every agent appears here with its own chat.
-          </span>
-        </div>
-      )}
-      <TeamEditor />
-    </div>
-  );
 }

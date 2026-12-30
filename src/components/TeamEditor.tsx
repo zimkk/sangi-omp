@@ -57,7 +57,7 @@ function Member({
             <span className="block truncate font-mono text-micro text-[var(--brand)]">
               {member.model ? modelBadge(member.model).name : "No model"}
               {needsProgram(member.model) && (
-                <span className="font-sans text-[var(--text-muted)]"> · Choose an OMP model</span>
+                <span className="font-sans text-[var(--text-muted)]"> · Pick another model</span>
               )}
             </span>
             {!open && member.role && (
@@ -174,9 +174,8 @@ export function TeamEditor() {
     activeTab.ompState.isStreaming || activeTab.awaitingAgents || activeTab.subagents.some(isRunning);
 
   return (
-    <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-      <div className="text-body font-medium text-[var(--text-primary)]">Team</div>
-      <p className="mt-0.5 text-caption leading-relaxed text-[var(--text-muted)]">
+    <section aria-label="Team">
+      <p className="text-caption leading-relaxed text-[var(--text-muted)]">
         Agents the lead can give work to, each on its own model from any provider you are signed in
         to. The lead is the model you chat with.
       </p>

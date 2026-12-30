@@ -9,6 +9,7 @@ import {
   samePath,
   stageAlert,
   stageToLeave,
+  unsavedFiles,
 } from "../lib/orchestration";
 import { mergeAppSettings } from "../lib/brandThemes";
 import { applyLifecycle } from "../lib/subagents";
@@ -170,4 +171,12 @@ describe("attempts and limits", () => {
     expect(mergeAppSettings({ maxCost: -2, maxAgents: 99.4 })).toMatchObject({ maxCost: 0, maxAgents: 32 });
     expect(mergeAppSettings({}).notifications).toBe(true);
   });
+});
+
+it("says in plain words which files keep a merge from starting", () => {
+  const said = unsavedFiles(
+    "error: Your local changes to the following files would be overwritten by merge:\n\ta b.txt\n\tc.txt\nPlease commit your changes or stash them before you merge.\nAborting"
+  );
+  expect(said).toContain("changes to a b.txt, c.txt that are not committed");
+  expect(unsavedFiles("fatal: not a git repository")).toBeNull();
 });

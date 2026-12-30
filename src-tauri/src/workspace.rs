@@ -839,7 +839,7 @@ pub async fn worktree_review(cwd: &str) -> Result<Option<WorktreeReview>, String
 pub async fn worktree_diff(cwd: &str) -> Result<String, String> {
     let pair = worktree_pair(cwd).await?.ok_or("This folder is not a worktree")?;
     let base = worktree_base(&pair).await?;
-    let mut diff = run_git(&pair.root, &["diff", &base]).await?;
+    let mut diff = run_git(&pair.root, &["diff", "--no-renames", &base]).await?;
     for path in untracked_files(&pair.root, ".").await? {
         diff.push_str(&new_file_diff(&pair.root, &path).unwrap_or_default());
     }

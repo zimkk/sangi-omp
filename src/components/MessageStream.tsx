@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowRight, CheckCircle2, Circle } from "lucide-react";
 import { useApp } from "../store/useAppStore";
+import { getKept, setKept } from "../lib/kept";
 import { startProblem } from "../lib/startProblems";
 import { providerSetup, scan } from "../lib/providerScan";
 import { providerRows } from "../lib/providers";
@@ -26,7 +27,10 @@ export function MessageStream({ started }: { started: boolean }) {
   } = useApp();
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const followRef = useRef(true);
+  // Where the reader was in this chat, unless that was at its end
+  const readKey = `read ${activeTab.mcpId ?? activeTab.id}`;
+  const left = useRef(getKept<number>(readKey));
+  const followRef = useRef(left.current === undefined);
   const [away, setAway] = useState(false);
   const latest = () => {
     followRef.current = true;
@@ -58,6 +62,12 @@ export function MessageStream({ started }: { started: boolean }) {
   const lastEntryId = entries[entries.length - 1]?.id;
   const lastIsUser = entries[entries.length - 1]?.kind === "user";
   useEffect(() => {
+    const at = left.current;
+    left.current = undefined;
+    if (at !== undefined && pendingUiRequests.length === 0) {
+      if (scrollRef.current) scrollRef.current.scrollTop = at;
+      return;
+    }
     if (lastIsUser || pendingUiRequests.length > 0) latest();
     // In a low window the chat itself can be out of sight above the composer
     if (pendingUiRequests.length > 0) scrollRef.current?.scrollIntoView({ block: "nearest" });
@@ -111,6 +121,7 @@ export function MessageStream({ started }: { started: boolean }) {
           const el = e.currentTarget;
           followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           setAway(!followRef.current);
+          setKept(readKey, followRef.current ? undefined : el.scrollTop);
         }}
         className="relative z-10 flex-1 overflow-y-auto px-5 pt-5"
       >

@@ -57,7 +57,17 @@ Open **Settings → Project → MCP Integrations**, start with **Read only** and
 
 ## Delegate a review
 
-Open **Orchestrations** to plan work. For a parallel review you can also ask in chat.
+Open **Orchestrations** and choose **New orchestration**. Say what should get done, then choose how to set it up:
+
+- **Plan it in chat.** Sangi asks what it needs to know and draws the steps beside the chat. Change them by hand or by asking, then press **Run**.
+- **Build it yourself.** Add the steps, choose an agent for each and connect those that depend on each other. You can begin with a template.
+- **Start right away.** Sangi splits the work, picks the agents and begins. Choose several models to compare their results.
+
+The **board** shows all sessions by status. The **flow** shows one session as a picture, live. While you watch it, the **Agents** tab of the side panel lists only its agents. In the sidebar, the small arrow at a session opens the list of its agents.
+
+`Alt`+`←` and `Alt`+`→` (`⌘[` and `⌘]` on a Mac) go back and forward between the screens you have been to.
+
+For a parallel review you can also ask in chat.
 
 > Use two agents in parallel. Ask one to review project navigation and the other to check keyboard shortcuts. Have each cite the files it inspected. Summarize the results without editing files.
 

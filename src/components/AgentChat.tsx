@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getKept, setKept } from "../lib/kept";
 import { ArrowLeft, ArrowUp, Loader2, Square } from "lucide-react";
 import { useApp } from "../store/useAppStore";
 import { hydrateHistoryMessages, shouldSubmitComposerKey } from "../lib/ompProtocol";
@@ -34,7 +35,9 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const readKey = `read ${tab.mcpId ?? tab.id}/${agent.id}`;
+  const left = useRef(getKept<number>(readKey));
+  const follow = useRef(left.current === undefined);
   const running = isRunning(agent);
   const now = useNow(running);
   const live = tab.liveAgent?.id === agent.id ? tab.liveAgent : undefined;
@@ -83,8 +86,12 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [entries, running]);
+    if (!el) return;
+    if (left.current !== undefined && transcript) {
+      el.scrollTop = left.current;
+      left.current = undefined;
+    } else if (follow.current) el.scrollTop = el.scrollHeight;
+  }, [entries, running, transcript]);
 
   const send = async () => {
     const text = draft.trim();
@@ -154,7 +161,10 @@ export function AgentChat({ tab, agent }: { tab: SessionTab; agent: Subagent }) 
         ref={scrollRef}
         onScroll={(e) => {
           const el = e.currentTarget;
+          // Not yet where it was left
+          if (left.current !== undefined) return;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          setKept(readKey, follow.current ? undefined : el.scrollTop);
         }}
         className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
       >

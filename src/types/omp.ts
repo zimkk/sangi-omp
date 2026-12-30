@@ -528,6 +528,8 @@ export interface SessionTab {
   composerDraft?: string;
   composerImages?: ImageAttachment[];
   lastRewind?: string;
+  /** What Sangi had added to a first message that was taken back, to add it again. */
+  noteBack?: string;
   id: string; // also used as omp instanceId
   title: string;
   cwd: string;
@@ -550,6 +552,10 @@ export interface SessionTab {
   memory?: boolean;
   /** Set for a session in a linked worktree. */
   review: WorktreeReview | null;
+  /** All of it is in the main checkout, and nothing new since. */
+  merged?: boolean;
+  /** The key of the project whose plan this chat writes with the user. */
+  planFor?: string;
   /** Sessions with the same group are attempts at one task. */
   group?: string;
   /** Finished a run the user has not looked at yet. */

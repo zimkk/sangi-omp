@@ -54,7 +54,8 @@ import {
   searchWorkspaceFiles,
   writeWorkspaceFile,
 } from "../lib/tauri";
-import { AgentsPanel } from "./AgentsPanel";
+import { projectFolder } from "../lib/projects";
+import { AgentsTab, useWatched } from "./AgentsTab";
 import { DiffView } from "./DiffView";
 import { MarkdownView } from "./MarkdownView";
 import { summarize } from "../lib/subagents";
@@ -252,7 +253,10 @@ export function InspectorDrawer() {
     }))
   );
 
-  const runningAgents = tabs.reduce((sum, t) => sum + summarize(t.subagents).running, 0);
+  // Of what is on screen, as in the tab itself
+  const watched = useWatched();
+  const runningAgents = (watched ? [watched] : tabs).reduce((sum, t) => sum + summarize(t.subagents).running, 0);
+  const shownFolder = inspectorTab === "agents" ? (watched?.cwd ?? "") : activeWorkspace;
   const icons = { changes: GitBranch, plan: ListChecks, files: FileCode, agents: Bot, session: ChartNoAxesColumn };
   const navTabs: Array<{ id: InspectorTab; label: string; badge?: number }> = [
     { id: "changes", label: "Git", badge: gitStatus.files.length || undefined },
@@ -294,8 +298,13 @@ export function InspectorDrawer() {
         </nav>
 
         <div className="flex h-12 items-center gap-1">
-          <h2 className="mr-auto min-w-0 truncate text-lead font-semibold" title={activeWorkspace}>
-            {baseName(activeWorkspace) || "Workspace"}
+          <h2 className="mr-auto flex min-w-0 items-baseline gap-2 text-lead font-semibold" title={shownFolder}>
+            <span className="truncate">
+              {shownFolder ? baseName(projectFolder(shownFolder)) : inspectorTab === "agents" ? "Agents" : "Workspace"}
+            </span>
+            {inspectorTab !== "changes" && shownFolder !== projectFolder(shownFolder) && (
+              <span className="shrink-0 text-caption font-normal text-[var(--text-muted)]">separate copy</span>
+            )}
           </h2>
           {inspectorTab === "changes" && gitStatus.isGitRepo && (
             <>
@@ -435,7 +444,7 @@ export function InspectorDrawer() {
                                 );
                               }
                             }}
-                            className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-caption ${
+                            className={`mb-0.5 flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-caption last:mb-0 ${
                               br.current
                                 ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
                                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
@@ -982,7 +991,7 @@ export function InspectorDrawer() {
       )}
 
       {/* 4. SESSION TELEMETRY, COMPACTION & CHECKPOINTS */}
-      {inspectorTab === "agents" && <AgentsPanel />}
+      {inspectorTab === "agents" && <AgentsTab />}
 
       {inspectorTab === "session" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">

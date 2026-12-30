@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **One clear way to start an orchestration.** **New orchestration** asks what should get done and how you want to set it up: plan it in a chat with Sangi, build the steps yourself, or let Sangi start right away.
+- **Plan in chat.** Talk to Sangi beside the picture of your plan. It draws the steps, you change them by hand or by asking, and nothing runs before you press **Run**.
+- **Back and Forward** take you through the chats, reviews, flows and the board you have been to. Use the buttons at the top, `Alt`+`←` and `Alt`+`→` (`⌘[` and `⌘]` on a Mac), or the side buttons of your mouse.
+- **Sessions open up to show their agents.** A small arrow in the sidebar lists the agents of a session, and a click opens the chat of one.
+- **Undo and redo in the flow designer**, for every change to a plan. Connections have a direction and can be removed with a click, and **Tidy up** puts the steps back in order.
+- **More to do from a flow**: see how many steps are done, answer questions, stop the work, try a failed step again, or edit the plan and run it again.
+- **More to do from the board**: stop or reconnect a session, open its flow, and close it once its work is merged. When one of several attempts is merged, you can discard the others together.
 - **111 providers in Accounts & Models**, such as OpenCode Zen and Go, Z.AI, Groq, DeepSeek, OpenRouter, Amazon Bedrock and local servers. Search the list, then paste a key, sign in in the browser, or enter the address of a server. Sangi checks the key where the provider allows it before it is saved.
 - **Choose where you sign in.** When a provider needs a browser, Sangi asks which one: a browser on your computer, Sangi's own, or a link to copy. It remembers your choice, and you can change it under **Settings → Accounts & Models → Sign in with**. The terminal that used to open for this is gone. Sangi shows each step, asks its questions in proper fields, and lets you open the page again or go on in another browser.
 - **Every link lets you choose where it opens.** Click a web address in a chat, in the output of a tool or in the terminal, and pick Sangi's browser, one on your computer, or copy it. Tick **Always open links there** to skip the question, and change it under **Settings → General → Open links with**. `Ctrl`+click (`⌘` on a Mac) still opens a link right away. Addresses in code and tool output, which were plain text before, are links too.
@@ -21,6 +28,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The Agents tab shows what you are looking at.** In a flow, a review or a chat it lists only the agents of that session, apart by what is working, up next and finished. Your team has a tab of its own.
+- Status cubes move with the work: they hop while an agent works, breathe while something waits, and settle once when it is done.
+- A plan runs from top to bottom where the window is narrow, so its steps stay readable beside a chat or a side panel.
+- The board and the flow come back as you left them: the project you chose, how far you scrolled, the step you selected, and what you were writing. Chats return to the place where you were reading.
+- Plans are saved for each project, also when you work in a separate copy of it.
+- `Esc` closes one thing at a time on the board and in the flow, and `Ctrl`+`W` there no longer closes a chat that is out of sight.
 - **Light mode is dimmer.** Its near-white areas are now a soft paper tone, with clearer borders and stronger text, so panels stand apart. In a light terminal, text that programs print in white or pale colours stays readable.
 - Menus are drawn over the whole window, so the terminal and side panels no longer cut them off. **Open folder…** stays in view however many projects the list has.
 - In a narrow or enlarged window the sidebar makes room for a side panel, and comes back when the panel closes.
@@ -31,6 +44,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Rows in the sidebar no longer touch when two of them are highlighted.
+- A session that lost its connection shows as stopped, with a button to reconnect it, and its finished work can still be merged.
+- Moving a step in the flow no longer opens it or makes other steps jump, and in a narrow window the picture is no longer cut off.
+- **Stop** also ends an agent that was only just starting, and a stopped or failed run no longer shows as done.
+- When files you have not committed keep a merge from starting, the review names them instead of showing what Git printed.
+- A file without text, such as an image, no longer shows the changes of another file in a review.
 - **Signing in to Claude no longer starts over again and again.** Sangi took a finished sign-in for a missing one when it could not read the engine's list of models, for example because an add-on printed something, or when the provider was switched off, and then offered the same sign-in once more. It now asks the engine which accounts it has, and says why an account has no models.
 - Signing in uses the engine profile and variables from Settings, like sessions do. Before, an account could be saved where sessions did not look for it.
 - A click beside Settings, or `Esc`, no longer ends a sign-in that is waiting for the browser.

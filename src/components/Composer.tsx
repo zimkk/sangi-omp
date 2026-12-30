@@ -20,6 +20,7 @@ import { shortcut } from "../lib/platform";
 import { isImeKey } from "../lib/input";
 import { ModelPicker } from "./ModelPicker";
 import { splitPicked, withPicked } from "../lib/browser";
+import { withoutNote } from "../lib/planChat";
 import { PopoverPanel, useDismiss } from "./Popover";
 import { ProjectBar } from "./ProjectBar";
 import {
@@ -88,7 +89,7 @@ type Popover = "model" | "effort" | "mode" | "workflows";
 const queuedText = (text: string) => {
   const report = parseReport(text);
   if (report) return `Report of ${agentTitle({ id: report.agentId, local: true })}`;
-  const message = splitPicked(text);
+  const message = splitPicked(withoutNote(text));
   return message.text || message.labels.join(", ");
 };
 

@@ -44,6 +44,7 @@ import { sessionStage } from "../lib/orchestration";
 import { summarize } from "../lib/subagents";
 import type { SavedSessionSummary, SessionTab } from "../types/omp";
 import { StatusCube, sessionStatus } from "./AgentsPanel";
+import { AgentsArrow, SessionAgents } from "./SessionAgents";
 
 const STORAGE_FOLDERS = "sangi_omp_session_folders_v1";
 const STORAGE_COLLAPSED = "sangi_omp_sidebar_collapsed_v1";
@@ -135,7 +136,7 @@ function Section({
         </h2>
         {action}
       </div>
-      {open && <div className="space-y-px pt-px">{children}</div>}
+      {open && <div className="space-y-0.5 pt-0.5">{children}</div>}
     </section>
   );
 }
@@ -160,16 +161,20 @@ function OrchestrationRow({ tab }: { tab: SessionTab }) {
     .join(" · ");
 
   return (
+    <div>
+    <div
+      className={`flex items-center rounded-lg pr-1 transition-colors ${
+        active
+          ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+          : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+      }`}
+    >
     <button
       type="button"
       aria-current={active ? "true" : undefined}
       title={`${tab.title}\n${detail}\n${tab.cwd}`}
       onClick={() => switchTab(tab.id)}
-      className={`flex w-full items-start gap-2 rounded-lg px-2 py-1 text-left transition-colors ${
-        active
-          ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
-          : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-      }`}
+      className="flex min-w-0 flex-1 items-start gap-2 rounded-lg py-1 pl-2 text-left"
     >
       <span className="flex h-5 w-4 shrink-0 items-center justify-center">
         <StatusCube color={status.color} pulse={status.pulse} />
@@ -179,6 +184,10 @@ function OrchestrationRow({ tab }: { tab: SessionTab }) {
         <span className="block truncate text-caption text-[var(--text-muted)]">{detail}</span>
       </span>
     </button>
+    {total > 0 && <AgentsArrow tab={tab} />}
+    </div>
+    <SessionAgents tab={tab} />
+    </div>
   );
 }
 
@@ -364,6 +373,9 @@ export function ThreadList() {
   /** Outside its project's section a session says which project it is from. */
   const renderSession = (sess: SavedSessionSummary, place: "project" | "pinned" | "folder") => {
     const active = isActive(sess);
+    // Its agents are known while it is open. Under “Active runs” they are shown there.
+    const withAgents = tabs.find((t) => t.ompState.sessionId === sess.id && t.subagents.length > 0);
+    const live = withAgents && !orchestrations.includes(withAgents) ? withAgents : undefined;
     const isPinned = pinnedSessions.includes(sess.path);
     const project = sess.cwd ? projectFolder(sess.cwd) : null;
     const inWorktree = project !== sess.cwd;
@@ -384,28 +396,32 @@ export function ThreadList() {
           dragged.current = null;
           setDropTarget(null);
         }}
-        className={`group/row rounded-lg transition-colors ${
-          active
-            ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
-            : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        }`}
       >
-        <div className="flex items-center pr-1">
+        <div
+          className={`group/row flex items-center rounded-lg pr-1 transition-colors ${
+            active
+              ? "bg-[var(--bg-surface-active)] text-[var(--text-primary)]"
+              : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          {live && <AgentsArrow tab={live} className="ml-1" />}
           <button
             type="button"
             aria-current={active ? "true" : undefined}
             title={sess.cwd ? `${sess.title}\n${sess.cwd}` : sess.title}
             onClick={() => void resumeSavedSession(sess, false)}
-            className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-lg py-1 pl-2 text-left"
+            className={`flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left ${live ? "pl-1" : "pl-2"}`}
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-              {isPinned && place === "folder" && (
-                <>
-                  <Pin aria-hidden="true" className="h-3 w-3 text-[var(--brand)]" strokeWidth={1.65} />
-                  <span className="sr-only">Pinned</span>
-                </>
-              )}
-            </span>
+            {!live && (
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                {isPinned && place === "folder" && (
+                  <>
+                    <Pin aria-hidden="true" className="h-3 w-3 text-[var(--brand)]" strokeWidth={1.65} />
+                    <span className="sr-only">Pinned</span>
+                  </>
+                )}
+              </span>
+            )}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body leading-5">{sess.title}</span>
               {place !== "project" && project && (
@@ -474,6 +490,7 @@ export function ThreadList() {
           </div>
         </div>
         {open && renderPanel(sess, open)}
+        {live && <SessionAgents tab={live} />}
       </div>
     );
   };
@@ -558,7 +575,7 @@ export function ThreadList() {
           </div>
         )}
         {open && (
-          <div className="space-y-px pt-px">
+          <div className="space-y-0.5 pt-0.5">
             {items.length > 0 ? (
               items.map((s) => renderSession(s, "folder"))
             ) : (

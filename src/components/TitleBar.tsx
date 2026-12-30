@@ -1,7 +1,10 @@
 import React from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriRuntime } from "../lib/tauri";
+import { travelLabel } from "../lib/input";
 import {
+  ArrowLeft,
+  ArrowRight,
   Command,
   GitBranch,
   Globe,
@@ -95,7 +98,10 @@ export function TitleBar() {
     openNewTab,
     closeTab,
     mainView,
-    setMainView,
+    toggleOrchestrator,
+    travel,
+    canGoBack,
+    canGoForward,
     sessionStats,
     connectionStatus,
     reconnectOmp,
@@ -147,6 +153,27 @@ export function TitleBar() {
         >
           <PanelLeft className="h-[15px] w-[15px]" strokeWidth={1.65} />
         </button>
+
+        {([[-1, "Back", ArrowLeft, canGoBack], [1, "Forward", ArrowRight, canGoForward]] as const).map(
+          ([step, label, Icon, can]) => (
+            <button
+              key={label}
+              type="button"
+              // Not `disabled`: such a button would drop the keyboard focus and drag the window
+              aria-disabled={!can}
+              aria-label={label}
+              onClick={() => travel(step)}
+              title={`${label} (${travelLabel(step)})`}
+              className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-md transition ${
+                can
+                  ? "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  : "cursor-default text-[var(--text-muted)] opacity-40"
+              }`}
+            >
+              <Icon className="h-[15px] w-[15px]" strokeWidth={1.65} />
+            </button>
+          )
+        )}
 
         <div className="mx-1 h-3.5 w-[1px] shrink-0 bg-[var(--border-subtle)]" />
 
@@ -241,7 +268,7 @@ export function TitleBar() {
 
         {!sidebarOpen && <button
           type="button"
-          onClick={() => setMainView((v) => (v === "chat" ? "board" : "chat"))}
+          onClick={toggleOrchestrator}
           title={`Orchestrator: board and flow of all sessions (${shortcut("⌘⇧O")})`}
           aria-pressed={mainView !== "chat"}
           className={`relative flex h-7 items-center gap-1.5 rounded-md px-2 text-caption transition-colors ${

@@ -1,6 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import {
   FLOW_TEMPLATES,
+  NO_HISTORY,
+  downwards,
+  runOutcome,
+  fitsDown,
+  placeAfter,
+  applyTemplate,
+  findProblem,
+  flowProgress,
+  noteChange,
+  stepHistory,
+  whyWaiting,
+  type PlanHistory,
   LEAD_ID,
   NODE_HEIGHT,
   NODE_WIDTH,
@@ -165,6 +177,126 @@ it("requires the task tool for default or mixed flows but not local-only plans",
   expect(needsTaskTool(plan, [])).toBe(true);
   const local = { ...plan, steps: plan.steps.map(s => ({ ...s, model: "antigravity-cli/test" })) };
   expect(needsTaskTool(local, [])).toBe(false);
-  expect(flowProblem(local)).toBe("Choose an OMP model for each step.");
+  expect(/^The model of “.+” cannot run in a flow/.test(flowProblem(local) ?? "")).toBe(true);
   expect(needsTaskTool({ ...local, steps: [...local.steps, plan.steps[1]] }, [])).toBe(true);
+});
+
+describe("undo in the designer", () => {
+  it("goes back one change at a time, and forward again", () => {
+    const cleared: FlowPlan = { goal: "", steps: [], edges: [] };
+    const history = noteChange(NO_HISTORY, plan, "clear", 0);
+    const back = stepHistory(history, cleared, -1)!;
+    expect(back.plan).toBe(plan);
+    expect(stepHistory(back.history, back.plan, -1)).toBe(null);
+    expect(stepHistory(back.history, back.plan, 1)!.plan).toBe(cleared);
+  });
+
+  it("counts typing in one field or one drag once", () => {
+    let history = noteChange(NO_HISTORY, plan, "a name", 0);
+    history = noteChange(history, { ...plan, goal: "x" }, "a name", 900);
+    history = noteChange(history, { ...plan, goal: "y" }, "a name", 1800);
+    expect(history.past).toEqual([plan]);
+    expect(noteChange(history, { ...plan, goal: "z" }, "a name", 9000).past.length).toBe(2);
+    // A drag reports the plan from before it, also after the pointer rested
+    expect(noteChange(history, plan, "a name", 9000).past.length).toBe(1);
+    expect(noteChange(history, plan, "b name", 1900).past.length).toBe(2);
+  });
+
+  it("drops what was undone after a new change, and keeps the last 50", () => {
+    let history = { past: [], future: [plan] } as PlanHistory;
+    for (let i = 0; i < 80; i++) history = noteChange(history, plan, `change ${i}`, i);
+    expect(history.future).toEqual([]);
+    expect(history.past.length).toBe(50);
+  });
+});
+
+describe("templates", () => {
+  const [build, review] = FLOW_TEMPLATES.map((t) => t.plan);
+  it("keep the goal the user typed", () => {
+    expect(applyTemplate(build, { ...plan, goal: "Add dark mode" }).goal).toBe("Build this feature: Add dark mode");
+    expect(applyTemplate(review, { ...plan, goal: "Look at the parser" }).goal).toBe("Look at the parser");
+    expect(applyTemplate(review, { ...plan, goal: "" }).goal).toBe(review.goal);
+    // The start of another template is not a goal
+    expect(applyTemplate(review, { ...plan, goal: build.goal }).goal).toBe(review.goal);
+  });
+});
+
+describe("a run at a glance", () => {
+  const at = (agents: Subagent[]) => flowGraph("Lead", plan, agents).nodes;
+  const done = agent("Build", { status: "completed" });
+
+  it("counts its steps", () => {
+    expect(flowProgress(at([]))).toBe("0 of 3 steps done");
+    expect(flowProgress(at([done, agent("UnitTests")]))).toBe("1 of 3 steps done, 1 working");
+    expect(flowProgress(flowGraph("Lead", null, [done]).nodes)).toBe(null);
+  });
+
+  it("says what a step waits for", () => {
+    expect(whyWaiting(plan, at([done]), "b", true)).toBe("Starts soon");
+    expect(whyWaiting(plan, at([done]), "c", true)).toBe("After Unit tests");
+    expect(whyWaiting(plan, at([]), "a", false)).toBe("Did not run");
+  });
+
+  it("says why a step will not run, also when the reason lies further back", () => {
+    const chain: FlowPlan = { ...plan, edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] };
+    const nodes = flowGraph("Lead", chain, [agent("Build", { status: "failed" })]).nodes;
+    expect(whyWaiting(chain, nodes, "b", true)).toBe("Held back: Build failed");
+    expect(whyWaiting(chain, nodes, "c", false)).toBe("Held back: Build failed");
+  });
+});
+
+it("names the step that stops a plan", () => {
+  expect(findProblem({ ...plan, steps: [...plan.steps, { id: "d", name: "Empty", task: " " }] })?.step).toBe("d");
+  expect(findProblem({ ...plan, goal: "Build this feature: " })?.goal).toBe(true);
+  expect(findProblem(plan)).toBe(null);
+});
+
+describe("the picture in a narrow window", () => {
+  it("never hides the lead behind a step once its places are kept", () => {
+    for (const { plan } of FLOW_TEMPLATES) {
+      const turned = downwards(flowGraph("Lead", plan, []).nodes);
+      const steps = plan.steps.map((s) => {
+        const { x, y } = turned.find((n) => n.id === s.id)!;
+        return { ...s, x, y };
+      });
+      const [lead, ...rest] = flowGraph("Lead", { ...plan, steps }, []).nodes;
+      expect(rest.some((n) => Math.abs(n.x - lead.x) < NODE_WIDTH && Math.abs(n.y - lead.y) < NODE_HEIGHT)).toBe(false);
+      expect(Math.min(...rest.map((n) => n.y))).toBeGreaterThan(lead.y);
+    }
+  });
+  const nodes = flowGraph("Lead", plan, []).nodes;
+  it("runs downwards where that fits better", () => {
+    expect(fitsDown(nodes, 360, 700)).toBe(true);
+    expect(fitsDown(nodes, 1200, 600)).toBe(false);
+  });
+  it("keeps the order and never puts one box over another", () => {
+    const three = { ...plan, edges: [{ from: "a", to: "c" }, { from: "b", to: "c" }] };
+    const turned = downwards(flowGraph("Lead", three, []).nodes);
+    for (const a of turned) {
+      for (const b of turned) {
+        if (a !== b) expect(Math.abs(a.x - b.x) >= NODE_WIDTH || Math.abs(a.y - b.y) >= NODE_HEIGHT).toBe(true);
+      }
+    }
+    const at = (id: string) => turned.find((n) => n.id === id)!;
+    expect(at("c").y).toBeGreaterThan(at("a").y);
+  });
+  it("finds a free place for a new step", () => {
+    const at = { x: 0, y: 0 };
+    const first = placeAfter(at, [at]);
+    const second = placeAfter(at, [at, first]);
+    expect(first.y).toBe(0);
+    expect(second.y).toBeGreaterThanOrEqual(NODE_HEIGHT);
+  });
+});
+
+it("tells a run that was stopped or failed from one that got through", () => {
+  const first = plan.steps[0];
+  const named = (status: Subagent["status"]) => [agent(first.name, { status })];
+  expect(runOutcome(plan, named("completed"))).toBe("done");
+  expect(runOutcome(plan, named("failed"))).toBe("failed");
+  expect(runOutcome(plan, named("aborted"))).toBe("stopped");
+  // Without a plan the lead makes up for one agent that did not get there
+  expect(runOutcome(null, [agent("A", { status: "aborted" }), agent("B", { status: "completed" })])).toBe("done");
+  expect(runOutcome(null, [agent("A", { status: "aborted" })])).toBe("stopped");
+  expect(runOutcome(null, [])).toBe("done");
 });

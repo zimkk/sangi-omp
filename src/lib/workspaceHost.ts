@@ -9,7 +9,10 @@ import { isBusy } from "./orchestration";
 export interface Workspace {
   tabs: SessionTab[];
   active: string;
-  view: "chat" | "board" | "flow";
+  view: "chat" | "board" | "flow" | "new";
+  /** What the board and the flow showed. */
+  reviewing?: string | null;
+  flowTab?: string | null;
   terminals: Terminals;
   terminalOpen: boolean;
   prompts: [string, { text: string; images?: ImageAttachment[] }][];

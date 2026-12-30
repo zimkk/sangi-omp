@@ -45,3 +45,22 @@ export const keepsMenu = (e: MouseEvent, mac = isMacPlatform()) => {
   // Text selected elsewhere does not count: WebKit then still offers what it does for an empty spot
   return onSelection(e.clientX, e.clientY);
 };
+
+/** Alt with ← or →, as in a browser. On a Mac those move through words, so there it is ⌘[ and ⌘]. */
+export const travelKey = (
+  e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+  mac = isMacPlatform()
+): -1 | 1 | null => {
+  if (e.shiftKey) return null;
+  if (mac) {
+    // By their place too: many keyboards have other letters there
+    if (!isMod(e, mac)) return null;
+    return e.key === "[" || e.code === "BracketLeft" ? -1 : e.key === "]" || e.code === "BracketRight" ? 1 : null;
+  }
+  if (!e.altKey || e.ctrlKey || e.metaKey) return null;
+  return e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : null;
+};
+
+/** How that key is written. */
+export const travelLabel = (step: -1 | 1, mac = isMacPlatform()) =>
+  mac ? (step < 0 ? "⌘[" : "⌘]") : step < 0 ? "Alt+←" : "Alt+→";

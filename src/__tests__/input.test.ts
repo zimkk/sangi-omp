@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isImeKey, isMod, keepsMenu } from "../lib/input";
+import { isImeKey, isMod, keepsMenu, travelKey } from "../lib/input";
 import { wheelZooms } from "../lib/flow";
 import { macShellKey } from "../lib/terminals";
 
@@ -77,5 +77,26 @@ describe("the wheel over the flow", () => {
   test("a pinch and a held key zoom", () => {
     expect(wheelZooms(wheel(0, -3, 9, "ctrl"), false)).toBe(true);
     expect(wheelZooms(wheel(0, 40, -120, "meta"), true)).toBe(true);
+  });
+});
+
+describe("travelKey", () => {
+  const press = (key: string, held: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) => ({
+    key, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...held,
+  });
+
+  test("is Alt with an arrow, and ⌘ with a bracket on a Mac", () => {
+    expect(travelKey(press("ArrowLeft", { altKey: true }), false)).toBe(-1);
+    expect(travelKey(press("ArrowRight", { altKey: true }), false)).toBe(1);
+    expect(travelKey(press("[", { metaKey: true }), true)).toBe(-1);
+    expect(travelKey(press("]", { metaKey: true }), true)).toBe(1);
+    expect(travelKey({ ...press("ü", { metaKey: true }), code: "BracketLeft" }, true)).toBe(-1);
+  });
+
+  test("leaves the keys that move through text alone", () => {
+    expect(travelKey(press("ArrowLeft", { altKey: true }), true)).toBe(null);
+    expect(travelKey(press("ArrowLeft"), false)).toBe(null);
+    expect(travelKey(press("ArrowLeft", { altKey: true, shiftKey: true }), false)).toBe(null);
+    expect(travelKey(press("ArrowLeft", { altKey: true, ctrlKey: true }), false)).toBe(null);
   });
 });
