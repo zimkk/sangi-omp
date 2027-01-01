@@ -37,6 +37,7 @@ struct Memory {
     seq: u64,
     bytes: usize,
     dropped: u64,
+    affected: HashMap<String, u64>,
     /// The last event that had to be left out, for a window that starts over from the snapshot.
     lost: u64,
     events: VecDeque<(u64, usize, Value)>,
@@ -169,14 +170,32 @@ impl Memory {
             }) else {
                 break;
             };
-            let (seq, n, _) = self.events.remove(pos).unwrap();
+            let (seq, n, item) = self.events.remove(pos).unwrap();
+            // Terminal traffic and diagnostics do not invalidate a chat.
+            if item[1] == "omp-event" {
+                if let Some(id) = item[2]["instanceId"].as_str() {
+                    let last = self.affected.entry(id.to_owned()).or_default();
+                    *last = (*last).max(seq);
+                }
+            }
             self.bytes -= n;
             self.dropped = self.dropped.max(seq);
             self.lost = self.lost.max(seq);
         }
     }
-    /// What the window has read stays until a checkpoint contains it.
+    /// History replies belong to one window's pending requests. Once acknowledged,
+    /// replaying them cannot restore a chat and would crowd live events out.
     fn read(&mut self, after: u64) -> Value {
+        self.events.retain(|(seq, size, item)| {
+            if *seq <= after && item[1] == "omp-event"
+                && item[2]["event"]["type"] == "response"
+                && matches!(item[2]["event"]["command"].as_str(), Some("get_messages_page" | "get_messages"))
+            {
+                self.bytes -= size;
+                return false;
+            }
+            true
+        });
         let mut bytes = 0;
         let batch: Vec<_> = self
             .events
@@ -190,7 +209,10 @@ impl Memory {
             .collect();
         let gap = self.dropped > after;
         self.dropped = 0;
-        json!({"events":batch,"gap":gap})
+        let affected: Vec<_> = self.affected.drain()
+            .filter_map(|(id, seq)| (seq > after).then_some(id))
+            .collect();
+        json!({"events":batch,"gap":gap,"affected":affected})
     }
 }
 #[derive(Default, Clone)]
@@ -372,6 +394,14 @@ impl Host {
                 } else {
                     // The window goes on from this state, so what is missing since then counts again
                     s.dropped = s.lost;
+                    // Dropped events may predate this window. Pending requests
+                    // belonged to the old window, so restore from its checkpoint.
+                    if s.lost > s.snapshot["cursor"].as_u64().unwrap_or(0) {
+                        let lost = s.lost;
+                        for (id, _) in &running {
+                            s.affected.insert(id.clone(), lost);
+                        }
+                    }
                 }
                 s.read_to = s.snapshot["cursor"].as_u64().unwrap_or(0);
                 s.last_read = Some(Instant::now());
@@ -549,6 +579,29 @@ mod tests {
         host.handle(serde_json::from_value(request).unwrap()).await.unwrap();
         assert_eq!(fs::read_to_string(file).unwrap(), "new");
         session_files::remove(&id);
+    }
+    #[test]
+    fn acknowledged_pages_do_not_evict_live_events() {
+        let mut s = Memory::default();
+        s.push("omp-event", asks("pending"));
+        let initial = s.bytes;
+        for _ in 0..24 {
+            s.push("omp-event", json!({"instanceId":"a","event":{
+                "type":"response","command":"get_messages_page","data":"x".repeat(800_000)
+            }}));
+            assert_eq!(s.read(s.seq - 1)["gap"], false);
+            s.read(s.seq);
+            assert_eq!(s.bytes, initial);
+            assert_eq!(s.events.len(), 1);
+        }
+    }
+    #[test]
+    fn a_gap_only_invalidates_the_chat_that_lost_events() {
+        let mut s = Memory::default();
+        s.push("omp-event", json!({"instanceId":"a","event":{"type":"message_update"}}));
+        s.push("omp-event", json!({"instanceId":"b","event":{"type":"agent_end","data":"x".repeat(JOURNAL)}}));
+        assert_eq!(s.read(0)["affected"], json!(["a"]));
+        assert_eq!(s.read(s.seq)["affected"], json!([]));
     }
     #[test]
     fn a_checkpoint_keeps_what_came_after_it() {

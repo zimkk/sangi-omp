@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Long chats with screenshots now reopen in pages. Sangi shares duplicate history requests and only reloads affected chats after an interruption. This prevents repeated full-history transfers from overflowing the OMP output queue.
+- Reconnecting a workspace restores large saved tool screenshots from OMP while keeping live output, drafts and pending requests in the workspace.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

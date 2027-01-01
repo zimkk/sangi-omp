@@ -1,3 +1,5 @@
+import { needsImages, restoreImages } from "../lib/historyImages";
+import { HistoryBusy, HistoryReader } from "../lib/historyReader";
 import {
   applySelections, forgetPreferences, preferencesOf, rememberPreferences,
   savedPreferences, type SessionPreferences,
@@ -251,6 +253,7 @@ interface BootOptions {
 }
 
 interface Boot {
+  historyDeferred?: "full" | "images";
   opts: BootOptions;
   nested: boolean;
   /** The model preset omp was given. */
@@ -1101,13 +1104,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [requestRpc, updateTab]
   );
 
+  const [historyReader] = useState(() => new HistoryReader());
   const loadHistory = useCallback(
     async (tabId: string) => {
-      const data = await requestRpc<{ messages?: unknown[] }>(tabId, { type: "get_messages" });
-      return hydrateHistoryMessages(data?.messages ?? []);
+      const boot = boots.current.get(tabId);
+      if (!boot) throw new Error("Session closed");
+      const current = () => boots.current.get(tabId) === boot;
+      try {
+        const entries = await historyReader.load(boot, cmd => requestRpc(tabId, cmd), current);
+        boot.historyDeferred = undefined;
+        boot.started = true;
+        return entries;
+      } catch (err) {
+        if (err instanceof HistoryBusy) boot.historyDeferred = "full";
+        throw err;
+      }
     },
-    [requestRpc]
+    [historyReader, requestRpc]
   );
+
+  const recoverHistory = useCallback((tabId: string, mode: "full" | "images" = "full") => {
+    const boot = boots.current.get(tabId);
+    if (!boot) return;
+    void loadHistory(tabId).then(entries => {
+      if (boots.current.get(tabId) !== boot) return;
+      updateTab(tabId, t => ({
+        ...t, entries: mode === "images" ? restoreImages(t.entries, entries)
+          : [...entries, ...t.entries.filter(e => e.kind === "user" && e.awaitingEcho)],
+      }));
+    }).catch(err => {
+      if (err instanceof HistoryBusy && mode === "images") boot.historyDeferred = mode;
+      if (boots.current.get(tabId) === boot && !(err instanceof HistoryBusy)) {
+        addNotice(tabId, "Could not restore history: " + errorText(err), "warn");
+      }
+    });
+  }, [addNotice, loadHistory, updateTab]);
 
   const setOmpPlanMode = useCallback(
     async (tabId: string, enabled: boolean, verify = false) => {
@@ -1334,7 +1365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         const ev = env.event;
         const type = String(ev.type ?? "");
-        if (!["message_update", "subagent_progress", "subagent_event"].includes(type)) {
+        if (ev.command !== "get_messages_page" && !["message_update", "subagent_progress", "subagent_event"].includes(type)) {
           appendLog(tabId, "in", type || "event", JSON.stringify(ev).slice(0, 2000));
         }
 
@@ -1383,7 +1414,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (boot) boot.opts = { ...boot.opts, importFrom: undefined };
           loadHistory(tabId)
             .then((hydrated) => {
-              if (boot) boot.started = true;
+              if (boots.current.get(tabId) !== boot) return;
               if (hydrated.length === 0) return;
               const firstUser = hydrated.find(isSentToModel);
               updateTab(tabId, (t) => ({
@@ -1397,7 +1428,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   t.title === "New session" && firstUser ? firstUser.text.slice(0, 64) : t.title,
               }));
             })
-            .catch((err) => addNotice(tabId, `Could not load history: ${errorText(err)}`, "error"))
+            .catch(err => {
+              if (boots.current.get(tabId) === boot && !(err instanceof HistoryBusy)) {
+                addNotice(tabId, "Could not load history: " + errorText(err), "error");
+              }
+            })
             .finally(() => {
               if (!boot?.sparedPreset) return;
               addNotice(
@@ -1848,6 +1883,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (type === "agent_end") {
+          const deferred = boots.current.get(tabId)?.historyDeferred;
+          if (deferred) recoverHistory(tabId, deferred);
           // The lead ends its turn while its agents work, and goes on once they report back
           const awaitingAgents = ev.awaitingAsyncWork === true;
           updateTab(tabId, (t) => ({
@@ -1892,6 +1929,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (type === "auto_compaction_end") {
+          const deferred = boots.current.get(tabId)?.historyDeferred;
+          if (deferred) recoverHistory(tabId, deferred);
           updateTab(tabId, (t) => ({ ...t, ompState: { ...t.ompState, isCompacting: false } }));
           void requestSyncState(tabId);
           return;
@@ -2041,6 +2080,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     appendLog,
     bootTabOmp,
     loadHistory,
+    recoverHistory,
     localAgents,
     onToolCall,
     refreshGitForTab,
@@ -2057,10 +2097,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   useEffect(() => {
-    const resync = () => {
+    const resync = (event: Event) => {
+      const affected = (event as CustomEvent<string[] | undefined>).detail;
       for (const tab of tabsRef.current) {
+        if (affected && !affected.includes(tab.id)) continue;
+        if (!boots.current.has(tab.id)) continue;
         void requestSyncState(tab.id);
-        void loadHistory(tab.id).then(entries => updateTab(tab.id, t => ({ ...t, entries }))).catch(() => {});
+        recoverHistory(tab.id);
       }
     };
     const unavailable = (event: Event) => {
@@ -2073,7 +2116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("sangi-resync", resync);
       window.removeEventListener("sangi-host-error", unavailable);
     };
-  }, [loadHistory, requestSyncState, updateTab]);
+  }, [recoverHistory, requestSyncState]);
 
   // Bootstrap initial tab + omp detect
   useEffect(() => {
@@ -2099,8 +2142,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           void subscribeToAgents(tab.id).catch(() => {});
           void refreshGitForTab(tab.id, tab.cwd);
           if (!restored) {
-            void loadHistory(tab.id).then(entries => updateTab(tab.id, t => ({ ...t, entries }))).catch(() => {});
+            recoverHistory(tab.id);
             void refreshModels(tab.id, true);
+          } else if (needsImages(tab.entries)) {
+            recoverHistory(tab.id, "images");
           } else if (!tab.entries.length) {
             void loadHistory(tab.id).then(entries => updateTab(tab.id, t =>
               t.entries.length ? t : { ...t, entries })).catch(() => {});

@@ -360,6 +360,7 @@ export interface ToolCallItem {
   output: string;
   diff?: string;
   images?: Array<{ name: string; dataUrl: string }>;
+  reloadImages?: boolean;
   startedAt: number;
   finishedAt?: number;
 }

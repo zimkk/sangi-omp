@@ -1,3 +1,4 @@
+import { checkpointEntries } from "./historyImages";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -68,9 +69,9 @@ async function poll() {
   polling = true;
   try {
     while (!leaving && listeners.get("omp-event")?.size) {
-      const batch = await host<{ events: Event[]; gap: boolean }>("read", { after: cursor });
+      const batch = await host<{ events: Event[]; gap: boolean; affected?: string[] }>("read", { after: cursor });
       if (leaving || !listeners.get("omp-event")?.size) break;
-      if (batch.gap) window.dispatchEvent(new Event("sangi-resync"));
+      if (batch.gap) window.dispatchEvent(new CustomEvent("sangi-resync", { detail: batch.affected }));
       if (!batch.events.length) continue;
       // Commit a whole batch before acknowledging it. Closing cannot occur
       // between advancing the cursor and saving the corresponding UI state.
@@ -101,7 +102,9 @@ export function trackWorkspace(get: () => Workspace) {
 
 // Stay entirely in worker memory. Never persist chat contents, RPCs,
 // credentials or terminal scrollback in localStorage.
-const toSave = (t: SessionTab): SessionTab => ({ ...t, rpcLog: [], liveAgent: undefined });
+const toSave = (t: SessionTab): SessionTab => ({
+  ...t, entries: checkpointEntries(t.entries), rpcLog: [], liveAgent: undefined,
+});
 
 function sameTab(a: SessionTab | undefined, b: SessionTab) {
   return !!a && Object.keys({ ...a, ...b }).every(key => key === "rpcLog" || key === "liveAgent" ||
