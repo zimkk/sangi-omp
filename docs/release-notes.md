@@ -1,14 +1,12 @@
-# Sangi 1.3.0 — Orchestration planning, provider setup and macOS
+# Sangi 1.3.1 — Reliable recovery for long chats
 
-**Plan in chat or build the steps yourself.** Open **Orchestrations → New orchestration**. Describe the goal and choose a planning chat, a manual flow or an immediate start. In the planning chat, Sangi draws steps beside the conversation. Edit them, undo changes and review dependencies before pressing **Run**.
+**Reopen long chats with screenshots.** Sangi now asks OMP for one page of history at a time. Repeated requests for the same chat share one read. If the workspace misses events, Sangi can recover the affected chats without reloading every open session.
 
-**Follow a session from start to finish.** Expand a session in the sidebar to open an agent’s chat. Use Back and Forward to return to a board, plan or review. From a flow, answer questions, stop a run or retry a failed step. The board can reconnect a session or take you straight to its flow.
+**Reconnect without sending the same images twice.** Sangi keeps chat text and pending work in the workspace and reloads large saved tool screenshots from OMP. This update leaves your saved histories and image files in place.
 
-**Find a provider and choose your browser.** Accounts & Models lists 111 providers and can scan for existing accounts and local servers. Choose where to open sign-in pages and links. This update also fixes repeated Claude sign-in prompts.
+If a session stopped with the 128 MiB RPC output error, update Sangi and reopen the saved conversation. Use an up-to-date OMP engine for paged history. Work that already stopped may need a new prompt.
 
-**Use the built-in browser on macOS.** Sangi now requires macOS 13.3 or later. This release adds a native menu bar, Mac terminal shortcuts and improved trackpad navigation. Windows and Linux also receive fixes for stopping sessions and the processes they start.
-
-[Orchestration guide](guide.md#delegate-a-review) · [Provider setup](guide.md#sign-in-to-a-provider) · [MCP tools and permissions](mcp.md)
+[Quick start](guide.md) · [MCP tools and permissions](mcp.md)
 
 ## Upgrading
 

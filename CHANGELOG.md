@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2027-01-02
+
 ### Fixed
 
 - Long chats with screenshots now reopen in pages. Sangi shares duplicate history requests and only reloads affected chats after an interruption. This prevents repeated full-history transfers from overflowing the OMP output queue.
